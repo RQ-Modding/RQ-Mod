@@ -323,7 +323,11 @@ static bool gfx_initialized = false;
  * external GPU that GPU was the laptop's, even for a window made on the external GPU's monitor and
  * with Windows' graphics setting naming the external GPU. On a monitor another GPU drives, every
  * frame is copied from one GPU to the other: there about 3 ms a frame at 1920x1080, so the game
- * showed 140 frames a second on that monitor and 301 on the laptop's own panel.
+ * showed 140 frames a second on that monitor and 301 on the laptop's own panel. The GPU is the
+ * main display's: with the external GPU's monitor made Windows' main display, the game drew on the
+ * external GPU, with nothing copied. A laptop that shows its frames through its integrated GPU
+ * (Optimus) draws on its other GPU whatever the main display, so the log gives that hint only
+ * when the main display's GPU is the one drawing.
  */
 static struct {
 	char vendor[64];
@@ -383,17 +387,24 @@ void gfx_note_display(void)
 	SDL_DisplayMode mode;
 	gpu.refresh = SDL_GetCurrentDisplayMode(idx, &mode) == 0 ? mode.refresh_rate : 0;
 	snprintf(gpu.monitor, sizeof gpu.monitor, "%s", name && name[0] ? name : "a monitor");
-	win32_ui_monitor_adapter(sdl.window, gpu.shown_by, sizeof gpu.shown_by);
+	int on_main = 0;
+	win32_ui_monitor_adapter(sdl.window, gpu.shown_by, sizeof gpu.shown_by, &on_main);
 	gpu.copied = !gpu_same(gpu.renderer, gpu.shown_by);
 	char hz[16] = "";
 	if (gpu.refresh > 0)
 		snprintf(hz, sizeof hz, ", %d Hz", gpu.refresh);
 	rq_log("Window on %s%s, shown by %s", gpu.monitor, hz,
 	       gpu.shown_by[0] ? gpu.shown_by : "a GPU Windows does not name");
-	if (gpu.copied)
+	if (gpu.copied) {
+		char main_gpu[128];
+		win32_ui_monitor_adapter(NULL, main_gpu, sizeof main_gpu, NULL);
 		rq_log("The game is drawn by %s and shown by %s: every frame is copied from one GPU to the "
-		       "other, which costs time each frame. On a monitor that %s drives, the frames go to "
-		       "the screen directly.", gpu.renderer, gpu.shown_by, gpu.renderer);
+		       "other, which costs time each frame.", gpu.renderer, gpu.shown_by);
+		if (!on_main && main_gpu[0] && gpu_same(gpu.renderer, main_gpu))
+			rq_log("Windows draws an OpenGL game on the GPU of its main display: make this monitor "
+			       "the main display (Windows' Settings, System, Display) and start the game "
+			       "again, and %s should draw it, with nothing copied.", gpu.shown_by);
+	}
 }
 
 void gfx_gpu_info(struct gfx_gpu_info *out)

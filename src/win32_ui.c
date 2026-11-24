@@ -88,22 +88,30 @@ void win32_ui_init(SDL_Window *window)
 	SDL_SetWindowsMessageHook(win_msg_hook, NULL);
 }
 
-void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n)
+void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n, int *main)
 {
 	SDL_SysWMinfo info;
 	MONITORINFOEXW mi;
 	HMONITOR mon;
+	if (main)
+		*main = 0;
 	if (!out || n <= 0)
 		return;
 	out[0] = '\0';
-	SDL_VERSION(&info.version);
-	if (!window || !SDL_GetWindowWMInfo(window, &info))
-		return;
-	mon = MonitorFromWindow(info.info.win.window, MONITOR_DEFAULTTONEAREST);
+	if (window) {
+		SDL_VERSION(&info.version);
+		if (!SDL_GetWindowWMInfo(window, &info))
+			return;
+		mon = MonitorFromWindow(info.info.win.window, MONITOR_DEFAULTTONEAREST);
+	} else {
+		mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+	}
 	memset(&mi, 0, sizeof mi);
 	mi.cbSize = sizeof mi;
 	if (!mon || !GetMonitorInfoW(mon, (MONITORINFO *)&mi))
 		return;
+	if (main)
+		*main = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
 	for (DWORD i = 0; i < 64; i++) {
 		DISPLAY_DEVICEW dd;
 		memset(&dd, 0, sizeof dd);
@@ -163,9 +171,11 @@ void win32_ui_mark_sharp_3d(int on)
 	(void)on;
 }
 
-void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n)
+void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n, int *main)
 {
 	(void)window;
+	if (main)
+		*main = 0;
 	if (out && n > 0)
 		out[0] = '\0';
 }

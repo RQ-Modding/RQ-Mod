@@ -57,6 +57,17 @@ Other 2. It is off in a new install; a save copied from the original game may
 have it on.
 
 
+Two GPUs, or an external one
+----------------------------
+
+Windows draws the game on the GPU of its main display. On a monitor that
+another GPU drives (an external GPU's, say) every frame is then copied from
+one GPU to the other, which costs time each frame: make the monitor you play
+on Windows' main display (Settings, System, Display) and start the game again.
+logs\rqmod.log says which GPU draws the game and which shows it, and
+hold F3 and press 6 to see them in the game, with the frames a second.
+
+
 When something goes wrong
 -------------------------
 
