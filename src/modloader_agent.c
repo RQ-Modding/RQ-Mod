@@ -567,8 +567,12 @@ static DWORD WINAPI pipe_thread(LPVOID unused)
 		char in[512], out[256], err[128];
 		char *extra;
 		DWORD n, w;
+		/* Local clients only (rqmod-ctl, the scene editor): one that comes in through the
+		 * network (\\host\pipe\rqmod) is refused, since the pipe takes commands such as
+		 * shot and cgdump that write to any path. */
 		h = CreateNamedPipeA(PIPE_NAME, PIPE_ACCESS_DUPLEX,
-				     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+				     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+				     PIPE_REJECT_REMOTE_CLIENTS,
 				     PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, NULL);
 		if (h == INVALID_HANDLE_VALUE) {
 			Sleep(500);
