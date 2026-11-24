@@ -317,13 +317,16 @@ void sprite_set_cg_2x(struct sact_sprite *sp, struct cg *cg)
 
 int sprite_set_cg_from_asset(struct sact_sprite *sp, int cg_no)
 {
-	struct cg *cg = asset_cg_load(cg_no);
+	// RQ MOD (2.69.0): the cache's own pixels, uploaded at once, not a copy of them.
+	bool owned;
+	struct cg *cg = asset_cg_load_shared(cg_no, &owned);
 	if (!cg)
 		return 0;
 	sprite_set_cg(sp, cg);
 	sp->cg_no = cg_no;
 	sp->rq_whole_cg = cg_no;
-	cg_free(cg);
+	if (owned)
+		cg_free(cg);
 	return 1;
 }
 

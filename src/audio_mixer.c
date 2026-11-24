@@ -107,6 +107,9 @@ static int se_mixer = 0;
 
 static SDL_AudioDeviceID audio_device = 0;
 static bool mixer_persist_ready = false;
+// rqmod: XSYS4_VOLUME, a percent (0 to 100) of the whole output on top of the game's own volumes,
+// for a run that should be quiet (tests); never written to Volume.sav. Unset: 1, nothing scaled.
+static float output_gain = 1.0f;
 
 static void mixer_save_volumes(void)
 {
@@ -170,6 +173,10 @@ static void audio_callback(possibly_unused void *data, Uint8 *stream, int len)
 	sts_mixer_mix_audio(&master->mixer, stream, len / (sizeof(float) * 2));
 	if (master->muted) {
 		memset(stream, 0, len);
+	} else if (output_gain < 1.0f) {
+		float *s = (float *)stream;
+		for (int i = 0, n = len / (int)sizeof(float); i < n; i++)
+			s[i] *= output_gain;
 	}
 }
 
@@ -788,6 +795,15 @@ void mixer_init(void)
 
 	mixer_load_volumes();
 	mixer_persist_ready = true;
+
+	const char *quiet = getenv("XSYS4_VOLUME");
+	if (quiet && quiet[0]) {
+		int percent = clamp(0, 100, atoi(quiet));
+		output_gain = (float)percent / 100.0f;
+#ifdef RQ_MODLOADER
+		rq_log("audio: the whole output at %d%% of the game's volumes (XSYS4_VOLUME)", percent);
+#endif
+	}
 
 	// initialize SDL audio (saved Volume.sav already applied)
 	SDL_AudioSpec have;

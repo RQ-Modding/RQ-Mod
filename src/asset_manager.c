@@ -159,15 +159,22 @@ struct archive_data *asset_get_by_name(enum asset_type type, const char *name, i
 /*
  * Decoded CG cache.
  *
- * UI screens set the same small CGs (faces, icons, frames) on hundreds of
- * sprites again every time they are rebuilt, and each call used to read the
- * archive and decode the image again. Small CGs are kept here, decoded, in an
- * LRU capped by bytes. Callers get their own copy since they free it.
- * Set XSYS4_NO_CGCACHE to turn it off.
+ * UI screens set the same CGs (faces, icons, frames and their backgrounds) on
+ * hundreds of sprites again every time they are rebuilt, and each call used to
+ * read the archive and decode the image again. They are kept here, decoded, in
+ * an LRU capped by bytes (128 MB): a CG up to 256 by 256 from its first load; a
+ * larger one up to 2048 by 2048 (a screen's background, 8 to 10 ms to decode at
+ * 1024 by 736, which comes back each time the screen is built) from its first
+ * load while the cache has room for it, else from its second, so that a picture
+ * shown once, such as an event CG, pushes no other out. asset_cg_load's callers
+ * get their own copy since they free it; a sprite reads the cache's own pixels
+ * (asset_cg_load_shared). Set XSYS4_NO_CGCACHE to turn it off.
  */
 #define CG_CACHE_BUCKETS 1024
-#define CG_CACHE_MAX_BYTES (64u * 1024 * 1024)
-#define CG_CACHE_MAX_PIXELS (256 * 256)
+#define CG_CACHE_MAX_BYTES (128u * 1024 * 1024)
+#define CG_CACHE_SMALL_PIXELS (256 * 256)
+#define CG_CACHE_MAX_PIXELS (2048 * 2048)
+#define CG_CACHE_SEEN 64
 
 struct cg_cache_entry {
 	int id;
@@ -181,6 +188,9 @@ static struct cg_cache_entry *cg_cache_hash[CG_CACHE_BUCKETS];
 static struct cg_cache_entry *cg_cache_head, *cg_cache_tail;
 static size_t cg_cache_bytes;
 static int cg_cache_on = -1;
+// The large CGs decoded once and not kept, the last CG_CACHE_SEEN of them: one decoded again is kept.
+static int cg_cache_seen[CG_CACHE_SEEN];
+static int cg_cache_seen_next;
 
 static void cg_cache_unlink(struct cg_cache_entry *e)
 {
@@ -219,41 +229,60 @@ static void cg_cache_evict(struct cg_cache_entry *e)
 	free(e);
 }
 
-static struct cg *cg_cache_get(int id)
+// The entry of CG id, made the most recent; NULL when the cache does not hold it.
+static struct cg_cache_entry *cg_cache_find(int id)
 {
 	for (struct cg_cache_entry *e = cg_cache_hash[(unsigned)id % CG_CACHE_BUCKETS]; e; e = e->hnext) {
 		if (e->id != id)
 			continue;
-		struct cg *cg = xcalloc(1, sizeof(struct cg));
-		*cg = e->cg;
-		cg->pixels = xmalloc(e->bytes);
-		memcpy(cg->pixels, e->cg.pixels, e->bytes);
 		cg_cache_unlink(e);
 		cg_cache_push_front(e);
-		return cg;
+		return e;
 	}
 	return NULL;
 }
 
-static void cg_cache_put(int id, struct cg *cg)
+// Whether CG id, just decoded, is to be kept: a small one always, a large one while the cache has
+// room for it without dropping another, else when it is decoded the second time in a while.
+static bool cg_cache_admit(int id, const struct cg *cg)
+{
+	if (!cg->pixels || cg->metrics.w <= 0 || cg->metrics.h <= 0)
+		return false;
+	long long px = (long long)cg->metrics.w * cg->metrics.h;
+	if (px <= CG_CACHE_SMALL_PIXELS)
+		return true;
+	if (px > CG_CACHE_MAX_PIXELS)
+		return false;
+	if (cg_cache_bytes + (size_t)px * 4 <= CG_CACHE_MAX_BYTES)
+		return true;
+	for (int i = 0; i < CG_CACHE_SEEN; i++) {
+		if (cg_cache_seen[i] == id) {
+			cg_cache_seen[i] = 0;
+			return true;
+		}
+	}
+	cg_cache_seen[cg_cache_seen_next] = id;
+	cg_cache_seen_next = (cg_cache_seen_next + 1) % CG_CACHE_SEEN;
+	return false;
+}
+
+// Keeps cg as CG id, taking its pixels (cg itself is freed); returns the entry.
+static struct cg_cache_entry *cg_cache_take(int id, struct cg *cg)
 {
 	size_t bytes = (size_t)cg->metrics.w * cg->metrics.h * 4;
-	if (!cg->pixels || cg->metrics.w <= 0 || cg->metrics.h <= 0
-	    || cg->metrics.w * cg->metrics.h > CG_CACHE_MAX_PIXELS)
-		return;
 	while (cg_cache_tail && cg_cache_bytes + bytes > CG_CACHE_MAX_BYTES)
 		cg_cache_evict(cg_cache_tail);
 	struct cg_cache_entry *e = xcalloc(1, sizeof(struct cg_cache_entry));
 	e->id = id;
 	e->cg = *cg;
 	e->bytes = bytes;
-	e->cg.pixels = xmalloc(bytes);
-	memcpy(e->cg.pixels, cg->pixels, bytes);
+	free(cg);
 	unsigned b = (unsigned)id % CG_CACHE_BUCKETS;
 	e->hnext = cg_cache_hash[b];
 	cg_cache_hash[b] = e;
 	cg_cache_push_front(e);
 	cg_cache_bytes += bytes;
+	return e;
 }
 
 void asset_cg_cache_forget(int id)
@@ -277,8 +306,9 @@ bool asset_cg_get_metrics_original(int id, struct cg_metrics *metrics)
 	return r;
 }
 
-struct cg *asset_cg_load(int id)
+struct cg *asset_cg_load_shared(int id, bool *owned)
 {
+	*owned = true;
 	if (id > 0 && rq_image_has(id)) {
 		struct cg *mod = rq_image_load(id);
 		if (mod)
@@ -287,18 +317,36 @@ struct cg *asset_cg_load(int id)
 	if (cg_cache_on < 0)
 		cg_cache_on = getenv("XSYS4_NO_CGCACHE") == NULL;
 	if (cg_cache_on && id > 0) {
-		struct cg *hit = cg_cache_get(id);
-		if (hit)
-			return hit;
+		struct cg_cache_entry *e = cg_cache_find(id);
+		if (e) {
+			*owned = false;
+			return &e->cg;
+		}
 	}
 	struct archive_data *data = asset_get(ASSET_CG, id);
 	if (!data)
 		return NULL;
 	struct cg *cg = cg_load_data(data);
 	archive_free_data(data);
-	if (cg_cache_on && id > 0 && cg)
-		cg_cache_put(id, cg);
+	if (cg && cg_cache_on && id > 0 && cg_cache_admit(id, cg)) {
+		*owned = false;
+		return &cg_cache_take(id, cg)->cg;
+	}
 	return cg;
+}
+
+struct cg *asset_cg_load(int id)
+{
+	bool owned;
+	struct cg *cg = asset_cg_load_shared(id, &owned);
+	if (!cg || owned)
+		return cg;
+	size_t bytes = (size_t)cg->metrics.w * cg->metrics.h * 4;
+	struct cg *copy = xcalloc(1, sizeof(struct cg));
+	*copy = *cg;
+	copy->pixels = xmalloc(bytes);
+	memcpy(copy->pixels, cg->pixels, bytes);
+	return copy;
 }
 
 struct cg *asset_cg_load_by_name(const char *name, int *id_out)

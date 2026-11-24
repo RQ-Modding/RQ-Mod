@@ -45,6 +45,10 @@ struct archive_data *asset_get(enum asset_type type, int no);
 struct archive_data *asset_get_by_name(enum asset_type type, const char *name, int *id_out);
 
 struct cg *asset_cg_load(int no);
+/* CG no for a caller that reads its pixels at once and keeps nothing (a sprite's upload): with
+ * *owned false it is the cache's own, not to be freed or changed, good until the next CG load;
+ * with *owned true the caller frees it (cg_free). */
+struct cg *asset_cg_load_shared(int no, bool *owned);
 struct cg *asset_cg_load_by_name(const char *name, int *id_out);
 bool asset_cg_get_metrics(int no, struct cg_metrics *metrics);
 bool asset_cg_get_metrics_by_name(const char *name, struct cg_metrics *metrics);
