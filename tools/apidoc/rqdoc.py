@@ -6,7 +6,10 @@
   rqdoc.py html  rq.lua out.html [ids.json]
                                       one offline page: every namespace and type, a search box,
                                       and the game's numbers from data/ids/ids.json when given
-  rqdoc.py stats rq.lua               how much of the file uses the reference format
+  rqdoc.py stats rq.lua               how much of the file uses the reference format, and the
+                                      deprecated entries: exit 1 when a deprecated call lacks its
+                                      ---@deprecated tag or its Deprecated: line, or when that line
+                                      names an rq.* call the file does not have
   rqdoc.py cover rq.lua apidump.json  compare with what the running engine exposes
 
 Standard library only. The comment format is described in README.md next to this file.
@@ -43,19 +46,23 @@ def read_type(s):
     return s.strip(), ""
 
 
-MARKER_RE = re.compile(r"^(Since|Changed):\s*(\d+\.\d+\.\d+)\s*(.*)$")
+MARKER_RE = re.compile(r"^(Since|Changed|Deprecated):\s*(\d+\.\d+\.\d+)\s*(.*)$")
+# a field's one-line description ends with its own "Deprecated: X.Y.Z what to use instead"
+FIELD_DEPRECATED_RE = re.compile(r"\s*Deprecated:\s*(\d+\.\d+\.\d+)\s*(.*)$")
 LEGACY_RE = re.compile(r"^Loader (\d+\.\d+\.\d+)[.:]?\s*")
 
 
 def parse_desc(lines):
-    """Description lines -> summary, details, since, changes, legacy flag."""
-    text_lines, since, changes, fence = [], None, [], False
+    """Description lines -> summary, details, since, changes, deprecated, legacy flag."""
+    text_lines, since, changes, deprecated, fence = [], None, [], None, False
     for ln in lines:
         if ln.strip().startswith("```"):
             fence = not fence
         m = None if fence else MARKER_RE.match(ln.strip())
         if m and m.group(1) == "Since":
             since = m.group(2)
+        elif m and m.group(1) == "Deprecated":
+            deprecated = {"version": m.group(2), "text": m.group(3)}
         elif m:
             changes.append({"version": m.group(2), "text": m.group(3)})
         else:
@@ -75,7 +82,7 @@ def parse_desc(lines):
         head, tail = summary.split(". ", 1)
         summary, details = head + ".", tail
     return {"summary": summary, "details": details, "since": since,
-            "changes": changes, "legacy": legacy}
+            "changes": changes, "deprecated": deprecated, "legacy": legacy}
 
 
 def parse_tag(line):
@@ -87,7 +94,12 @@ def parse_tag(line):
         typ, desc = read_type(rest)
         if typ.endswith("?"):
             optional, typ = True, typ[:-1]
-        return tag, {"name": name.rstrip("?"), "type": typ, "optional": optional, "desc": desc}
+        entry = {"name": name.rstrip("?"), "type": typ, "optional": optional, "desc": desc}
+        m = FIELD_DEPRECATED_RE.search(desc) if tag == "field" else None
+        if m:
+            entry["desc"] = desc[:m.start()].strip()
+            entry["deprecated"] = {"version": m.group(1), "text": m.group(2).strip()}
+        return tag, entry
     if tag == "return":
         typ, rest = read_type(rest)
         name, desc = "", rest
@@ -185,6 +197,7 @@ def parse(path):
         if m:
             owner, sep, name, args = m.groups()
             model["functions"].append(dict(desc, owner_var=owner, sep=sep, name=name,
+                deprecated_tag=any(t == "deprecated" for t, v in tags),
                 args=[a.strip() for a in args.split(",") if a.strip()],
                 params=[v for t, v in tags if t == "param"],
                 returns=[v for t, v in tags if t == "return"],
@@ -305,11 +318,23 @@ def cell(text):
 
 def badges(e):
     out = []
+    if e.get("deprecated"):
+        out.append("`deprecated %s`" % e["deprecated"]["version"])
     if e.get("since"):
         out.append("`since %s`" % e["since"])
     for ch in e.get("changes", []):
         out.append("`changed %s`" % ch["version"])
     return " ".join(out)
+
+
+def deprecated_note(d):
+    """What a deprecated entry says under its badges: since when, and what to use instead."""
+    return "**Deprecated since %s.** %s It keeps working in every 2.x." % (d["version"], d["text"])
+
+
+def struck(text, e):
+    """A table's name cell, struck through when the entry is deprecated."""
+    return "~~%s~~" % text if e.get("deprecated") else text
 
 
 def md_function(f, model, here):
@@ -319,6 +344,8 @@ def md_function(f, model, here):
     b = badges(f)
     if b:
         lines += [b, ""]
+    if f.get("deprecated"):
+        lines += ["> " + deprecated_note(f["deprecated"]), ""]
     if f["summary"]:
         lines += [f["summary"], ""]
     if f["details"]:
@@ -347,6 +374,8 @@ def md_class(c, model, here):
     b = badges(c)
     if b:
         lines += [b, ""]
+    if c.get("deprecated"):
+        lines += ["> " + deprecated_note(c["deprecated"]), ""]
     for part in ("summary", "details"):
         if c.get(part):
             lines += [c[part], ""]
@@ -366,15 +395,17 @@ def md_class(c, model, here):
         lines += ["## Fields" if c["kind"] == "type" else "## Properties", "",
                   "| Name | Type | Description |", "| --- | --- | --- |"]
         for f in fields:
-            name = "`%s`" % f["name"] + (" *(optional)*" if f["optional"] else "")
-            lines.append("| %s | %s | %s |" % (name, link_types(f["type"], model, here), cell(f["desc"])))
+            name = struck("`%s`" % f["name"], f) + (" *(optional)*" if f["optional"] else "")
+            desc = " ".join(x for x in (f["desc"], f.get("deprecated") and deprecated_note(f["deprecated"])) if x)
+            lines.append("| %s | %s | %s |" % (name, link_types(f["type"], model, here), cell(desc)))
         lines.append("")
     for heading, group in (("Functions", funcs), ("Events", events)):
         if not group:
             continue
         lines += ["## " + heading, "", "| Name | Summary |", "| --- | --- |"]
         for f in group:
-            lines.append("| [`%s`](#%s) | %s |" % (f["full"], anchor(f["full"]), cell(f["summary"])))
+            summary = ("*Deprecated.* " if f.get("deprecated") else "") + f["summary"]
+            lines.append("| %s | %s |" % (struck("[`%s`](#%s)" % (f["full"], anchor(f["full"])), f), cell(summary)))
         lines.append("")
         for f in group:
             lines += md_function(f, model, here)
@@ -396,6 +427,39 @@ def used_by(name, model):
     return sorted(set(out))
 
 
+def deprecated_entries(model):
+    """(name, its class, the entry) for each deprecated type, function and field, by name."""
+    out = []
+    for c in model["classes"].values():
+        if c.get("deprecated"):
+            out.append((c["path"] or c["name"], c, c))
+        for f in c["functions"]:
+            if f.get("deprecated"):
+                out.append((f["full"], c, f))
+        for f in c["fields"]:
+            if f.get("deprecated"):
+                out.append(((c["path"] or c["name"]) + "." + f["name"], c, f))
+    return sorted(out, key=lambda r: r[0])
+
+
+DEPRECATED_INTRO = ("A deprecated call or field keeps working in every 2.x. The first time a mod makes a "
+                    "deprecated call, `logs\\rqmod.log` gets one line naming the mod and the call. 3.0.0 "
+                    "removes only what a 2.x deprecated first, and keeps each removed call working where it "
+                    "can, with that line.")
+
+
+def deprecated_table(model, link):
+    """The index's section of deprecated entries. link(name, its class, the entry) makes a name's link."""
+    rows = deprecated_entries(model)
+    if not rows:
+        return []
+    lines = ["", "## Deprecated", "", DEPRECATED_INTRO, "",
+             "| Entry | Deprecated in | Instead |", "| --- | --- | --- |"]
+    for name, c, e in rows:
+        lines.append("| %s | %s | %s |" % (link(name, c, e), e["deprecated"]["version"], cell(e["deprecated"]["text"])))
+    return lines
+
+
 def write_md(model, out):
     os.makedirs(os.path.join(out, "api"), exist_ok=True)
     os.makedirs(os.path.join(out, "types"), exist_ok=True)
@@ -413,6 +477,11 @@ def write_md(model, out):
     if model["aliases"]:
         idx += ["", "## Aliases", "", "| Alias | Type |", "| --- | --- |"]
         idx += ["| `%s` | %s |" % (a["name"], cell("`%s`" % a["type"])) for a in model["aliases"].values()]
+
+    def md_link(name, c, e):
+        page = ("types/" if c["kind"] == "type" else "api/") + page_name(c)
+        return "[`%s`](%s%s)" % (name, page, "#" + anchor(name) if e is not c and "full" in e else "")
+    idx += deprecated_table(model, md_link)
     with open(os.path.join(out, "index.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(idx) + "\n")
     return len(spaces), len(types)
@@ -452,6 +521,7 @@ def html_inline(text):
     text = re.sub(r"(`+)(.+?)(?<!`)\1(?!`)", lambda m: keep("<code>%s</code>" % esc(m.group(2))), text)
     text = esc(text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"~~(.+?)~~", r"<del>\1</del>", text)
     text = re.sub(r"(?<![\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])", r"<em>\1</em>", text)
     return re.sub("\x00(\\d+)\x00", lambda m: slots[int(m.group(1))], text)
 
@@ -643,7 +713,8 @@ def game_font(s):
 def write_html(model, out, ids_path=None):
     spaces = sorted((c for c in model["classes"].values() if c["kind"] == "namespace"), key=lambda c: c["path"])
     types = sorted((c for c in model["classes"].values() if c["kind"] == "type"), key=lambda c: c["name"].lower())
-    summaries = {f["full"]: f["summary"] for c in model["classes"].values() for f in c["functions"]}
+    summaries = {f["full"]: ("Deprecated. " if f.get("deprecated") else "") + f["summary"]
+                 for c in model["classes"].values() for f in c["functions"]}
     nfunc = len(summaries)
 
     def heading_attrs(level, text):
@@ -667,6 +738,8 @@ def write_html(model, out, ids_path=None):
     if model["aliases"]:
         contents += ["", "## Aliases", "", "| Alias | Type |", "| --- | --- |"]
         contents += ["| `%s` | %s |" % (a["name"], cell("`%s`" % a["type"])) for a in model["aliases"].values()]
+    contents += deprecated_table(model, lambda name, c, e: "[`%s`](%s)" % (
+        name, "#" + anchor(name) if e is not c and "full" in e else page_name(c)))
 
     kinds = []
     if ids_path:
@@ -748,6 +821,34 @@ def stats(model):
     for ns, r in sorted(rows.items(), key=lambda kv: -kv[1]["entries"]):
         if r["entries"] > 1:
             print("  %-22s %3d entries, %3d done" % (ns, r["entries"], r["new"]))
+    return check_deprecated(model)
+
+
+def check_deprecated(model):
+    """Every deprecated call has both its ---@deprecated tag (the editor strikes the call through)
+    and its Deprecated: line (what to use instead), and each rq.* name in that line exists.
+    Prints the deprecated entries; returns 1 on a problem."""
+    known, problems = set(), []
+    for c in model["classes"].values():
+        known.update(x for x in (c["name"], c["path"]) if x)
+        for f in c["functions"]:
+            known.add(f["full"])
+            if f["deprecated_tag"] and not f.get("deprecated"):
+                problems.append("%s: ---@deprecated but no Deprecated: line saying what to use instead" % f["full"])
+            if f.get("deprecated") and not f["deprecated_tag"]:
+                problems.append("%s: a Deprecated: line but no ---@deprecated tag" % f["full"])
+    rows = deprecated_entries(model)
+    for name, c, e in rows:
+        text = e["deprecated"]["text"]
+        if not text:
+            problems.append("%s: deprecated, with nothing to use instead" % name)
+        for ref in re.findall(r"`(rq(?:\.\w+)+)", text):
+            if ref not in known:
+                problems.append("%s: its Deprecated: line names %s, which rq.lua does not document" % (name, ref))
+    print("deprecated %d: %s" % (len(rows), ", ".join(r[0] for r in rows) or "none"))
+    for msg in problems:
+        print("  ! " + msg)
+    return 1 if problems else 0
 
 
 def documented_paths(model):
@@ -806,7 +907,7 @@ def main(argv):
         print("wrote %s: %d namespaces, %d types, %d functions and events, %d kinds of game data, %d KB"
               % (argv[3], n, t, f, k, os.path.getsize(argv[3]) // 1024))
     elif cmd == "stats":
-        stats(model)
+        return stats(model)
     elif cmd == "cover":
         return cover(model, argv[3])
     else:

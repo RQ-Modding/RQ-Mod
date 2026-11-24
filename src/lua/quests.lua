@@ -329,7 +329,8 @@ function quests.get(no)
   local text_id = id_at(no)
   local def = text_id and defs[text_id]
   return {
-    id = no,
+    no = no,
+    id = no, -- deprecated since 2.70.0: no is the number, and id names a mod's quest elsewhere
     map = def and def.map and map_view(def.map) or nil,
     text_id = text_id,
     main = gint("Ｑ", no, "メイン") == 1,

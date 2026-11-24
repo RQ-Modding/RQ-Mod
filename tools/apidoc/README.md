@@ -8,7 +8,7 @@ coverage check compares it with what the running engine really exposes.
 python tools/apidoc/rqdoc.py json  dist/lua/rq.lua api.json        # the model, for other tools
 python tools/apidoc/rqdoc.py md    dist/lua/rq.lua out/             # one page per namespace and type
 python tools/apidoc/rqdoc.py html  dist/lua/rq.lua api.html data/ids/ids.json   # one offline page
-python tools/apidoc/rqdoc.py stats dist/lua/rq.lua                  # what still needs the new format
+python tools/apidoc/rqdoc.py stats dist/lua/rq.lua                  # what still needs the new format, deprecated entries
 python tools/apidoc/rqdoc.py cover dist/lua/rq.lua apidump.json     # undocumented / stale entries
 ```
 
@@ -55,6 +55,17 @@ Rules:
 - **`Since:`** the loader version that added it. **`Changed:`** a version and what changed in
   behavior a mod could notice. Keep these on their own lines; the generator turns them into
   badges.
+- **`Deprecated:`** for a call, field or type a mod should stop using: the version that deprecated
+  it and what to use instead, on one line after `Since:` and `Changed:`
+  (`` ---Deprecated: 2.70.0 Use `rq.party.state`. ``). A function also gets `---@deprecated` among its
+  tags, so the editor strikes its calls through. A field cannot take that tag: end its
+  description with the same words (`` ---@field id integer The number. Deprecated: 2.70.0 Use `no`. ``).
+  The generator badges the entry, strikes its name through in the tables and lists every
+  deprecated entry on the index page. `stats` exits with 1 when a function has one of the two
+  marks without the other, or when the line names an `rq.*` call this file does not document.
+  A deprecated call keeps working in every 2.x, and the engine notes a mod's first use of it in
+  the log: a call written in C goes into `src/lua/deprecated.lua`, which wraps it, and a call
+  written in Lua calls `priv.deprecated` itself, so its errors still point at the mod's line.
 - **Example**: a `lua` fenced block that works if pasted into a mod.
 - **`@param` / `@field`**: name, type, then a description that says the unit or range. Add `?`
   to the name when it may be left out, and say the default: `---@param n? integer Count. Default 1.`

@@ -547,6 +547,10 @@ int rq_debug_snapshot(struct rq_debug_view *out);
 int rq_lua_debug_action(struct lua_State *L);
 int rq_lua_debug_stats(struct lua_State *L);
 const char *rq_lua_caller_mod(struct lua_State *L);
+/* priv.deprecated(call, instead[, console]) (2.70.0): a mod's first call of a deprecated call,
+ * noted once in the log; lua/deprecated.lua wraps those calls with it after the rest of rq. */
+int rq_lua_deprecated(struct lua_State *L);
+void rq_deprecated_lua_open(struct lua_State *L, int rq_index);
 int rq_key_from_name(const char *name);
 /* Base screen id plus open overlay ids (vault, status, battle, item-previews). */
 void rq_ui_layers(char *screen, int screen_n, char overlays[][24], int max_ov, int *n_ov);
@@ -595,7 +599,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.69.0"
+#define RQ_VERSION "2.70.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

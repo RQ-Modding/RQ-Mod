@@ -20,6 +20,10 @@
 local rq = ...
 local call, hook = rq.ain.call, rq.ain.hook
 local global, set_global = rq.ain.global, rq.ain.set_global
+-- The state icons' hook. rq.battle.install_flame is deprecated since 2.70.0, and lua/deprecated.lua
+-- wraps it after this file has run to note a mod's call in the log: taken here, before that, as
+-- this call is the engine's, not the mod's that defines a state.
+local install_flame = rq.battle.install_flame
 
 local status = {}
 rq.status = status
@@ -409,7 +413,6 @@ end
 
 local function install_combat()
   combat_hooked = true
-  rq.combat.install()
   rq.combat.on_physical(function(ctx)
     local atk, pct = nil, 100
     ask_both(ctx, "physical", function(a, p)
@@ -540,7 +543,7 @@ function status.define(id, def)
     icon = {}
     for k, v in pairs(def.icon) do icon[k] = v end
     icon.text = nil
-    rq.battle.install_flame()
+    install_flame()
   end
   if (def.physical or def.accuracy) and not combat_hooked then install_combat() end
   if def.magic and not magic_hooked then install_magic() end

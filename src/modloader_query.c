@@ -557,6 +557,8 @@ static int l_quests(lua_State *L)
 		fstr_utf(q, "発生場所", map, (int)sizeof map);
 		lua_newtable(L);
 		lua_pushinteger(L, i);
+		lua_setfield(L, -2, "no");
+		lua_pushinteger(L, i); /* deprecated since 2.70.0: "no" is the number */
 		lua_setfield(L, -2, "id");
 		lua_pushstring(L, name);
 		lua_setfield(L, -2, "name");

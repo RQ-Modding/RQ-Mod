@@ -1866,6 +1866,8 @@ local chest = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: `on_attempt` and `on_result` make it.
+---Deprecated: 2.70.0 Remove the call: `rq.chest.on_attempt` and `on_result` place the patch.
+---@deprecated
 ---@return boolean ok true when the patch is in place.
 function chest.install() end
 
@@ -1911,7 +1913,9 @@ function chest.get(key) end
 ---@param val integer The number.
 function chest.set(key, val) end
 
----A roster member, from `rq.orb.roster`. `rq.party.roster` gives the same with `hp_max` and `status`.
+---A roster member, from `rq.orb.roster`.
+---
+---Deprecated: 2.70.0 Use `rq.PartyMember`, the rows of `rq.party.roster`, with `hp_max` in the place of `max_hp`, and `status`.
 ---@class rq.OrbMember
 ---@field iic integer The roster slot.
 ---@field state integer Where the character is (`登録状態`, `rq.ids.party_state`): 1 in the party, 2 the first army, 3 used in this quest, 4 the second army.
@@ -1924,23 +1928,25 @@ function chest.set(key, val) end
 ---`on_heal`. The rest of the spring (Carolie, the flash, clearing the cell) stays the game's. The calls
 ---that write raise an error for a slot with no character.
 ---
----The other calls are older names for what `rq.party` and `rq.chara` do anywhere: `roster`,
----`get_state` and `set_state` are `rq.party.roster`, `state` and `set_state`; `full_heal` is
----`rq.chara.heal`; the HP and the status are `rq.chara.get` and `rq.chara.set`'s `hp`, `hp_max` and
----`status`. They stay. Since 2.35.0 each call places the spring's patch the first time; before, a
----call made without `rq.orb.install` read 0 and wrote nothing.
+---The other calls are older names for what `rq.party` and `rq.chara` do anywhere, deprecated since
+---2.70.0: `roster`, `get_state` and `set_state` are `rq.party.roster`, `state` and `set_state`;
+---`full_heal` is `rq.chara.heal`; the HP and the status are `rq.chara.get` and `rq.chara.set`'s `hp`,
+---`hp_max` and `status`. They keep working in every 2.x. Since 2.35.0 each call places the
+---spring's patch the first time; before, a call made without `rq.orb.install` read 0 and wrote
+---nothing.
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 No `install` needed.
+---Changed: 2.70.0 Every call but `on_heal` is deprecated.
 ---
 ---```lua
 ---rq.orb.on_heal(function()
----  for _, m in ipairs(rq.orb.roster()) do
+---  for _, m in ipairs(rq.party.roster()) do
 ---    if m.state == 1 or m.state == 2 then
----      rq.orb.full_heal(m.iic)
+---      rq.chara.heal(m.iic)
 ---    elseif m.state == 3 then  -- revive the spent at 30%
----      rq.orb.set_state(m.iic, 2)
----      rq.orb.set_hp(m.iic, math.max(1, math.floor(m.max_hp * 3 / 10)))
+---      rq.party.set_state(m.iic, 2)
+---      rq.chara.set(m.iic, { hp = math.max(1, math.floor(m.hp_max * 3 / 10)) })
 ---    end
 ---  end
 ---end)
@@ -1955,6 +1961,8 @@ local orb = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: every `rq.orb` call makes it.
+---Deprecated: 2.70.0 Remove the call: every `rq.orb` call places the patch.
+---@deprecated
 ---@return boolean ok true when the patch is in place.
 function orb.install() end
 
@@ -1973,6 +1981,8 @@ function orb.on_heal(fn) end
 ---Lists the roster members, slots 20 to 200 with a state other than 0.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.party.roster`, whose rows give `hp_max` in the place of `max_hp`, and `status`.
+---@deprecated
 ---@param state? integer Only members with this state.
 ---@return rq.OrbMember[] members The members.
 function orb.roster(state) end
@@ -1980,6 +1990,8 @@ function orb.roster(state) end
 ---Returns where a character is (`登録状態`). The same as `rq.party.state`.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.party.state`.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@return integer state 1 in the party, 2 the first army, 3 used in this quest, 4 the second army (`rq.ids.party_state`).
 function orb.get_state(iic) end
@@ -1987,6 +1999,8 @@ function orb.get_state(iic) end
 ---Sets where a character is (`登録状態`), with no check. `rq.party.set_state` checks the move.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.party.set_state`, which checks the move.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@param state integer 1 in the party, 2 the first army, 3 used in this quest, 4 the second army (`rq.ids.party_state`).
 function orb.set_state(iic, state) end
@@ -1994,6 +2008,8 @@ function orb.set_state(iic, state) end
 ---Sets a character's status (`状態変化`). The same as `rq.chara.set(iic, { status = n })`.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.chara.set(iic, { status = n })`.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@param status integer The status: 0 none, 1 poison, 2 stun, 3 downed (`rq.ids.state`).
 function orb.set_status(iic, status) end
@@ -2001,6 +2017,8 @@ function orb.set_status(iic, status) end
 ---Returns a character's HP. The same as `rq.chara.get(iic).hp`.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.chara.get(iic).hp`.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@return integer hp HP.
 function orb.get_hp(iic) end
@@ -2008,6 +2026,8 @@ function orb.get_hp(iic) end
 ---Returns a character's most HP. The same as `rq.chara.get(iic).hp_max`.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.chara.get(iic).hp_max`.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@return integer max Most HP.
 function orb.get_max_hp(iic) end
@@ -2015,6 +2035,8 @@ function orb.get_max_hp(iic) end
 ---Sets a character's HP. The same as `rq.chara.set(iic, { hp = n })`.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.chara.set(iic, { hp = n })`.
+---@deprecated
 ---@param iic integer The roster slot.
 ---@param hp integer HP.
 function orb.set_hp(iic, hp) end
@@ -2023,6 +2045,8 @@ function orb.set_hp(iic, hp) end
 ---as they are, as the game's party heals do.
 ---
 ---Since: 0.2.0
+---Deprecated: 2.70.0 Use `rq.chara.heal`; for a downed character, `rq.chara.set(iic, { status = 0 })` first.
+---@deprecated
 ---@param iic integer The roster slot.
 function orb.full_heal(iic) end
 
@@ -2061,6 +2085,8 @@ local skill = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: every `rq.skill` call makes it.
+---Deprecated: 2.70.0 Remove the call: every `rq.skill` call places the hook.
+---@deprecated
 ---@return boolean ok true when the patch is in place.
 function skill.install() end
 
@@ -2260,6 +2286,8 @@ function skill.forms(skill) end
 ---`"skill-window"` group that set the page and call `rq.skilllist.refresh`. `install()` with no
 ---options adds two such entries for the mod, Previous Page and Next Page (`<mod id>.skilllist-prev`
 ---and `-next`), for mods made before 2.17.0; `on_page` greys them and `on_buttons` gets their ids.
+---Those two buttons, with `on_page` and `on_buttons`, are deprecated since 2.70.0; they keep working
+---in every 2.x.
 ---
 ---Since: 0.2.0
 ---Changed: 2.18.0 Lua over the game's own arrays, made longer; 144 rows (were 143).
@@ -2290,7 +2318,8 @@ local skilllist = {}
 ---Changed: 2.17.0 `opts.buttons`; the buttons are at y 660 (were 652), under the list's picture.
 ---Changed: 2.18.0 The buttons are the calling mod's `"skill-window"` entries, placed in the order
 ---entries were added (before, they always took the first row).
----@param opts? {buttons?: boolean} `buttons = false` leaves out Previous Page and Next Page, for a mod that makes its own with `rq.gamebutton`. Default true.
+---Changed: 2.70.0 The buttons it adds without `buttons = false` are deprecated: make them with `rq.gamebutton`.
+---@param opts? {buttons?: boolean} `buttons = false` leaves out Previous Page and Next Page, for a mod that makes its own with `rq.gamebutton`. Default true; the buttons it adds are deprecated since 2.70.0.
 ---@return boolean ok true when the patch is in place.
 function skilllist.install(opts) end
 
@@ -2322,6 +2351,8 @@ function skilllist.on_open(fn) end
 ---Changed: 0.14.0 Every mod's callback runs; the last answer decides.
 ---Changed: 2.18.0 No limit on the number of callbacks (was 16).
 ---Changed: 0.23.0 Returns a remover.
+---Deprecated: 2.70.0 Make the page buttons with `rq.gamebutton` (group `"skill-window"`) and `rq.skilllist.set_page`, as the example under `rq.skilllist` does: `on_page` decides only the Previous and Next that `install` adds.
+---@deprecated
 ---@param fn fun(ctx: rq.SkillListCtx): integer|false|nil Returns the page to show, or false to deny.
 ---@return fun() remove Removes this callback.
 function skilllist.on_page(fn) end
@@ -2337,6 +2368,8 @@ function skilllist.on_page(fn) end
 ---Changed: 2.18.0 The ids are those of `"skill-window"` cells, 200101 to 200104 (were 200037 and
 ---200038); no limit on the number of callbacks (was 16).
 ---Changed: 0.23.0 Returns a remover.
+---Deprecated: 2.70.0 Make the page buttons with `rq.gamebutton` (group `"skill-window"`) and `rq.skilllist.set_page`, as the example under `rq.skilllist` does: each `rq.gamebutton` entry is already an agent control.
+---@deprecated
 ---@param fn fun(prev_id: integer, next_id: integer) Gets the `T_Button` ids; 0 for an arrow that was not made.
 ---@return fun() remove Removes this callback.
 function skilllist.on_buttons(fn) end
@@ -2550,6 +2583,8 @@ local saves = {}
 ---The engine already calls it at boot; calling it again is harmless.
 ---
 ---Since: 0.3.0
+---Deprecated: 2.70.0 Remove the call: the engine places the hook when the game starts.
+---@deprecated
 ---@return boolean ok true when the hook is in place.
 function saves.install() end
 
@@ -3026,6 +3061,8 @@ local chara = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: the calls that need it make it.
+---Deprecated: 2.70.0 Remove the call: the calls that need its hooks place them.
+---@deprecated
 ---@return boolean ok Always true; a failure raises an error.
 function chara.install() end
 
@@ -5450,6 +5487,8 @@ local combat = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: the callbacks make it.
+---Deprecated: 2.70.0 Remove the call: the callbacks place the hooks.
+---@deprecated
 ---@return boolean ok Always true; a failure raises an error.
 function combat.install() end
 
@@ -5923,6 +5962,8 @@ local counter = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: `on_guard_counter` makes it.
+---Deprecated: 2.70.0 Remove the call: `rq.counter.on_guard_counter` places the patch.
+---@deprecated
 ---@return boolean ok Always true; a failure raises an error.
 function counter.install() end
 
@@ -5964,6 +6005,8 @@ local shop = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: `on_stock`, `in_stock` and `stock` make it.
+---Deprecated: 2.70.0 Remove the call: `rq.shop.on_stock`, `in_stock` and `stock` place the hook.
+---@deprecated
 ---@return boolean ok true when the hook is in place; a failure raises an error.
 function shop.install() end
 
@@ -6224,6 +6267,8 @@ local battle = {}
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 Not needed: `on_select_key`, `in_ally_select`, `actor` and `skill_usable` make it.
+---Deprecated: 2.70.0 Remove the call: `rq.battle.on_select_key`, `in_ally_select`, `actor` and `skill_usable` place the hooks.
+---@deprecated
 ---@return boolean ok Always true; a failure raises an error.
 function battle.install() end
 
@@ -7078,6 +7123,8 @@ function battle.set_taunt(iic) end
 ---
 ---Since: 0.12.0
 ---Changed: 2.35.0 Not needed: `set_flame` and `set_mark` make it.
+---Deprecated: 2.70.0 Remove the call: `rq.battle.set_flame` and `set_mark` place the hook.
+---@deprecated
 ---@return boolean ok Always true; a failure raises an error.
 function battle.install_flame() end
 
@@ -7571,7 +7618,8 @@ function battle.snapshot() end
 
 ---A quest, from `rq.quests()`.
 ---@class rq.Quest
----@field id integer The quest number (its index in the game's `Ｑ` array).
+---@field no integer The quest number (its index in the game's `Ｑ` array). Since 2.70.0.
+---@field id integer The quest number, as `no`. Deprecated: 2.70.0 Use `no`: elsewhere a quest's `id` is the id of a quest a mod defined.
 ---@field name string The name.
 ---@field description string The quest's text.
 ---@field map string Where it takes place (`発生場所`).
@@ -7628,6 +7676,7 @@ function battle.snapshot() end
 ---500 in the save, and the calls that take a quest number take its id too.
 ---
 ---Since: 0.2.0
+---Changed: 2.70.0 Each quest of `rq.quests()` gives its number as `no`; `id` is deprecated.
 ---
 ---```lua
 ---rq.chara.define{ id = "mymod:alice", name = "Alice", face = "faces/alice.png", class = 5 }
@@ -7905,7 +7954,8 @@ function quests.on_take(fn) end
 
 ---A quest's data as the quest list shows it, from `rq.quests.get`.
 ---@class rq.QuestData
----@field id integer The quest number.
+---@field no integer The quest number. Since 2.70.0.
+---@field id integer The quest number, as `no`. Deprecated: 2.70.0 Use `no`: elsewhere a quest's `id` is the id of a quest a mod defined (`text_id` here).
 ---@field text_id? string The id of a quest a mod defined (`rq.quests.define`), also when its mod is not loaded; nil for the game's quests. Since 2.41.0.
 ---@field main boolean A main quest: the list's main tab. false for a side quest. Since 2.41.0.
 ---@field name string The name.
@@ -7913,7 +7963,7 @@ function quests.on_take(fn) end
 ---@field place string Where it takes place (`発生場所`, `rq.Quest.map`).
 ---@field special string The text of its special condition, "" when it has none now.
 ---@field state integer 0 locked, 1 available, 2 cleared.
----@field kind "quest"|"fights"|"menu"|"other" The list's marks. `quest` a quest with a map (the map and battle marks); `fights` a quest with fights and no map (the battle mark), whose fights give a half of their EXP after its first clear, a third after the second and a fifth after that; `menu` a quest with no map and no fights (no mark): a story, or a menu such as Alice's Mansion or Scouting at the Bar.
+---@field kind "quest"|"fights"|"menu"|"other" The list's marks. `quest` a quest with a map (the map and battle marks); `fights` a quest with fights and no map (the battle mark), whose fights give a half of their EXP after its first clear, a third after the second and a fifth after that; `menu` a quest with no map and no fights (no mark): a story, or a menu such as Alice's Mansion or Scouting at the Bar. In 3.0.0 `menu` will be `story`, the name `rq.quests.define` would take: a mod that checks for it can accept both.
 ---@field difficulty integer The difficulty the list shows, with the game's addition for the world (2 per world after the first).
 ---@field fame integer The fame the next clear gives, before skill 269 doubles it. The game halves it after each clear.
 ---@field tries integer How many times it was taken.
@@ -7941,6 +7991,7 @@ function quests.on_take(fn) end
 ---Changed: 2.41.0 Takes a mod's quest's id; gives `text_id` and `main`. The description of `kind`'s
 ---`menu` was corrected: the game's kind 3 is any quest with no map and no fights.
 ---Changed: 2.42.0 Gives `map` for a mod's quest with a map.
+---Changed: 2.70.0 Gives the quest number as `no`; `id` is deprecated.
 ---
 ---```lua
 ---local q = rq.quests.get(126)
@@ -10234,7 +10285,13 @@ function encounters.on_encounter(fn) end
 ---It works at once, also from inside the callback, and calling it twice is harmless. Definitions
 ---(`define`, `edit`) are not callbacks and have no remover.
 ---
+---A call or field marked deprecated keeps working in every 2.x. Its entry names what to use instead,
+---an editor with the Lua language server strikes the call through, and the first time a mod makes a
+---deprecated call, `logs\rqmod.log` gets one line naming the mod and the call. 3.0.0 removes only
+---what a 2.x deprecated first, and keeps each removed call working where it can, with that line.
+---
 ---Since: 0.2.0
+---Changed: 2.70.0 Deprecated calls and fields: marked, noted in the log, kept in every 2.x.
 ---
 ---```lua
 ---local remove
@@ -10289,7 +10346,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.69.0"
+rq.version = "2.70.0"
 
 rq.units = units
 rq.items = items

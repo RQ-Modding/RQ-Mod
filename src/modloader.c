@@ -249,6 +249,54 @@ const char *rq_lua_caller_mod(lua_State *L)
 	return lua_mod_tag(L);
 }
 
+/* A line for the log file only, not the console. */
+static void rq_log_file(const char *fmt, ...)
+{
+	char buf[1024];
+	va_list ap;
+
+	if (!g_rq_log)
+		return;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	fprintf(g_rq_log, "[rqmod] %s\n", buf);
+	fflush(g_rq_log);
+}
+
+/* priv.deprecated(call, instead) (2.70.0): lua/deprecated.lua calls it from each call rq.lua marks
+ * ---@deprecated. The first time a mod makes such a call, one line in rqmod.log names the mod, the
+ * call and what to use instead; the call goes on working. The log file only: the console shows a
+ * player the mods they run, which they did not write. 3.0.0's shims, the calls it removes, use the
+ * same note, on the console too (`console` true). */
+static struct { char *mod, *call; } *g_deprecated_seen;
+static int g_deprecated_n, g_deprecated_cap;
+
+int rq_lua_deprecated(lua_State *L)
+{
+	const char *call = luaL_checkstring(L, 1);
+	const char *instead = luaL_checkstring(L, 2);
+	int console = lua_toboolean(L, 3);
+	const char *mod = lua_mod_tag(L);
+
+	for (int i = 0; i < g_deprecated_n; i++) {
+		if (!strcmp(g_deprecated_seen[i].call, call) && !strcmp(g_deprecated_seen[i].mod, mod))
+			return 0;
+	}
+	if (g_deprecated_n == g_deprecated_cap) {
+		g_deprecated_cap = g_deprecated_cap ? g_deprecated_cap * 2 : 32;
+		g_deprecated_seen = xrealloc(g_deprecated_seen, g_deprecated_cap * sizeof *g_deprecated_seen);
+	}
+	g_deprecated_seen[g_deprecated_n].mod = xstrdup(mod);
+	g_deprecated_seen[g_deprecated_n].call = xstrdup(call);
+	g_deprecated_n++;
+	if (console)
+		rq_log("%s calls %s, which is deprecated: %s", mod, call, instead);
+	else
+		rq_log_file("%s calls %s, which is deprecated: %s", mod, call, instead);
+	return 0;
+}
+
 static uint16_t rd16(const uint8_t *p)
 {
 	return (uint16_t)(p[0] | (p[1] << 8));
@@ -1889,6 +1937,7 @@ static void open_rq(lua_State *L)
 	rq_sandbox_open(L, lua_gettop(L));
 	rq_ids_open(L, lua_gettop(L));
 	guard_game_calls(L);
+	rq_deprecated_lua_open(L, lua_gettop(L)); /* 2.70.0: after guard_game_calls, which wraps C functions only */
 	lua_setglobal(L, "rq");
 }
 

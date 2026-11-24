@@ -230,6 +230,9 @@ void rq_state_private(lua_State *L, int priv)
 	/* 2.56.1: a local handed to a call, changed to another (lua/combat.lua, the whole-party support). */
 	lua_pushcfunction(L, rq_lua_ain_patch_call_local);
 	lua_setfield(L, priv, "patch_call_local");
+	/* 2.70.0: a mod's first call of a deprecated call, noted in the log (lua/deprecated.lua). */
+	lua_pushcfunction(L, rq_lua_deprecated);
+	lua_setfield(L, priv, "deprecated");
 }
 
 int rq_lua_random_seed(lua_State *L)

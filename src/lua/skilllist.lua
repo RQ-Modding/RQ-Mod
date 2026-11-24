@@ -15,7 +15,10 @@
 --                            own 60 rows would
 -- The page buttons are a mod's own rq.gamebutton entries ("skill-window"). install() without
 -- buttons = false adds two of them for the mod, Previous Page and Next Page, as the engine's C did.
-local rq = ...
+-- Those two, with on_page and on_buttons, are deprecated since 2.70.0: the first time a mod asks for
+-- them, priv.deprecated notes it in the log (here, not wrapped in lua/deprecated.lua, so that an
+-- error still points at the mod's line).
+local rq, priv = ...
 local ain = rq.ain
 local hook, g, set, call = ain.hook, ain.global, ain.set_global, ain.call
 
@@ -37,8 +40,10 @@ local function logf(fmt, ...)
   rq.log("rq.skilllist: " .. string.format(fmt, ...))
 end
 
+-- on_open, on_page and on_buttons end in `return add_cb(...)`, a tail call that takes their place on
+-- the stack, so level 2 is the mod's line (3 named none before 2.70.0).
 local function add_cb(list, fn, where)
-  if type(fn) ~= "function" then error("rq.skilllist." .. where .. ": expected a function", 3) end
+  if type(fn) ~= "function" then error("rq.skilllist." .. where .. ": expected a function", 2) end
   local cell = { fn = fn }
   list[#list + 1] = cell
   return function()
@@ -190,9 +195,14 @@ end
 
 -- ---- install ----
 
+local OWN_BUTTONS = "make the page buttons with rq.gamebutton (group \"skill-window\") and rq.skilllist.set_page"
+
 function skilllist.install(opts)
   if opts ~= nil and type(opts) ~= "table" then error("rq.skilllist.install: opts must be a table", 2) end
   local want_buttons = not (opts and opts.buttons == false)
+  if want_buttons then
+    priv.deprecated("rq.skilllist.install's Previous and Next buttons", "pass buttons = false and " .. OWN_BUTTONS)
+  end
   if installed then
     if want_buttons and not buttons then add_buttons() end
     return true
@@ -246,8 +256,14 @@ local function need()
 end
 
 function skilllist.on_open(fn) return add_cb(cbs.open, fn, "on_open") end
-function skilllist.on_page(fn) return add_cb(cbs.page, fn, "on_page") end
-function skilllist.on_buttons(fn) return add_cb(cbs.buttons, fn, "on_buttons") end
+function skilllist.on_page(fn)
+  priv.deprecated("rq.skilllist.on_page", OWN_BUTTONS .. "; on_page decides only the buttons install adds")
+  return add_cb(cbs.page, fn, "on_page")
+end
+function skilllist.on_buttons(fn)
+  priv.deprecated("rq.skilllist.on_buttons", OWN_BUTTONS .. "; each rq.gamebutton entry is an agent control")
+  return add_cb(cbs.buttons, fn, "on_buttons")
+end
 
 function skilllist.set_page(p)
   if type(p) ~= "number" then error("rq.skilllist.set_page: page must be a number", 2) end

@@ -2226,4 +2226,15 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	run_embedded(L, rq_index, rq_knownskills_lua, rq_knownskills_lua_len, "=knownskills");
 }
 
+/* The calls rq.lua marks ---@deprecated, wrapped so a mod's first call of each is noted in the log
+ * (lua/deprecated.lua, loader 2.70.0). Last of all, after guard_game_calls, which wraps only C
+ * functions, and before any mod runs. */
+extern const char rq_deprecated_lua[];
+extern const unsigned rq_deprecated_lua_len;
+
+void rq_deprecated_lua_open(lua_State *L, int rq_index)
+{
+	run_embedded(L, rq_index, rq_deprecated_lua, rq_deprecated_lua_len, "=deprecated");
+}
+
 #endif /* RQ_MODLOADER */
