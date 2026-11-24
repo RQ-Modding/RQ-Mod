@@ -279,6 +279,7 @@ int sact_Update(void)
 #endif
 	handle_events();
 #ifdef RQ_MODLOADER
+	rq_debug_on_update();
 	if (rq_ui_wants_frame() || rq_debug_wants_frame())
 		scene_is_dirty = true;
 #endif
@@ -293,8 +294,8 @@ int sact_Update(void)
 #endif
 #ifdef RQ_MODLOADER
 	{
-		int hud = rq_hud_tick();
-		if (hud)
+		/* 2.69.0: the HUD and the mods' sprites ask for a frame when what they draw changed. */
+		if (rq_hud_tick())
 			scene_is_dirty = true;
 		if (rq_sprite_tick())
 			scene_is_dirty = true;
@@ -305,6 +306,9 @@ int sact_Update(void)
 #endif
 	void *sharp = gfx_sharp_3d_take();
 	if (scene_is_dirty) {
+#ifdef RQ_MODLOADER
+		rq_sprite_frame_begin();
+#endif
 		if (sharp)
 			sact_draw_frame_sharp(sharp);
 		else
@@ -317,6 +321,7 @@ int sact_Update(void)
 #endif
 		gfx_swap();
 		scene_is_dirty = false;
+		gfx_update_done(true);
 	} else {
 #ifdef RQ_PROFILE
 		if (split) {
@@ -324,6 +329,7 @@ int sact_Update(void)
 			sact_prof_update_split(t1 - t0, t2 - t1, 0, t3 - t2, 0);
 		}
 #endif
+		gfx_update_done(false);
 	}
 	return 1;
 }

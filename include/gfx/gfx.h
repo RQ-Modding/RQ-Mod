@@ -82,7 +82,25 @@ bool gfx_is_fullscreen(void);
 void gfx_toggle_fullscreen(void);
 void gfx_update_screen_scale(void);
 void gfx_set_wait_vsync(bool wait);
+// RQ MOD (2.69.0): ends an update: one that drew nothing, or any with VSync on, waits until a
+// period of the monitor's refresh rate has passed since the last update ended.
+void gfx_update_done(bool drawn);
 float gfx_get_frame_rate(void);
+
+/* RQ MOD (2.69.0): the GPU that draws the game and the monitor its window is on. */
+struct gfx_gpu_info {
+	const char *vendor;    // GL_VENDOR
+	const char *renderer;  // GL_RENDERER up to its first '/'
+	const char *version;   // GL_VERSION
+	const char *monitor;   // the window's monitor, "" before it is known
+	const char *shown_by;  // the GPU that drives that monitor, "" when Windows does not say
+	int refresh;           // the monitor's refresh rate in Hz, 0 when unknown
+	bool copied;           // drawn by another GPU than shown_by: each frame is copied between them
+	bool vsync;            // the game asks to wait for the monitor (Wait for VSync); a driver may force either
+};
+void gfx_gpu_info(struct gfx_gpu_info *out);
+// Logs the window's monitor and its GPU when the window is on another monitor than last time.
+void gfx_note_display(void);
 
 enum gfx_scaling_type {
 	GFX_SCALE_STANDARD = 0,

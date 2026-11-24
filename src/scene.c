@@ -142,8 +142,27 @@ int scene_set_wp_texture(Texture *tex)
 	return 1;
 }
 
+/*
+ * RQ MOD (2.69.0): the same place again took the sprite out of the scene and put it back, which
+ * marked the scene changed and moved the sprite after the others of its place. When it is already
+ * there (or out of the scene), nothing changes and no frame is asked for; Rance Quest sets its
+ * menus' sprites again on every update.
+ */
+static bool scene_sprite_placed(struct sprite *sp, int z, int z2)
+{
+	struct sprite *next;
+	if (sp->z != z || sp->z2 != z2)
+		return false;
+	if (!sp->in_scene)
+		return true;
+	next = TAILQ_NEXT(sp, entry);
+	return !next || next->z > z || (next->z == z && next->z2 > z2);
+}
+
 void scene_set_sprite_z(struct sprite *sp, int z)
 {
+	if (scene_sprite_placed(sp, z, sp->z2))
+		return;
 	sp->z = z;
 	if (sp->in_scene) {
 		scene_unregister_sprite(sp);
@@ -153,6 +172,8 @@ void scene_set_sprite_z(struct sprite *sp, int z)
 
 void scene_set_sprite_z2(struct sprite *sp, int z, int z2)
 {
+	if (scene_sprite_placed(sp, z, z2))
+		return;
 	sp->z = z;
 	sp->z2 = z2;
 	if (sp->in_scene) {

@@ -2,6 +2,7 @@
  *
  * Hold F3 for the debug action list. Rendering Stats is an engine toggle
  * (OutFox-style, key 6). Mods only append rows through rq.debug.action.
+ * The frame and CPU times behind Rendering Stats are kept always, for rq.debug.stats (2.69.0).
  */
 
 #ifdef RQ_MODLOADER
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "lua.h"
 #include "lauxlib.h"
@@ -58,15 +60,32 @@ static int g_pending_toggle;
 static int g_primed;
 static int g_in_press;
 
-static double g_fps;
-static double g_avg_fps;
 static int g_vpf;
 static double g_memory_mb;
 static int g_verts;
-static uint64_t g_fps_t0;
-static uint64_t g_fps_last;
-static int g_fps_frames;
-static int g_fps_have;
+
+/* Frame and CPU times (2.69.0), kept always so rq.debug.stats can answer: two clock reads a
+ * present and one an update; the process's CPU time and memory once a second. The second rolls
+ * over on the updates, as a still screen draws no frame. */
+static uint64_t g_freq;
+static uint64_t g_first;	/* the first present */
+static uint64_t g_last;		/* the last present */
+static uint64_t g_frames;	/* presents after the first */
+static uint64_t g_updates;	/* sact_Update calls, drawn or not */
+static double g_frame_ms;	/* time between presents, smoothed */
+static double g_swap_ms;	/* time in SDL_GL_SwapWindow, smoothed */
+static double g_swap_total_ms;	/* time in SDL_GL_SwapWindow since the first present */
+static double g_worst_ms;	/* the longest frame of the last whole second */
+static double g_worst_run;	/* the longest frame of the second under way */
+static uint64_t g_sec;		/* when the second under way began */
+static uint64_t g_sec_updates;	/* g_updates then */
+static double g_sec_cpu_ms;	/* the process's CPU time then */
+static double g_cpu;		/* the process's CPU time in the last whole second, % of one core */
+static double g_ups;		/* sact_Update calls a second, over the last whole second */
+static uint64_t g_sec_frames;	/* g_frames when the second under way began */
+static double g_fps;		/* presents a second, over the last whole second */
+static int g_shown;		/* at the last tick: 1 the F3 menu on screen, 2 Rendering Stats */
+static int g_frame_once;	/* one frame asked for, to take the F3 menu or the stats off */
 
 const char *rq_lua_caller_mod(lua_State *L);
 
@@ -219,7 +238,11 @@ int rq_debug_wants_frame(void)
 {
 	if (!g_ready)
 		return 0;
-	return key_is_down_raw(VK_F3) || g_stats_on;
+	if (g_frame_once || key_is_down_raw(VK_F3))
+		return 1;
+	/* 2.69.0: Rendering Stats asks for a frame four times a second to show its numbers; it asked
+	 * on every update, so a still screen drew for it alone and the stats never showed one. */
+	return g_stats_on && (!g_last || SDL_GetPerformanceCounter() - g_last >= g_freq / 4);
 }
 
 void rq_debug_add_verts(int n)
@@ -244,6 +267,14 @@ typedef struct rq_pmc {
 
 __declspec(dllimport) int __stdcall GetProcessMemoryInfo(void *process, rq_pmc *pmc, unsigned long cb);
 __declspec(dllimport) void *__stdcall GetCurrentProcess(void);
+
+typedef struct rq_filetime {
+	unsigned long low;
+	unsigned long high;
+} rq_filetime;
+
+__declspec(dllimport) int __stdcall GetProcessTimes(void *process, rq_filetime *created,
+	rq_filetime *exited, rq_filetime *kernel, rq_filetime *user);
 #endif
 
 static void sample_memory(void)
@@ -257,32 +288,150 @@ static void sample_memory(void)
 #endif
 }
 
-void rq_debug_on_present(void)
+/* The CPU time of every thread of the game since it started, in ms. */
+static double process_cpu_ms(void)
 {
-	uint64_t now = SDL_GetTicks64();
+#ifdef _WIN32
+	rq_filetime c, e, k, u;
+	if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u))
+		return 0.0;
+	uint64_t t = ((((uint64_t)k.high) << 32) | k.low) + ((((uint64_t)u.high) << 32) | u.low);
+	return (double)t / 10000.0;
+#else
+	return (double)clock() * 1000.0 / CLOCKS_PER_SEC;
+#endif
+}
+
+static double ticks_ms(uint64_t ticks)
+{
+	return g_freq ? (double)ticks * 1000.0 / (double)g_freq : 0.0;
+}
+
+/* The last whole second's numbers. */
+static void roll_second(uint64_t now)
+{
+	double secs = ticks_ms(now - g_sec) / 1000.0;
+	double cpu = process_cpu_ms();
+	g_cpu = (cpu - g_sec_cpu_ms) / (secs * 10.0);
+	g_ups = (double)(g_updates - g_sec_updates) / secs;
+	g_fps = (double)(g_frames - g_sec_frames) / secs;
+	g_worst_ms = g_worst_run;
+	g_worst_run = 0.0;
+	g_sec = now;
+	g_sec_updates = g_updates;
+	g_sec_frames = g_frames;
+	g_sec_cpu_ms = cpu;
+	sample_memory();
+}
+
+void rq_debug_on_update(void)
+{
+	uint64_t now;
+	g_updates++;
+	if (!g_first)
+		return;
+	now = SDL_GetPerformanceCounter();
+	if (now - g_sec >= g_freq)
+		roll_second(now);
+}
+
+void rq_debug_on_present(uint64_t swap_start, uint64_t swap_end)
+{
+	uint64_t now = swap_end;
+	double frame, swap;
+	if (!g_freq)
+		g_freq = SDL_GetPerformanceFrequency();
+	swap = swap_end > swap_start ? ticks_ms(swap_end - swap_start) : 0.0;
 	g_vpf = g_verts;
 	g_verts = 0;
-	sample_memory();
-	if (!g_fps_have) {
-		g_fps_t0 = now;
-		g_fps_last = now;
-		g_fps_frames = 1;
-		g_fps_have = 1;
-		g_fps = 0;
-		g_avg_fps = 0;
+	g_frame_once = 0;
+	if (!g_first) {
+		g_first = g_last = g_sec = now;
+		g_sec_updates = g_updates;
+		g_sec_frames = g_frames;
+		g_sec_cpu_ms = process_cpu_ms();
+		sample_memory();
 		return;
 	}
-	g_fps_frames++;
-	if (now > g_fps_last) {
-		double inst = 1000.0 / (double)(now - g_fps_last);
-		if (g_fps <= 0.0)
-			g_fps = inst;
-		else
-			g_fps = g_fps * 0.85 + inst * 0.15;
+	frame = ticks_ms(now - g_last);
+	g_last = now;
+	g_frames++;
+	g_swap_total_ms += swap;
+	if (g_frames == 1) {
+		g_frame_ms = frame;
+		g_swap_ms = swap;
+	} else {
+		g_frame_ms = g_frame_ms * 0.9 + frame * 0.1;
+		g_swap_ms = g_swap_ms * 0.9 + swap * 0.1;
 	}
-	g_fps_last = now;
-	if (now > g_fps_t0)
-		g_avg_fps = (double)g_fps_frames * 1000.0 / (double)(now - g_fps_t0);
+	if (frame > g_worst_run)
+		g_worst_run = frame;
+}
+
+static double avg_fps(void)
+{
+	double ms = g_first ? ticks_ms(g_last - g_first) : 0.0;
+	return ms > 0.0 ? (double)g_frames * 1000.0 / ms : 0.0;
+}
+
+static void cut_copy(char *dst, size_t n, const char *src)
+{
+	snprintf(dst, n, "%s", src ? src : "");
+}
+
+/* rq.debug.stats(): the frame and CPU times, smoothed and counted, and the GPU and the monitor. */
+int rq_lua_debug_stats(lua_State *L)
+{
+	struct gfx_gpu_info gi;
+	uint64_t now;
+	if (!g_freq)
+		g_freq = SDL_GetPerformanceFrequency();
+	now = SDL_GetPerformanceCounter();
+	gfx_gpu_info(&gi);
+	lua_createtable(L, 0, 24);
+	lua_pushnumber(L, g_fps);
+	lua_setfield(L, -2, "fps");
+	lua_pushnumber(L, avg_fps());
+	lua_setfield(L, -2, "avg_fps");
+	lua_pushnumber(L, g_frame_ms);
+	lua_setfield(L, -2, "frame_ms");
+	lua_pushnumber(L, g_worst_ms);
+	lua_setfield(L, -2, "worst_ms");
+	lua_pushnumber(L, g_swap_ms);
+	lua_setfield(L, -2, "swap_ms");
+	lua_pushnumber(L, g_cpu);
+	lua_setfield(L, -2, "cpu");
+	lua_pushnumber(L, g_ups);
+	lua_setfield(L, -2, "updates_per_second");
+	lua_pushnumber(L, g_memory_mb);
+	lua_setfield(L, -2, "memory_mb");
+	lua_pushinteger(L, (lua_Integer)g_frames);
+	lua_setfield(L, -2, "frames");
+	lua_pushinteger(L, (lua_Integer)g_updates);
+	lua_setfield(L, -2, "updates");
+	lua_pushnumber(L, g_first ? ticks_ms(now - g_first) : 0.0);
+	lua_setfield(L, -2, "time_ms");
+	lua_pushnumber(L, process_cpu_ms());
+	lua_setfield(L, -2, "cpu_ms");
+	lua_pushnumber(L, g_swap_total_ms);
+	lua_setfield(L, -2, "swap_total_ms");
+	lua_pushstring(L, gi.renderer);
+	lua_setfield(L, -2, "gpu");
+	lua_pushstring(L, gi.vendor);
+	lua_setfield(L, -2, "gl_vendor");
+	lua_pushstring(L, gi.version);
+	lua_setfield(L, -2, "gl_version");
+	lua_pushstring(L, gi.monitor);
+	lua_setfield(L, -2, "monitor");
+	lua_pushinteger(L, gi.refresh);
+	lua_setfield(L, -2, "refresh");
+	lua_pushstring(L, gi.shown_by);
+	lua_setfield(L, -2, "shown_by");
+	lua_pushboolean(L, gi.copied);
+	lua_setfield(L, -2, "copied");
+	lua_pushboolean(L, gi.vsync);
+	lua_setfield(L, -2, "vsync");
+	return 1;
 }
 
 static void call_press(struct debug_action *a)
@@ -322,6 +471,14 @@ void rq_debug_tick(void)
 			g_act[i].on = rq_sound_master_muted();
 	}
 	f3 = key_is_down_raw(VK_F3) ? 1 : 0;
+	/* A frame to take the menu or the stats off the screen when they close (2.69.0: a still
+	 * screen draws only when asked). */
+	{
+		int shown = (f3 ? 1 : 0) | (g_stats_on ? 2 : 0);
+		if (g_shown & ~shown)
+			g_frame_once = 1;
+		g_shown = shown;
+	}
 	nfire = 0;
 	for (i = 0; i < DEBUG_MAX; i++) {
 		int down;
@@ -398,9 +555,24 @@ int rq_debug_snapshot(struct rq_debug_view *out)
 	if (!g_stats_on)
 		return 1;
 	out->fps = g_fps;
-	out->avg_fps = g_avg_fps;
+	out->avg_fps = avg_fps();
 	out->memory_mb = g_memory_mb;
 	out->vpf = g_vpf;
+	out->frame_ms = g_frame_ms;
+	out->worst_ms = g_worst_ms;
+	out->swap_ms = g_swap_ms;
+	out->cpu = g_cpu;
+	out->updates = g_ups;
+	{
+		struct gfx_gpu_info gi;
+		gfx_gpu_info(&gi);
+		cut_copy(out->gpu, sizeof out->gpu, gi.renderer);
+		cut_copy(out->monitor, sizeof out->monitor, gi.monitor);
+		cut_copy(out->shown_by, sizeof out->shown_by, gi.shown_by);
+		out->refresh = gi.refresh;
+		out->copied = gi.copied ? 1 : 0;
+		out->vsync = gi.vsync ? 1 : 0;
+	}
 	rq_ui_layers(out->screen, (int)sizeof out->screen, out->overlays,
 		RQ_DEBUG_OV, &out->nov);
 	if (menu && out->nov < RQ_DEBUG_OV) {
@@ -546,28 +718,34 @@ void rq_debug_draw(void)
 	if (!v.stats)
 		return;
 	{
-		char line[64];
-		int x = sw - 220;
+		char lines[12][128];
+		int nl = 0;
+		int x = sw - 372;
 		int yy = 8;
-		int h = 18 * (5 + v.nov) + 16;
+		snprintf(lines[nl++], sizeof lines[0], "FPS %.1f, average %.1f", v.fps, v.avg_fps);
+		snprintf(lines[nl++], sizeof lines[0], "Frame %.2f ms, worst %.2f ms", v.frame_ms, v.worst_ms);
+		snprintf(lines[nl++], sizeof lines[0], "Swap %.2f ms, VSync %s", v.swap_ms,
+			 v.vsync ? "on" : "off");
+		snprintf(lines[nl++], sizeof lines[0], "CPU %.0f%% of a core", v.cpu);
+		snprintf(lines[nl++], sizeof lines[0], "Updates %.0f a second", v.updates);
+		snprintf(lines[nl++], sizeof lines[0], "Memory %.1f MB", v.memory_mb);
+		snprintf(lines[nl++], sizeof lines[0], "VPF %d", v.vpf);
+		if (v.gpu[0])
+			snprintf(lines[nl++], sizeof lines[0], "GPU %s", v.gpu);
+		if (v.monitor[0] && v.refresh > 0)
+			snprintf(lines[nl++], sizeof lines[0], "%s, %d Hz", v.monitor, v.refresh);
+		else if (v.monitor[0])
+			snprintf(lines[nl++], sizeof lines[0], "%s", v.monitor);
+		if (v.copied)
+			snprintf(lines[nl++], sizeof lines[0], "Shown by %s, copied", v.shown_by);
+		snprintf(lines[nl++], sizeof lines[0], "%s", v.screen[0] ? v.screen : "other");
 		if (x < 8)
 			x = 8;
-		draw_rect(x, 8, 208, h, 12, 16, 28, 210);
-		snprintf(line, sizeof line, "FPS %.1f", v.fps);
-		draw_text(x + 8, yy, line);
-		yy += 18;
-		snprintf(line, sizeof line, "Memory %.1f MB", v.memory_mb);
-		draw_text(x + 8, yy, line);
-		yy += 18;
-		snprintf(line, sizeof line, "Avg FPS %.1f", v.avg_fps);
-		draw_text(x + 8, yy, line);
-		yy += 18;
-		snprintf(line, sizeof line, "VPF %d", v.vpf);
-		draw_text(x + 8, yy, line);
-		yy += 18;
-		snprintf(line, sizeof line, "%s", v.screen[0] ? v.screen : "other");
-		draw_text(x + 8, yy, line);
-		yy += 18;
+		draw_rect(x, 8, 360, 18 * (nl + v.nov) + 16, 12, 16, 28, 210);
+		for (i = 0; i < nl; i++) {
+			draw_text(x + 8, yy, lines[i]);
+			yy += 18;
+		}
 		for (i = 0; i < v.nov; i++) {
 			draw_text(x + 8, yy, v.overlays[i]);
 			yy += 18;

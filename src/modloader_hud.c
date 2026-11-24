@@ -48,6 +48,7 @@ enum hud_kind {
 /* Text alignment inside the box bw, bh (HUD_TEXT). */
 enum { ALIGN_START, ALIGN_CENTER, ALIGN_END };
 
+/* A new field goes into same_cmd too: a frame is drawn only when a command differs. */
 struct hud_cmd {
 	int kind;
 	int layer; /* 0 the HUD, 1 the top layer (rq.hud.top, 2.11.0) */
@@ -60,7 +61,7 @@ struct hud_cmd {
 	int sx, sy, sw, sh;
 	/* HUD_TEXT: the box the text is aligned in, and no dark edge. */
 	int bw, bh, align, valign, no_edge, bold;
-	/* HUD_GTEXT: the line the game drew, its shadow and the shadow's offset. */
+	/* HUD_GTEXT: the line the game drew, its shadow and the shadow's offset (its text in text). */
 	Texture *tex, *shadow;
 	int dx, dy, sa;
 	struct rq_gametext gt;
@@ -165,8 +166,12 @@ static int g_scroll, g_wheel_seen;
 extern int rq_wheel_steps;
 void mouse_clear_wheel(void);
 static int g_ncmd;
-static int g_drew;
-static struct hud_cmd g_cmd[HUD_MAX_CMD];
+/* RQ MOD (2.69.0): this update's commands and the last update's. The HUD is drawn again every
+ * update, but a frame is asked for only when it changed: a still screen with a mod's HUD no longer
+ * draws every update (rq_hud_tick). */
+static struct hud_cmd g_cmd_store[2][HUD_MAX_CMD];
+static struct hud_cmd *g_cmd = g_cmd_store[0], *g_prev = g_cmd_store[1];
+static int g_nprev;
 static struct hud_cg g_cg[HUD_MAX_CG];
 static int g_ncg;
 
@@ -446,15 +451,52 @@ unsigned char *rq_hud_text_rgba(const char *utf8, float size, int r, int g, int 
 	return px;
 }
 
+/* This update's commands become the last update's; the ones before those are dropped. */
 static void clear_cmds(void)
 {
+	struct hud_cmd *t;
 	int i;
 	g_nclip = 0;
 	g_layer = 0;
 	g_top_clip_on = 0;
-	for (i = 0; i < g_ncmd; i++)
-		free(g_cmd[i].text);
+	for (i = 0; i < g_nprev; i++)
+		free(g_prev[i].text);
+	t = g_prev;
+	g_prev = g_cmd;
+	g_cmd = t;
+	g_nprev = g_ncmd;
 	g_ncmd = 0;
+}
+
+/* Every field but the textures: a game-font line's (HUD_GTEXT) come from a cache by its text and
+ * style, both compared, so the same command draws the same picture. */
+static int same_cmd(const struct hud_cmd *p, const struct hud_cmd *q)
+{
+#define SAME(f) (p->f == q->f)
+	if (!(SAME(kind) && SAME(layer) && SAME(x) && SAME(y) && SAME(w) && SAME(h) && SAME(r) &&
+	      SAME(g) && SAME(b) && SAME(a) && SAME(cg) && SAME(size) && SAME(sx) && SAME(sy) &&
+	      SAME(sw) && SAME(sh) && SAME(bw) && SAME(bh) && SAME(align) && SAME(valign) &&
+	      SAME(no_edge) && SAME(bold) && SAME(dx) && SAME(dy) && SAME(sa)))
+		return 0;
+#undef SAME
+	if (!p->tex != !q->tex || !p->shadow != !q->shadow || !p->text != !q->text)
+		return 0;
+	if (p->text && strcmp(p->text, q->text))
+		return 0;
+	return !memcmp(&p->gt, &q->gt, sizeof p->gt);
+}
+
+/* The HUD differs from the last update's: a frame must show it. */
+static int hud_changed(void)
+{
+	int i;
+	if (g_ncmd != g_nprev)
+		return 1;
+	for (i = 0; i < g_ncmd; i++) {
+		if (!same_cmd(&g_cmd[i], &g_prev[i]))
+			return 1;
+	}
+	return 0;
 }
 
 static struct hud_cmd *push_cmd(int kind)
@@ -466,7 +508,6 @@ static struct hud_cmd *push_cmd(int kind)
 	memset(c, 0, sizeof(*c));
 	c->kind = kind;
 	c->layer = g_layer;
-	g_drew = 1;
 	return c;
 }
 
@@ -1575,6 +1616,7 @@ int rq_lua_hud_text(lua_State *L)
 		c->y = y;
 		c->tex = tex;
 		c->shadow = sh;
+		c->text = strdup(s);
 		c->dx = dx;
 		c->dy = dy;
 		c->sa = sa;
@@ -1965,7 +2007,6 @@ int rq_hud_tick(void)
 	g_capture_mouse = g_capture_mouse &&
 		(key_is_down_raw(VK_LBUTTON) || key_is_down_raw(VK_RBUTTON));
 	clear_cmds();
-	g_drew = 0;
 	mouse_get_pos_raw(&g_mx, &g_my);
 	g_left = key_is_down_raw(VK_LBUTTON);
 	g_right = key_is_down_raw(VK_RBUTTON);
@@ -1983,7 +2024,7 @@ int rq_hud_tick(void)
 	rq_sound_tick();
 	if (!L || g_on_frame_n == 0) {
 		g_watch_round = SDL_GetTicks();
-		return g_drew;
+		return hud_changed();
 	}
 	for (int i = 0; i < g_on_frame_n; i++) {
 		/* A callback can run the game's loop (a Lab job's rq.ain.call), and so this tick
@@ -2016,7 +2057,7 @@ int rq_hud_tick(void)
 	}
 	g_watch_round = SDL_GetTicks();
 	log_exploring_change();
-	return g_drew;
+	return hud_changed();
 }
 
 static void prepare_hud_shader(struct gfx_render_job *job, void *data)

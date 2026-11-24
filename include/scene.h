@@ -81,8 +81,20 @@ static inline void scene_dirty(void)
 	scene_is_dirty = true;
 }
 
+/* RQ MOD (2.69.0): the scene holds the sprite as its state wants it (shown with a picture: in the
+ * scene; hidden: out of it). A setter given the values the sprite already has changes nothing on
+ * screen then, and asks for no frame. */
+static inline bool scene_sprite_settled(struct sprite *sp)
+{
+	return sp->hidden ? !sp->in_scene : sp->in_scene || !sp->has_pixel;
+}
+
 static inline void scene_set_sprite_show(struct sprite *sp, bool show)
 {
+	/* RQ MOD (2.69.0): Rance Quest shows its sprites again on every update of its menus' loops
+	 * (T_Sprite@setShow), so a still menu drew every update. */
+	if (sp->hidden == !show && scene_sprite_settled(sp))
+		return;
 	sp->hidden = !show;
 	scene_sprite_dirty(sp);
 }

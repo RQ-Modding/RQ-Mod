@@ -412,8 +412,13 @@ void sprite_init_custom(struct sact_sprite *sp)
 	sp->sp.to_json = _sprite_to_json;
 }
 
+/* RQ MOD (2.69.0): a setter given the values a sprite already has asks for no frame
+ * (scene_sprite_settled); Rance Quest sets its menus' sprites again on every update. The colours
+ * and the surface area ask for one when they change: they never did, and the menus' updates hid it. */
 void sprite_set_pos(struct sact_sprite *sp, int x, int y)
 {
+	if (sp->rect.x == x && sp->rect.y == y && scene_sprite_settled(&sp->sp))
+		return;
 	sp->rect.x = x;
 	sp->rect.y = y;
 	sprite_dirty(sp);
@@ -421,43 +426,68 @@ void sprite_set_pos(struct sact_sprite *sp, int x, int y)
 
 void sprite_set_x(struct sact_sprite *sp, int x)
 {
+	if (sp->rect.x == x && scene_sprite_settled(&sp->sp))
+		return;
 	sp->rect.x = x;
 	sprite_dirty(sp);
 }
 
 void sprite_set_y(struct sact_sprite *sp, int y)
 {
+	if (sp->rect.y == y && scene_sprite_settled(&sp->sp))
+		return;
 	sp->rect.y = y;
 	sprite_dirty(sp);
 }
 
 void sprite_set_blend_rate(struct sact_sprite *sp, int rate)
 {
-	sp->blend_rate = max(0, min(255, rate));
+	rate = max(0, min(255, rate));
+	if (sp->blend_rate == rate && scene_sprite_settled(&sp->sp))
+		return;
+	sp->blend_rate = rate;
 	sprite_dirty(sp);
 }
 
 void sprite_set_multiply_color(struct sact_sprite *sp, int r, int g, int b)
 {
-	sp->multiply_color.r = max(0, min(255, r));
-	sp->multiply_color.g = max(0, min(255, g));
-	sp->multiply_color.b = max(0, min(255, b));
+	r = max(0, min(255, r));
+	g = max(0, min(255, g));
+	b = max(0, min(255, b));
+	if (sp->multiply_color.r == r && sp->multiply_color.g == g && sp->multiply_color.b == b)
+		return;
+	sp->multiply_color.r = r;
+	sp->multiply_color.g = g;
+	sp->multiply_color.b = b;
+	sprite_dirty(sp);
 }
 
 void sprite_set_add_color(struct sact_sprite *sp, int r, int g, int b)
 {
-	sp->add_color.r = max(0, min(255, r));
-	sp->add_color.g = max(0, min(255, g));
-	sp->add_color.b = max(0, min(255, b));
+	r = max(0, min(255, r));
+	g = max(0, min(255, g));
+	b = max(0, min(255, b));
+	if (sp->add_color.r == r && sp->add_color.g == g && sp->add_color.b == b)
+		return;
+	sp->add_color.r = r;
+	sp->add_color.g = g;
+	sp->add_color.b = b;
+	sprite_dirty(sp);
 }
 
 void sprite_set_surface_area(struct sact_sprite *sp, int x, int y, int w, int h)
 {
+	if (sp->surface_area.x == x && sp->surface_area.y == y && sp->surface_area.w == w &&
+	    sp->surface_area.h == h)
+		return;
 	sp->surface_area = (Rectangle) { x, y, w, h };
+	sprite_dirty(sp);
 }
 
 int sprite_set_draw_method(struct sact_sprite *sp, enum draw_method method)
 {
+	if (sp->draw_method == method && scene_sprite_settled(&sp->sp))
+		return 1;
 	sp->draw_method = method;
 	sprite_dirty(sp);
 	return 1;

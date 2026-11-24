@@ -5,6 +5,8 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <string.h>
+#include <wchar.h>
 #include <SDL.h>
 #include <SDL_syswm.h>
 
@@ -14,6 +16,11 @@
 #define RQ_FILTER_MENU_BASE 0xE100
 #define RQ_FILTER_COUNT 6
 #define RQ_SHARP_3D_MENU 0xE110
+
+/* A laptop with two GPUs runs a program on its faster one when the program asks (NVIDIA Optimus,
+ * AMD switchable graphics); without these, such a laptop may draw the game on its slower GPU. */
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 /* The window's system menu once the filters are in it. */
 static HMENU filter_menu;
@@ -81,6 +88,36 @@ void win32_ui_init(SDL_Window *window)
 	SDL_SetWindowsMessageHook(win_msg_hook, NULL);
 }
 
+void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n)
+{
+	SDL_SysWMinfo info;
+	MONITORINFOEXW mi;
+	HMONITOR mon;
+	if (!out || n <= 0)
+		return;
+	out[0] = '\0';
+	SDL_VERSION(&info.version);
+	if (!window || !SDL_GetWindowWMInfo(window, &info))
+		return;
+	mon = MonitorFromWindow(info.info.win.window, MONITOR_DEFAULTTONEAREST);
+	memset(&mi, 0, sizeof mi);
+	mi.cbSize = sizeof mi;
+	if (!mon || !GetMonitorInfoW(mon, (MONITORINFO *)&mi))
+		return;
+	for (DWORD i = 0; i < 64; i++) {
+		DISPLAY_DEVICEW dd;
+		memset(&dd, 0, sizeof dd);
+		dd.cb = sizeof dd;
+		if (!EnumDisplayDevicesW(NULL, i, &dd, 0))
+			break;
+		if (!wcscmp(dd.DeviceName, mi.szDevice)) {
+			if (!WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, out, n, NULL, NULL))
+				out[0] = '\0';
+			return;
+		}
+	}
+}
+
 void rq_focus_sdl_window(SDL_Window *window)
 {
 	HWND hwnd, fg;
@@ -124,6 +161,13 @@ void win32_ui_mark_scaling(int type)
 void win32_ui_mark_sharp_3d(int on)
 {
 	(void)on;
+}
+
+void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n)
+{
+	(void)window;
+	if (out && n > 0)
+		out[0] = '\0';
 }
 
 void rq_focus_sdl_window(SDL_Window *window)

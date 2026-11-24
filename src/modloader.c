@@ -1639,6 +1639,7 @@ static void open_rq(lua_State *L)
 
 	lua_newtable(L);
 	set_cfn(L, "action", rq_lua_debug_action);
+	set_cfn(L, "stats", rq_lua_debug_stats);
 	lua_setfield(L, -2, "debug");
 
 	lua_newtable(L);

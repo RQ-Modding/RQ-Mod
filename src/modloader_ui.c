@@ -272,6 +272,8 @@ struct ui_snap {
 static atomic_flag g_lock = ATOMIC_FLAG_INIT;
 static int g_ready;
 static atomic_int g_wants;
+/* rqmod-ctl pause: the game held in rq_ui_on_present until resume. */
+static atomic_int g_paused;
 /* rq.ui.shot. Only the VM thread reads these, so a pending one never clashes with the pipe. */
 static int g_lua_shot_wanted;
 static int g_lua_shot_result;
@@ -468,7 +470,9 @@ void rq_ui_on_parts_input(void)
 
 int rq_ui_wants_frame(void)
 {
-	return atomic_load(&g_wants) > 0 || g_lua_shot_wanted;
+	/* A pause holds the game in the next present (rq_ui_on_present): since 2.69.0 a still screen
+	 * presents nothing, so the pause asks for a frame. */
+	return atomic_load(&g_wants) > 0 || g_lua_shot_wanted || atomic_load(&g_paused);
 }
 
 static void service_cgdump(void);
@@ -1361,6 +1365,17 @@ static void build_json(char *dst, int dstsz)
 				cJSON_AddNumberToObject(dbg, "memoryMb", dv.memory_mb);
 				cJSON_AddNumberToObject(dbg, "avgFps", dv.avg_fps);
 				cJSON_AddNumberToObject(dbg, "vpf", dv.vpf);
+				cJSON_AddNumberToObject(dbg, "frameMs", dv.frame_ms);
+				cJSON_AddNumberToObject(dbg, "worstMs", dv.worst_ms);
+				cJSON_AddNumberToObject(dbg, "swapMs", dv.swap_ms);
+				cJSON_AddNumberToObject(dbg, "cpu", dv.cpu);
+				cJSON_AddNumberToObject(dbg, "updatesPerSecond", dv.updates);
+				cJSON_AddStringToObject(dbg, "gpu", dv.gpu);
+				cJSON_AddStringToObject(dbg, "monitor", dv.monitor);
+				cJSON_AddNumberToObject(dbg, "refresh", dv.refresh);
+				cJSON_AddStringToObject(dbg, "shownBy", dv.shown_by);
+				cJSON_AddBoolToObject(dbg, "copied", dv.copied);
+				cJSON_AddBoolToObject(dbg, "vsync", dv.vsync);
 				cJSON_AddStringToObject(dbg, "screen", dv.screen[0] ? dv.screen : "other");
 				for (k = 0; k < dv.nov; k++)
 					cJSON_AddItemToArray(ovs, cJSON_CreateString(dv.overlays[k]));
@@ -6374,7 +6389,6 @@ static void publish_frame(void)
 }
 
 enum { SHOT_IDLE, SHOT_WANTED, SHOT_OK, SHOT_FAILED };
-static atomic_int g_paused;
 static atomic_int g_shot_state;
 static char g_shot_path[512];
 /* rqmod-ctl shot PATH window (2.67.0): taken before the swap, not from the game's picture. */

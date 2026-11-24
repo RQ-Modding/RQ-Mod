@@ -2833,6 +2833,59 @@ local debug = {}
 ---@return boolean ok true when the row was added, replaced or removed.
 function debug.action(action) end
 
+---The game's frame and CPU times, and the GPU and monitor it draws for, as `rq.debug.stats` returns them.
+---
+---The first group is smoothed or covers the last whole second, as F3's Rendering Stats shows it.
+---The counts (`frames`, `updates`, `time_ms`, `cpu_ms`, `swap_total_ms`) only grow: take them at the
+---start and end of a stretch to average it exactly.
+---@class rq.DebugStats
+---@field fps number Frames shown in the last whole second. A still screen shows none: the game draws a frame only when something on the screen changed (F3's Rendering Stats asks for four a second to show its numbers).
+---@field avg_fps number Frames shown a second since the first frame.
+---@field frame_ms number Time between two shown frames in ms, smoothed over the frames shown.
+---@field worst_ms number The longest time between two shown frames in the last whole second, in ms.
+---@field swap_ms number Time the driver took to take a frame (`SDL_GL_SwapWindow`) in ms, smoothed. It grows when the GPU is busy, when the game waits for the monitor (VSync) or when each frame is copied to another GPU (`copied`).
+---@field cpu number The game's CPU time in the last whole second, in percent of one core: 100 is one core busy all the time. Every thread counts.
+---@field updates_per_second number The game's screen updates in the last whole second, drawn or not. On a still screen the game updates about as often as the monitor shows frames and draws none.
+---@field memory_mb number The game's working set in MB, read once a second.
+---@field frames integer Frames shown since the first.
+---@field updates integer The game's screen updates since it started, drawn or not.
+---@field time_ms number Time since the first frame was shown, in ms.
+---@field cpu_ms number The game's CPU time since it started, every thread, in ms.
+---@field swap_total_ms number Time spent in `SDL_GL_SwapWindow` since the first frame, in ms.
+---@field gpu string The GPU that draws the game, as OpenGL names it (`GL_RENDERER` up to its first "/").
+---@field gl_vendor string OpenGL's vendor (`GL_VENDOR`).
+---@field gl_version string OpenGL's version string (`GL_VERSION`).
+---@field monitor string The monitor the window is on, as Windows names it.
+---@field refresh integer That monitor's refresh rate in Hz, 0 when unknown.
+---@field shown_by string The GPU that drives that monitor, "" when Windows does not say.
+---@field copied boolean The game is drawn by one GPU and shown by another, so every frame is copied between them, which costs time each frame (`swap_ms`). Windows draws an OpenGL game on one GPU wherever its window goes.
+---@field vsync boolean The game asks the driver to wait for the monitor before it shows a frame (the game's Wait for VSync setting), which caps `fps` at the monitor's `refresh`. A driver's own setting can force it on or off.
+
+---Returns the game's frame and CPU times, and the GPU and monitor it draws for.
+---
+---The engine keeps these numbers always, at the cost of two clock reads a frame and one an update,
+---whether or not F3's Rendering Stats shows them. For a stretch's average, take the counts at its start and end:
+---`(b.time_ms - a.time_ms) / (b.frames - a.frames)` is the mean time between frames, and
+---`(b.cpu_ms - a.cpu_ms) / (b.time_ms - a.time_ms) * 100` the CPU in percent of one core.
+---
+---The window's monitor and its GPU are also written to `logs\rqmod.log` when the game starts and
+---when the window moves to another monitor.
+---
+---Since: 2.69.0
+---
+---```lua
+---local a = rq.debug.stats()
+---rq.after(3000, function()
+---  local b = rq.debug.stats()
+---  local frames = b.frames - a.frames
+---  rq.log(("%.2f ms a frame, CPU %.0f%% of a core on %s"):format(
+---    frames > 0 and (b.time_ms - a.time_ms) / frames or 0,
+---    (b.cpu_ms - a.cpu_ms) / (b.time_ms - a.time_ms) * 100, b.gpu))
+---end)
+---```
+---@return rq.DebugStats stats The numbers now.
+function debug.stats() end
+
 ---Lets the test pipe (`rqmod-ctl`) see and press a mod's controls.
 ---
 ---Agents and test scripts drive the game through `rqmod-ctl` (`ui`, `hover`, `press`). The game's
@@ -4085,7 +4138,7 @@ function chara.on_level_up(fn) end
 ---@field game_h? integer The game CG's own height, when replaced.
 ---@field frames? integer A moving picture's frames. Since 2.25.0.
 ---@field ms? integer A moving picture's loop, in ms. Since 2.25.0.
----@field drawn? boolean A moving picture was drawn by the game in the last quarter second. Since 2.25.0.
+---@field drawn? boolean A moving picture is in the frame on the screen. Since 2.25.0; the frame on the screen since 2.69.0 (it was the last quarter second).
 
 ---Images from a mod's folder, shown by the game as CGs.
 ---
@@ -7307,8 +7360,9 @@ function battle.set_face(iic, face, opts) end
 ---Returns what `rq.battle.set_face` set for a character.
 ---
 ---Since: 1.12.0
+---Changed: 2.69.0 `drawn` is whether the frame on the screen holds the face (it was: drawn in the last 250 ms).
 ---@param iic integer The ally's roster slot.
----@return {face?: integer|string, temp?: integer|string, temp_ms?: integer, card?: integer, drawn: boolean}|nil face `face` the lasting face and `temp` the one for a while (a CG number or the GIF's name; left out for the game's), `temp_ms` the ms left, `card` the card (1 to 5) in a fight, `drawn` whether it was drawn in the last 250 ms; nil when nothing is set.
+---@return {face?: integer|string, temp?: integer|string, temp_ms?: integer, card?: integer, drawn: boolean}|nil face `face` the lasting face and `temp` the one for a while (a CG number or the GIF's name; left out for the game's), `temp_ms` the ms left, `card` the card (1 to 5) in a fight, `drawn` whether the frame on the screen holds it; nil when nothing is set.
 function battle.get_face(iic) end
 
 ---What `rq.battle.on_hp` gets.
@@ -9262,6 +9316,7 @@ function gamebutton.add(spec) end
 ---Lists the groups and their entries.
 ---
 ---Since: 2.16.0
+---Changed: 2.69.0 The `"system-menu"` group lists its entries again (from 2.59.0 it listed none and its `row` was false).
 ---@return rq.GameButtonGroup[] groups One for each group.
 function gamebutton.groups() end
 
@@ -10234,7 +10289,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.68.0"
+rq.version = "2.69.0"
 
 rq.units = units
 rq.items = items
@@ -10258,12 +10313,17 @@ function rq.log(...) end
 ---Calls `fn` once on every game update.
 ---
 ---Draw with `rq.hud.*` here, and check input or game state. Every mod may register callbacks; they
----run in load order. An update is not a drawn frame: on a screen that does not redraw it can run
----thousands of times per second, so use `rq.time_ms` for anything that must last a real time. An
----error in `fn` is logged once for each new error text, not on every update.
+---run in load order. An update is not a drawn frame: the game draws a frame only when something on
+---the screen changed, the HUD included, and updates in between. On a still screen updates come
+---about as often as the monitor shows frames; while the screen moves, once a frame, which with VSync
+---off can be hundreds of times a second. Use `rq.time_ms` for anything that must last a real time.
+---An error in `fn` is logged once for each new error text, not on every update.
 ---
 ---Since: 0.2.0
 ---Changed: 0.3.0 Every mod keeps its own callback (before, the last mod replaced the others).
+---Changed: 2.69.0 A still screen updates about as often as the monitor shows frames (it updated
+---thousands of times a second), and a HUD drawn the same as on the last update asks for no new
+---frame.
 ---
 ---```lua
 ---rq.on_frame(function()

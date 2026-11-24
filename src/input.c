@@ -776,6 +776,9 @@ static void handle_window_event(SDL_Event *e)
 		gfx_update_screen_scale();
 		gfx_swap();
 		break;
+	case SDL_WINDOWEVENT_DISPLAY_CHANGED:
+		gfx_note_display();
+		break;
 	}
 }
 

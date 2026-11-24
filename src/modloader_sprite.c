@@ -149,10 +149,14 @@ struct msprite {
 	int bz;              /* the target's z; z is added to it */
 	int at_hidden;       /* the target is not shown */
 	unsigned at_seen;    /* the tick it last followed */
+	int at_moved;        /* bx, by, bz or at_hidden changed since attached() last placed it */
 };
 
 static struct msprite *g_spr[SPR_MAX];
 static int g_next_id = 1;
+/* The frames drawn (rq_sprite_frame_begin), so a face or a moving picture knows whether the frame
+ * on screen holds it: on a still screen that frame can be seconds old (2.69.0). */
+static unsigned g_frame_gen;
 static int g_count;
 static struct spr_cg g_cgs[SPR_CG_MAX];
 static int g_reset_cb[SPR_RESET_CB];
@@ -680,10 +684,22 @@ static cJSON *spr_to_json(struct sprite *base, bool verbose)
 }
 
 /* In the scene when it is shown, has something to draw, and its target is shown. */
+/* The sprite belongs in the scene: shown, its target shown, with a picture. */
+static int spr_want(struct msprite *s)
+{
+	return s->show && !s->at_hidden && (spr_texture(s) != NULL || (s->kind == SPR_FLASH && s->fl));
+}
+
+/* Its z in the scene: an attached sprite's is its target's plus its own. */
+static int spr_z(struct msprite *s)
+{
+	return s->at != AT_NONE ? s->bz + s->z : s->z;
+}
+
 static void place(struct msprite *s)
 {
-	int want = s->show && !s->at_hidden && (spr_texture(s) != NULL || (s->kind == SPR_FLASH && s->fl));
-	int z = s->at != AT_NONE ? s->bz + s->z : s->z;
+	int want = spr_want(s);
+	int z = spr_z(s);
 	if (s->sp.z != z)
 		scene_set_sprite_z(&s->sp, z);
 	if (want && !s->sp.in_scene)
@@ -1093,6 +1109,9 @@ static int follow(struct msprite *s, int depth)
 	if (!target_of(s, depth, &x, &y, &z, &shown))
 		return 0;
 	s->at_seen = g_tick;
+	/* Kept until attached() reaches the sprite: a sprite that follows it can move it first. */
+	if (s->bx != x || s->by != y || s->bz != z || s->at_hidden != !shown)
+		s->at_moved = 1;
 	s->bx = x;
 	s->by = y;
 	s->bz = z;
@@ -1947,6 +1966,8 @@ static int advance(int *fn, int *id, int *np)
 }
 
 /* Each attached sprite goes to its target, and goes when that one has gone. */
+/* 1 when an attached sprite moved, showed or hid: a sprite whose target stood still asks for no
+ * frame (2.69.0; it asked for one on every update). */
 static int attached(void)
 {
 	static int gone[SPR_MAX];
@@ -1957,11 +1978,15 @@ static int attached(void)
 		struct msprite *s = g_spr[i];
 		if (!s || s->at == AT_NONE)
 			continue;
-		any = 1;
-		if (follow(s, 0))
-			place(s);
-		else
+		if (follow(s, 0)) {
+			if (s->at_moved || s->sp.z != spr_z(s) || !spr_want(s) != !s->sp.in_scene) {
+				s->at_moved = 0;
+				place(s);
+				any = 1;
+			}
+		} else {
 			gone[n++] = s->id;
+		}
 	}
 	for (i = 0; i < n; i++) {
 		struct msprite *s = by_id(gone[i]);
@@ -2010,7 +2035,7 @@ struct face {
 	int temp_on;
 	int temp_real;
 	double temp_end;
-	uint64_t drawn;       /* real ms of the last draw */
+	unsigned drawn_gen;   /* the frame that last drew it (g_frame_gen); 0 never */
 };
 
 static struct face g_face[FACE_MAX];
@@ -2173,7 +2198,7 @@ int rq_lua_battle_get_face(lua_State *L)
 			lua_setfield(L, -2, "card");
 		}
 	}
-	lua_pushboolean(L, f->drawn && SDL_GetTicks64() - f->drawn < 250);
+	lua_pushboolean(L, f->drawn_gen && f->drawn_gen == g_frame_gen);
 	lua_setfield(L, -2, "drawn");
 	return 1;
 }
@@ -2217,7 +2242,7 @@ int rq_face_render(struct sact_sprite *ss)
 	s->ag = ss->add_color.g;
 	s->ab = ss->add_color.b;
 	spr_render(&s->sp);
-	f->drawn = SDL_GetTicks64();
+	f->drawn_gen = g_frame_gen;
 	return 1;
 }
 
@@ -2330,7 +2355,6 @@ static int faces_tick(void)
 #define MOV_MAX 64
 #define MOV_FRAMES_MAX 1024
 #define MOV_PIXELS (64u * 1024u * 1024u)
-#define MOV_SEEN_MS 250
 
 struct moving {
 	int cg;
@@ -2339,7 +2363,7 @@ struct moving {
 	int cap;
 	struct msprite *s;  /* draws the frames; its gif is g */
 	uint64_t pixels;
-	uint64_t drawn;     /* real ms of the last draw */
+	unsigned drawn_gen; /* the frame that last drew it (g_frame_gen); 0 never */
 };
 
 static struct moving g_mov[MOV_MAX];
@@ -2491,7 +2515,7 @@ int rq_moving_info(int cg, int *frames, int *ms, int *drawn)
 		return 0;
 	*frames = m->g.n;
 	*ms = m->s->fps > 0 ? (int)(m->g.n * 1000.0 / m->s->fps) : m->g.total;
-	*drawn = m->drawn && SDL_GetTicks64() - m->drawn < MOV_SEEN_MS;
+	*drawn = m->drawn_gen && m->drawn_gen == g_frame_gen;
 	return 1;
 }
 
@@ -2519,7 +2543,7 @@ int rq_moving_render(struct sact_sprite *ss)
 	s->ag = ss->add_color.g;
 	s->ab = ss->add_color.b;
 	spr_render(&s->sp);
-	m->drawn = SDL_GetTicks64();
+	m->drawn_gen = g_frame_gen;
 	return 1;
 }
 
@@ -2530,7 +2554,7 @@ Texture *rq_moving_part_frame(int cg, int w, int h)
 
 	if (!g_mov_live || !(m = mov_of(cg)) || !m->ready || m->g.w != w || m->g.h != h)
 		return NULL;
-	m->drawn = SDL_GetTicks64();
+	m->drawn_gen = g_frame_gen;
 	return &m->g.t[m->s->cur];
 }
 
@@ -2542,20 +2566,20 @@ void rq_moving_tag(int spno, int cg)
 		ss->rq_whole_cg = cg;
 }
 
-/* Each frame: the frame of each moving picture; a redraw only while one is on screen. */
+/* Each update: the frame of each moving picture; a redraw only while one is on screen, drawn in
+ * the last frame shown (2.69.0: drawn in the last 250 ms, which a still screen that draws only what
+ * changed outlasts, so a picture with slower frames stopped). */
 static int moving_tick(void)
 {
-	uint64_t now;
 	int i, dirty = 0;
 
 	if (!g_mov_live)
 		return 0;
-	now = SDL_GetTicks64();
 	for (i = 0; i < g_nmov; i++) {
 		struct moving *m = &g_mov[i];
 		if (!m->ready || m->g.n < 2)
 			continue;
-		if (gif_step(m->s, NULL, NULL, NULL) && m->drawn && now - m->drawn < MOV_SEEN_MS)
+		if (gif_step(m->s, NULL, NULL, NULL) && m->drawn_gen && m->drawn_gen == g_frame_gen)
 			dirty = 1;
 	}
 	return dirty;
@@ -2707,6 +2731,12 @@ char *rq_sprite_scene_json(void)
 /* ---- each update ---- */
 
 /* Before the scene is drawn: CGs that changed, and sprites kept to a screen. */
+void rq_sprite_frame_begin(void)
+{
+	if (!++g_frame_gen)
+		g_frame_gen = 1;
+}
+
 int rq_sprite_tick(void)
 {
 	static int fn[SPR_MAX * 2], id[SPR_MAX * 2];

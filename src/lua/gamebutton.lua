@@ -1522,11 +1522,12 @@ function gamebutton.groups()
       y = e.cell and ST_CELLS[e.cell][2] or (e.row and LIST_Y + ROW_H * (e.row - 1)), spot = e.spot,
       icon = e.icon_now, state = e.state or "hidden", list = e.list, row = e.row, text = e.text_now }
   end
-  local list = { shown = L.shown == true, open = L.open == true, rows = {} }
+  -- The status page's MODS list (until 2.69.0 a second local `list`, which hid the menu's entries).
+  local mods_list = { shown = L.shown == true, open = L.open == true, rows = {} }
   if L.shown then
     local c = ST_CELLS[ST_MODS]
-    list.button, list.x, list.y, list.width = ST_MODS_ID, c[1], c[2], L.w
-    for i, e in ipairs(L.rows) do list.rows[i] = e.mod .. "." .. e.id end
+    mods_list.button, mods_list.x, mods_list.y, mods_list.width = ST_MODS_ID, c[1], c[2], L.w
+    for i, e in ipairs(L.rows) do mods_list.rows[i] = e.mod .. "." .. e.id end
   end
   local map = {}
   for _, e in ipairs(live("map")) do
@@ -1538,7 +1539,7 @@ function gamebutton.groups()
   return {
     { name = "system-menu", open = mode > 0, row = #list > 0, entries = list },
     { name = "skill-window", open = sw_open(), entries = skill },
-    { name = "status", open = rq.statuspage.chara() ~= nil, entries = status, list = list },
+    { name = "status", open = rq.statuspage.chara() ~= nil, entries = status, list = mods_list },
     { name = "map", open = mp.made, entries = map },
   }
 end

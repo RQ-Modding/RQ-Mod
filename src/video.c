@@ -19,6 +19,7 @@
 #include "gfx/gl.h"
 #include <cglm/cglm.h>
 #include <string.h>
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 
@@ -316,6 +317,98 @@ static void set_window_title(void)
 static bool gfx_initialized = false;
 
 /*
+ * RQ MOD (2.69.0): which GPU draws the game and which shows its window.
+ *
+ * Windows draws an OpenGL program on one GPU wherever its window goes. On a laptop with an
+ * external GPU that GPU was the laptop's, even for a window made on the external GPU's monitor and
+ * with Windows' graphics setting naming the external GPU. On a monitor another GPU drives, every
+ * frame is copied from one GPU to the other: there about 3 ms a frame at 1920x1080, so the game
+ * showed 140 frames a second on that monitor and 301 on the laptop's own panel.
+ */
+static struct {
+	char vendor[64];
+	char renderer[128];
+	char version[128];
+	char monitor[64];
+	char shown_by[128];
+	int display;
+	int refresh;
+	bool copied;
+} gpu = { .display = -1 };
+
+static void gpu_text(char *dst, size_t n, const GLubyte *s, bool cut)
+{
+	snprintf(dst, n, "%s", s ? (const char *)s : "");
+	char *slash = cut ? strchr(dst, '/') : NULL;
+	if (slash)
+		*slash = '\0';
+}
+
+// A GPU's name in lower case without "(r)" and "(tm)", to compare two names of one GPU.
+static void gpu_key(const char *in, char *out, size_t n)
+{
+	size_t o = 0;
+	for (size_t i = 0; in[i] && o + 1 < n; i++)
+		out[o++] = (char)tolower((unsigned char)in[i]);
+	out[o] = '\0';
+	static const char *marks[] = { "(r)", "(tm)" };
+	for (int m = 0; m < 2; m++) {
+		size_t len = strlen(marks[m]);
+		char *p;
+		while ((p = strstr(out, marks[m])))
+			memmove(p, p + len, strlen(p + len) + 1);
+	}
+}
+
+// True when the two names are one GPU, or when either is unknown (nothing to say then).
+static bool gpu_same(const char *a, const char *b)
+{
+	char ka[128], kb[128];
+	if (!a[0] || !b[0])
+		return true;
+	gpu_key(a, ka, sizeof ka);
+	gpu_key(b, kb, sizeof kb);
+	return strstr(ka, kb) || strstr(kb, ka);
+}
+
+void gfx_note_display(void)
+{
+	if (!sdl.window)
+		return;
+	int idx = SDL_GetWindowDisplayIndex(sdl.window);
+	if (idx < 0 || idx == gpu.display)
+		return;
+	gpu.display = idx;
+	const char *name = SDL_GetDisplayName(idx);
+	SDL_DisplayMode mode;
+	gpu.refresh = SDL_GetCurrentDisplayMode(idx, &mode) == 0 ? mode.refresh_rate : 0;
+	snprintf(gpu.monitor, sizeof gpu.monitor, "%s", name && name[0] ? name : "a monitor");
+	win32_ui_monitor_adapter(sdl.window, gpu.shown_by, sizeof gpu.shown_by);
+	gpu.copied = !gpu_same(gpu.renderer, gpu.shown_by);
+	char hz[16] = "";
+	if (gpu.refresh > 0)
+		snprintf(hz, sizeof hz, ", %d Hz", gpu.refresh);
+	rq_log("Window on %s%s, shown by %s", gpu.monitor, hz,
+	       gpu.shown_by[0] ? gpu.shown_by : "a GPU Windows does not name");
+	if (gpu.copied)
+		rq_log("The game is drawn by %s and shown by %s: every frame is copied from one GPU to the "
+		       "other, which costs time each frame. On a monitor that %s drives, the frames go to "
+		       "the screen directly.", gpu.renderer, gpu.shown_by, gpu.renderer);
+}
+
+void gfx_gpu_info(struct gfx_gpu_info *out)
+{
+	out->vendor = gpu.vendor;
+	out->renderer = gpu.renderer;
+	out->version = gpu.version;
+	out->monitor = gpu.monitor;
+	out->shown_by = gpu.shown_by;
+	out->refresh = gpu.refresh;
+	out->copied = gpu.copied;
+	out->vsync = wait_vsync;
+}
+
+/*
  * Reduce window size if the display resolution is smaller than the game
  * resolution.
  */
@@ -400,11 +493,17 @@ int gfx_init(void)
 		ERROR("glewInit failed");
 #endif
 
+	gpu_text(gpu.vendor, sizeof gpu.vendor, glGetString(GL_VENDOR), false);
+	gpu_text(gpu.renderer, sizeof gpu.renderer, glGetString(GL_RENDERER), true);
+	gpu_text(gpu.version, sizeof gpu.version, glGetString(GL_VERSION), false);
+	rq_log("OpenGL: %s (%s), %s", gpu.renderer, gpu.vendor, gpu.version);
+
 	SDL_GL_SetSwapInterval(wait_vsync ? 1 : 0);
 	gl_initialize();
 	gfx_draw_init();
 	gfx_set_window_logical_size(config.view_width, config.view_height);
 	init_window_size();
+	gfx_note_display();
 	atexit(gfx_fini);
 	gfx_clear();
 	icon_init();
@@ -516,8 +615,41 @@ void gfx_update_screen_scale(void)
 	}
 }
 
+/*
+ * RQ MOD (2.69.0): the game's menus wait for input in loops that call Update again and again, and an
+ * update with nothing to draw returned at once, so a still screen held a CPU core (thousands of
+ * updates a second). Such an update now waits until a period of the monitor's refresh rate has
+ * passed since the last update ended, woken early by input: a still screen updates as often as the
+ * monitor shows frames. With VSync on an update that draws waits so too (1 ms short of the period,
+ * the swap keeping the monitor's own pace): the driver takes a frame at once while its queue has
+ * room, so the menus' updates outran the monitor, each one running the game's loop. That is the
+ * pace the game had while every update drew and waited for the monitor (as with a mod's HUD on
+ * screen), so its loops keep their speed. With VSync off an update that draws does not wait.
+ */
+static uint64_t idle_last_update;
+
+void gfx_update_done(bool drawn)
+{
+	uint64_t f = SDL_GetPerformanceFrequency();
+	uint64_t period = f / (uint64_t)(gpu.refresh > 0 ? gpu.refresh : 60);
+	if (drawn && wait_vsync)
+		period = period > f / 1000 ? period - f / 1000 : 0;
+	if (!drawn || wait_vsync) {
+		uint64_t since = SDL_GetPerformanceCounter() - idle_last_update;
+		if (since < period) {
+			int ms = (int)((period - since) * 1000 / f);
+			if (ms > 0)
+				SDL_WaitEventTimeout(NULL, ms);
+		}
+	}
+	idle_last_update = SDL_GetPerformanceCounter();
+}
+
 void gfx_set_wait_vsync(bool wait)
 {
+	/* RQ MOD (2.69.0): said once per change, as it caps the frames at the monitor's rate. */
+	if (wait != wait_vsync)
+		rq_log("VSync %s", wait ? "on: frames wait for the monitor" : "off");
 	wait_vsync = wait;
 	if (gfx_initialized)
 		SDL_GL_SetSwapInterval(wait ? 1 : 0);
@@ -1200,16 +1332,18 @@ void gfx_swap(void)
 	rq_ui_before_swap();
 #endif
 
+	uint64_t swap0 = SDL_GetPerformanceCounter();
 	rq_prof_begin(RQ_PROF_SWAP);
 	SDL_GL_SwapWindow(sdl.window);
 	rq_prof_end(RQ_PROF_SWAP);
+	uint64_t swap1 = SDL_GetPerformanceCounter();
 	glBindFramebuffer(GL_FRAMEBUFFER, main_surface_fb);
 	glViewport(0, 0, sdl.w, sdl.h);
 
 	gfx_update_frame_rate_counter();
 	rq_prof_frame();
 #ifdef RQ_MODLOADER
-	rq_debug_on_present();
+	rq_debug_on_present(swap0, swap1);
 	rq_ui_on_present();
 	rq_discord_tick();
 #endif
