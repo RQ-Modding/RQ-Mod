@@ -2,10 +2,10 @@
  *
  * rq.config: a Mods tab in the game's Config screen. The tab, its page and its
  * hooks are Lua (src/lua/config.lua, built into the exe). C does what Lua cannot:
- * it adds the tab button to the game's button group (a ref argument), tells
- * the Discord row on Other 2 to stay off while that page stands in for the Mods page,
- * and reads and sets the window's magnification filter for Other 2's radio and the 3D at the
- * window's size for its checkbox.
+ * it adds the tab button to the game's button group (a ref argument), tells the agents' view
+ * whether Other 2 stands in for the Mods page, and reads and sets the engine's own settings that
+ * Other 2 shows (2.68.0, as the 3D tab shows its own): the window's magnification filter, the 3D
+ * at the window's size and Discord Rich Presence.
  */
 
 #ifdef RQ_MODLOADER
@@ -143,7 +143,7 @@ static int l_mods(lua_State *L)
 }
 
 /* filter([name]): the window's magnification filter by name ("standard", "bicubic", "nearest",
- * "lanczos", "xbrz"), set first when a name is given, and saved as the title bar's menu saves it. */
+ * "lanczos", "xbrz", "fsr"), set first when a name is given, and saved as the title bar's menu saves it. */
 static int l_filter(lua_State *L)
 {
 	if (!lua_isnoneornil(L, 1)) {
@@ -171,6 +171,16 @@ static int l_sharp(lua_State *L)
 	return 1;
 }
 
+/* discord([on]): Discord Rich Presence on, set first when a boolean is given, and saved in
+ * config.json as before (disableDiscordRichPresence). */
+static int l_discord(lua_State *L)
+{
+	if (!lua_isnoneornil(L, 1))
+		rq_discord_set_enabled(lua_toboolean(L, 1));
+	lua_pushboolean(L, rq_discord_enabled());
+	return 1;
+}
+
 /* Runs config.lua with rq, the calls above and as_mod (modloader_roster.c); sets rq.config. */
 void rq_config_open(lua_State *L, int rq_index)
 {
@@ -185,7 +195,8 @@ void rq_config_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, rq_lua_as_mod);
 	lua_pushcfunction(L, l_filter);
 	lua_pushcfunction(L, l_sharp);
-	if (lua_pcall(L, 6, 1, 0) != LUA_OK) {
+	lua_pushcfunction(L, l_discord);
+	if (lua_pcall(L, 7, 1, 0) != LUA_OK) {
 		rq_log("config: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;

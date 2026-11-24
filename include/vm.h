@@ -65,10 +65,8 @@ enum vm_extra_syscall {
 	VM_XSYS_SKILL_SORT = 0x80000022,
 	VM_XSYS_SHOP_STOCK = 0x80000023,
 	/* 0x80000024 to 0x80000030: the skill list of loaders 0.2.0 to 2.17.0 (now Lua). */
-	VM_XSYS_DISCORD_ADD = 0x80000031,
-	VM_XSYS_DISCORD_SHOW = 0x80000032,
-	VM_XSYS_DISCORD_TOGGLE = 0x80000033,
-	VM_XSYS_DISCORD_DEL = 0x80000034,
+	/* 0x80000031 to 0x80000034: Discord's checkbox on Config's Other 2, up to loader 2.67.0
+	 * (since 2.68.0 a setting of Other 2's block, config.lua). */
 	VM_XSYS_TITLE_ON = 0x80000035,
 	VM_XSYS_TITLE_OFF = 0x80000036,
 	VM_XSYS_ROSTER_DATA = 0x80000037,

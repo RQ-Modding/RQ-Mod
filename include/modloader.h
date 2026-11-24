@@ -373,7 +373,8 @@ int rq_hud_syscall(int code);
 int rq_hud_install(struct ain *ain);
 void rq_discord_init(struct ain *ain);
 void rq_discord_tick(void);
-int rq_discord_syscall(int code);
+int rq_discord_enabled(void);
+void rq_discord_set_enabled(int on);
 int rq_hud_tick(void);
 void rq_hud_draw(void);
 int rq_hud_block_mouse(void);
@@ -576,7 +577,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.67.0"
+#define RQ_VERSION "2.68.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

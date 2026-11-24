@@ -9,6 +9,7 @@ RQ MOD is a fork. Most of this code was written by other people.
 | [Lua 5.4.7](https://www.lua.org/) | Lua.org, PUC-Rio | MIT | `third_party/lua` |
 | [cJSON](https://github.com/DaveGamble/cJSON) | Dave Gamble and contributors | MIT | `src/cJSON.c` |
 | [PL_MPEG](https://github.com/phoboslab/pl_mpeg) | Dominic Szablewski | MIT | `include/pl_mpeg.h`, the movie player (`src/movie_plmpeg.c`); Rance Quest plays no movie |
+| [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | Advanced Micro Devices, Inc. | MIT | ported to GLSL in `shaders/present_fsr_easu.f.glsl` and `shaders/present_fsr.f.glsl`, the filter "FSR 1 (AMD)" |
 | [Rance Browser](https://github.com/RQ-Modding/rance-browser) | RQ Modding, with code of xsystem4 and libsys4 | GPL-2.0-or-later | `subprojects/rance-browser` (`rance-browser.exe`), its own repository |
 | [RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) | RQ Modding, with code of xsystem4 | GPL-2.0-or-later | `subprojects/rq-scene-editor` (`rq-scene-editor.exe`), its own repository |
 | [Dear ImGui 1.92.9](https://github.com/ocornut/imgui) | Omar Cornut and contributors | MIT | in Rance Browser and RQ Scene Editor only (`subprojects/rance-browser/third_party/cimgui/imgui`) |

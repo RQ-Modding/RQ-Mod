@@ -90,6 +90,7 @@ enum gfx_scaling_type {
 	GFX_SCALE_NEAREST = 2,
 	GFX_SCALE_LANCZOS = 3,
 	GFX_SCALE_XBRZ = 4,
+	GFX_SCALE_FSR = 5,      // RQ MOD 2.68.0: AMD FidelityFX Super Resolution 1 (EASU, then RCAS)
 	GFX_SCALE_COUNT
 };
 

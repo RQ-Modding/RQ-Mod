@@ -10234,7 +10234,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.67.0"
+rq.version = "2.68.0"
 
 rq.units = units
 rq.items = items
@@ -11171,7 +11171,8 @@ function sound.set_volume(handle, volume, fade_ms) end
 ---@field knob rq.UiPiece The slider knob.
 ---@field knob_hot rq.UiPiece The knob while hovered or dragged.
 ---@field list_text rq.HudTextStyle List row text.
----@field list_current {r: integer, g: integer, b: integer} The color of the chosen list row.
+---@field list_current rq.HudTextStyle|{r: integer, g: integer, b: integer} The chosen list row's text: its color, or since 2.68.0 any of its style's fields (an outline, a size) over `list_text`.
+---@field list_hover? rq.HudTextStyle The text of the list row under the mouse, over `list_text` and `list_current`, as the 3D tab's rows turn red. Not on a disabled row. Since 2.68.0.
 ---@field scrollbar {r: integer, g: integer, b: integer, a: integer} A list's scroll bar.
 ---@field sound {hover?: integer, click?: integer, error?: integer} Sound numbers; nil plays none.
 ---@field button_style? string The button style `rq.uikit.button` draws without `opts.style`. The hub theme's is "large". Since 2.6.0.
@@ -11596,9 +11597,24 @@ function uikit.panel(opts, fn) end
 ---Since: 1.7.0
 ---Changed: 2.5.0 Stays inside a clip of your own; before, its clip replaced yours.
 ---Changed: 2.6.0 The game's scroll bar with a theme that has `scroll`.
----@param items (string|{text: string, disabled?: boolean, tip?: string|rq.UiTip})[] The rows; `tip` since 2.13.0.
+---Changed: 2.68.0 Added a row's `id`, `opts.bar` and `opts.inset`, the theme's `list_hover`, and `list_current` as a whole style.
+---
+---Agents see each row in `rq.ui.get` as `row-<list id>-<row>`, the row named by its `id` when it has
+---one (2.68.0), else by its text. A list drawn as the game's 3D tab draws its own (no bar, the chosen
+---row blue and the hovered one red, as Config's Other 2 shows RQ MOD's settings since 2.68.0):
+---
+---```lua
+---local th = rq.uikit.copy_theme(rq.uikit.themes.config)
+---th.list_text = { font = "game", face = 258, size = 20, spacing = 2, outline = { 64, 64, 96 } }
+---th.list_current = { r = 0, g = 0, b = 255, outline = { 255, 255, 255 } }
+---th.list_hover = { r = 255, g = 0, b = 0, outline = { 128, 128, 128 } }
+---rq.uikit.use(th)
+---local i, changed = rq.uikit.list({ { text = "Fast", id = "fast" }, { text = "Slow", id = "slow" } }, pick,
+---  { id = "speed", x = 580, y = 111, w = 298, h = 156, row_h = 20, block = false, bar = false, inset = 2 })
+---```
+---@param items (string|{text: string, disabled?: boolean, tip?: string|rq.UiTip, id?: string|integer})[] The rows; `tip` since 2.13.0; `id` (2.68.0) names the row for agents instead of its text.
 ---@param index? integer The chosen row; nil for none.
----@param opts rq.UiPlace|{row_h?: integer, block?: boolean} `w` and `h` are needed. `row_h` (default 30), `block = false` leaves out the dark block.
+---@param opts rq.UiPlace|{row_h?: integer, block?: boolean, bar?: boolean, inset?: integer} `w` and `h` are needed. `row_h` (default 30), `block = false` leaves out the dark block, `bar = false` (2.68.0) draws no bar under the chosen and the hovered rows (the theme's `list_current` and `list_hover` show them), `inset` (2.68.0) the text's left inset inside a row in pixels (default 10).
 ---@return integer|nil index The chosen row.
 ---@return boolean changed true on the update it changed.
 function uikit.list(items, index, opts) end

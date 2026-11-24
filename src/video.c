@@ -75,7 +75,7 @@ static GLint loc_xbrz_tex_size = -1;
 static int scaling_type = GFX_SCALE_STANDARD;
 
 static const char *scaling_names[GFX_SCALE_COUNT] = {
-	"standard", "bicubic", "nearest", "lanczos", "xbrz"
+	"standard", "bicubic", "nearest", "lanczos", "xbrz", "fsr"
 };
 
 const char *gfx_scaling_name(int type)
@@ -167,7 +167,7 @@ static struct {
 	bool armed;               // the next swap shows the view at the window's size
 	bool shown;               // the last swap showed it
 	float rect[4];            // the view's place in the game's picture (0 to 1)
-	struct layered_shader plain, bicubic, lanczos, xbrz;
+	struct layered_shader plain, bicubic, lanczos, xbrz, fsr;
 	float logged_scale;
 	int logged_w, logged_h;
 } sharp = { .on = true, .logged_scale = -1.f };
@@ -538,6 +538,13 @@ void gfx_clear(void)
 }
 
 static mat4 mw_transform = GLM_MAT4_IDENTITY_INIT;
+// A picture drawn whole into another through a framebuffer, one texel per pixel, rows kept.
+static mat4 identity_transform = GLM_MAT4_IDENTITY_INIT;
+static mat4 fbo_transform = MAT4(
+	2, 0, 0, -1,
+	0, 2, 0, -1,
+	0, 0, 1,  0,
+	0, 0, 0,  1);
 
 void gfx_set_view_offset(int x, int y)
 {
@@ -729,6 +736,10 @@ static struct layered_shader *layered_for(int type)
 		ls = &sharp.xbrz;
 		path = "shaders/present_xbrz.f.glsl";
 		break;
+	case GFX_SCALE_FSR:
+		ls = &sharp.fsr;
+		path = "shaders/present_fsr.f.glsl";
+		break;
 	default:
 		break;
 	}
@@ -741,16 +752,17 @@ static struct layered_shader *layered_for(int type)
 
 struct layered_draw {
 	struct layered_shader *ls;
+	const struct texture *black, *white;
 	GLuint hires;
 };
 
 static void prepare_layered(possibly_unused struct gfx_render_job *job, void *data)
 {
 	struct layered_draw *d = data;
-	glUniform2f(d->ls->tex_size, (float)sharp.layer[0].w, (float)sharp.layer[0].h);
+	glUniform2f(d->ls->tex_size, (float)d->black->w, (float)d->black->h);
 	glUniform4fv(d->ls->hires_rect, 1, sharp.rect);
 	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, sharp.layer[1].handle);
+	glBindTexture(GL_TEXTURE_2D, d->white->handle);
 	glUniform1i(d->ls->white_tex, 1);
 	glActiveTexture(GL_TEXTURE2);
 	glBindTexture(GL_TEXTURE_2D, d->hires);
@@ -758,21 +770,24 @@ static void prepare_layered(possibly_unused struct gfx_render_job *job, void *da
 	glActiveTexture(GL_TEXTURE0);
 }
 
-// The two layers through a layered shader, each sampled with filter (GL_LINEAR or GL_NEAREST).
-static void draw_layered(struct layered_shader *ls, GLuint hires, GLint filter, GLfloat *world, GLfloat *viewt)
+// Two layers (the scene with the view black and white: sharp.layer, or FSR's enlargements of them)
+// through a layered shader, each sampled with filter (GL_LINEAR or GL_NEAREST).
+static void draw_layered(struct layered_shader *ls, const struct texture *black, const struct texture *white,
+		GLuint hires, GLint filter, GLfloat *world, GLfloat *viewt)
 {
+	const struct texture *both[2] = { black, white };
 	for (int i = 0; i < 2; i++) {
-		glBindTexture(GL_TEXTURE_2D, sharp.layer[i].handle);
+		glBindTexture(GL_TEXTURE_2D, both[i]->handle);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
 	}
 	glBindTexture(GL_TEXTURE_2D, 0);
-	struct layered_draw d = { ls, hires };
+	struct layered_draw d = { ls, black, white, hires };
 	ls->s.prepare = prepare_layered;
 	struct gfx_render_job job = {
 		.shader = &ls->s,
 		.shape = GFX_RECTANGLE,
-		.texture = sharp.layer[0].handle,
+		.texture = black->handle,
 		.world_transform = world,
 		.view_transform = viewt,
 		.data = &d
@@ -785,6 +800,148 @@ static void draw_layered(struct layered_shader *ls, GLuint hires, GLint filter, 
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glActiveTexture(GL_TEXTURE0);
+}
+
+/*
+ * RQ MOD (2.68.0): the filter "fsr", AMD FidelityFX Super Resolution 1. Its first pass (EASU,
+ * shaders/present_fsr_easu.f.glsl) enlarges the picture shown into fsr.up at the window's view
+ * size; the present (RCAS, shaders/present_fsr.f.glsl) then sharpens that one, one texel for each
+ * pixel. With the 3D at the window's size both layers are enlarged (up[0] and up[1], as float
+ * pictures) and the layered present sharpens the two. A window smaller than the game's picture
+ * (FSR only enlarges), or a shader or a picture that failed, is drawn with Lanczos instead.
+ */
+static struct {
+	struct shader easu, rcas;
+	GLint easu_tex_size, rcas_tex_size;
+	bool tried, broken;
+	GLuint fb;
+	struct texture up[2];
+	GLint up_format[2];
+	int logged_w, logged_h;
+} fsr;
+
+static void fsr_fail(const char *what)
+{
+	WARNING("Magnification FSR 1: %s; Lanczos is used instead", what);
+	rq_log("Magnification FSR 1: %s; Lanczos is used instead", what);
+	fsr.broken = true;
+}
+
+// A shader from one fragment file, or false with a warning (the game goes on without it).
+static bool load_soft(struct shader *dst, const char *path)
+{
+	GLchar *text = try_read_shader(path);
+	if (!text) {
+		WARNING("%s not found", path);
+		return false;
+	}
+	const GLchar *source[2] = { glsl_preamble, text };
+	GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fs, 2, source, NULL);
+	glCompileShader(fs);
+	SDL_free(text);
+	GLint ok = 0;
+	glGetShaderiv(fs, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		char log[1024] = "";
+		glGetShaderInfoLog(fs, sizeof log, NULL, log);
+		WARNING("%s: %s", path, log);
+		glDeleteShader(fs);
+		return false;
+	}
+	GLuint vs = gfx_load_shader_file("shaders/render.v.glsl", GL_VERTEX_SHADER, NULL);
+	GLuint program = glCreateProgram();
+	glAttachShader(program, vs);
+	glAttachShader(program, fs);
+	glLinkProgram(program);
+	glDeleteShader(vs);
+	glDeleteShader(fs);
+	glGetProgramiv(program, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		WARNING("%s did not link", path);
+		glDeleteProgram(program);
+		return false;
+	}
+	dst->program = program;
+	dst->world_transform = glGetUniformLocation(program, "world_transform");
+	dst->view_transform = glGetUniformLocation(program, "view_transform");
+	dst->texture = glGetUniformLocation(program, "tex");
+	dst->vertex_pos = glGetAttribLocation(program, "vertex_pos");
+	dst->vertex_uv = glGetAttribLocation(program, "vertex_uv");
+	dst->prepare = NULL;
+	return true;
+}
+
+static void fsr_prepare_easu(possibly_unused struct gfx_render_job *job, void *data)
+{
+	Texture *t = data;
+	glUniform2f(fsr.easu_tex_size, (float)t->w, (float)t->h);
+}
+
+static void fsr_prepare_rcas(possibly_unused struct gfx_render_job *job, void *data)
+{
+	Texture *t = data;
+	glUniform2f(fsr.rcas_tex_size, (float)t->w, (float)t->h);
+}
+
+// Whether FSR draws a picture of w by h into the window's view: its shaders loaded, the view no
+// smaller than the picture.
+static bool fsr_usable(int w, int h)
+{
+	if (fsr.broken)
+		return false;
+	if (!fsr.tried) {
+		fsr.tried = true;
+		if (!load_soft(&fsr.easu, "shaders/present_fsr_easu.f.glsl")
+				|| !load_soft(&fsr.rcas, "shaders/present_fsr.f.glsl")) {
+			fsr_fail("its shaders did not load");
+			return false;
+		}
+		fsr.easu_tex_size = glGetUniformLocation(fsr.easu.program, "tex_size");
+		fsr.rcas_tex_size = glGetUniformLocation(fsr.rcas.program, "tex_size");
+		fsr.easu.prepare = fsr_prepare_easu;
+		fsr.rcas.prepare = fsr_prepare_rcas;
+		glGenFramebuffers(1, &fsr.fb);
+	}
+	return sdl.viewport.w >= w && sdl.viewport.h >= h
+		&& sdl.viewport.w <= max_texture_size && sdl.viewport.h <= max_texture_size;
+}
+
+// EASU: src enlarged into fsr.up[i] at the window's view size, kept as format (GL_RGBA8, or
+// GL_RGBA16F for a layer of the 3D at the window's size). Leaves fsr.fb bound.
+static bool fsr_enlarge(int i, struct texture *src, GLint format)
+{
+	int w = sdl.viewport.w, h = sdl.viewport.h;
+	struct texture *t = &fsr.up[i];
+	if (!t->handle || t->w != w || t->h != h || fsr.up_format[i] != format) {
+		fsr.up_format[i] = 0;
+		if (!make_texture(t, w, h, format, format == GL_RGBA8 ? GL_UNSIGNED_BYTE : GL_FLOAT)) {
+			fsr_fail("no picture at the window's size");
+			return false;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, fsr.fb);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->handle, 0);
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+			fsr_fail("its picture cannot be drawn into");
+			return false;
+		}
+		fsr.up_format[i] = format;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, fsr.fb);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->handle, 0);
+	glViewport(0, 0, w, h);
+	struct gfx_render_job job = {
+		.shader = &fsr.easu,
+		.shape = GFX_RECTANGLE,
+		.texture = src->handle,
+		.world_transform = identity_transform[0],
+		.view_transform = fbo_transform[0],
+		.data = src
+	};
+	glDisable(GL_BLEND);
+	gfx_render(&job);
+	glEnable(GL_BLEND);
+	return true;
 }
 
 static void attach_main_surface(void)
@@ -857,13 +1014,8 @@ void gfx_layer_finish(struct texture *x, Rectangle *rect)
 	sharp.rect[3] = (float)(rect->y + rect->h) / sdl.h;
 
 	// The game's picture: black + (white - black) * the view at the game's size, one pixel each.
-	static mat4 identity = GLM_MAT4_IDENTITY_INIT;
-	static mat4 fbo_transform = MAT4(
-		2, 0, 0, -1,
-		0, 2, 0, -1,
-		0, 0, 1,  0,
-		0, 0, 0,  1);
-	draw_layered(ls, x->handle, GL_NEAREST, identity[0], fbo_transform[0]);
+	draw_layered(ls, &sharp.layer[0], &sharp.layer[1], x->handle, GL_NEAREST, identity_transform[0],
+		fbo_transform[0]);
 	sharp.armed = true;
 
 	// Once per size of the 3D's picture (a resize draws one frame at the old size first).
@@ -965,18 +1117,35 @@ void gfx_swap(void)
 	if (dw != drawable_w || dh != drawable_h)
 		gfx_update_screen_scale();
 
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(sdl.viewport.x, sdl.viewport.y, sdl.viewport.w, sdl.viewport.h);
-	gfx_clear();
-
 	static mat4 wv_transform = MAT4(
 		2,  0, 0, -1,
 		0, -2, 0,  1,
 		0,  0, 1,  0,
 		0,  0, 0,  1);
+	int type = scaling_type;
+	// FSR 1 (2.68.0) only enlarges; a smaller window, or FSR failing, is drawn with Lanczos.
+	if (type == GFX_SCALE_FSR && !fsr_usable(view->w, view->h))
+		type = GFX_SCALE_LANCZOS;
+	// The 3D at the window's size (2.67.0): the frame's two layers and the view's own picture.
+	bool layered = sharp.armed && sharp.on && view == &main_surface;
+	struct layered_shader *ls = layered ? layered_for(type) : NULL;
+	if (type == GFX_SCALE_FSR) {
+		// EASU first, into pictures at the window's view size.
+		bool ok = ls
+			? fsr_enlarge(0, &sharp.layer[0], GL_RGBA16F) && fsr_enlarge(1, &sharp.layer[1], GL_RGBA16F)
+			: fsr_enlarge(0, view, GL_RGBA8);
+		if (!ok) {
+			type = GFX_SCALE_LANCZOS;
+			ls = layered ? layered_for(type) : NULL;
+		} else if (fsr.logged_w != sdl.viewport.w || fsr.logged_h != sdl.viewport.h) {
+			rq_log("Magnification FSR 1: %dx%d to %dx%d", view->w, view->h, sdl.viewport.w, sdl.viewport.h);
+			fsr.logged_w = sdl.viewport.w;
+			fsr.logged_h = sdl.viewport.h;
+		}
+	}
 	struct shader *present = &default_shader;
 	GLint mag = GL_LINEAR, minf = GL_LINEAR;
-	switch (scaling_type) {
+	switch (type) {
 	case GFX_SCALE_NEAREST:
 		mag = GL_NEAREST;
 		minf = GL_NEAREST;
@@ -992,26 +1161,38 @@ void gfx_swap(void)
 		mag = GL_NEAREST;
 		minf = GL_NEAREST;
 		break;
+	case GFX_SCALE_FSR:
+		present = &fsr.rcas;
+		mag = GL_NEAREST;
+		minf = GL_NEAREST;
+		break;
 	default:
 		break;
 	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(sdl.viewport.x, sdl.viewport.y, sdl.viewport.w, sdl.viewport.h);
+	gfx_clear();
+
 	glBindTexture(GL_TEXTURE_2D, view->handle);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minf);
-	// The 3D at the window's size (2.67.0): the frame's two layers and the view's own picture.
-	struct layered_shader *ls = sharp.armed && sharp.on && view == &main_surface
-		? layered_for(scaling_type) : NULL;
 	sharp.shown = ls != NULL;
-	if (ls) {
-		draw_layered(ls, sharp.target.handle, mag, mw_transform[0], wv_transform[0]);
+	if (ls && type == GFX_SCALE_FSR) {
+		draw_layered(ls, &fsr.up[0], &fsr.up[1], sharp.target.handle, GL_NEAREST, mw_transform[0],
+			wv_transform[0]);
+	} else if (ls) {
+		draw_layered(ls, &sharp.layer[0], &sharp.layer[1], sharp.target.handle, mag, mw_transform[0],
+			wv_transform[0]);
 	} else {
+		struct texture *shown = type == GFX_SCALE_FSR ? &fsr.up[0] : view;
 		struct gfx_render_job job = {
 			.shader = present,
 			.shape = GFX_RECTANGLE,
-			.texture = view->handle,
+			.texture = shown->handle,
 			.world_transform = mw_transform[0],
 			.view_transform = wv_transform[0],
-			.data = view
+			.data = shown
 		};
 		gfx_render(&job);
 	}

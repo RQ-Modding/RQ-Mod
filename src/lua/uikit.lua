@@ -850,8 +850,10 @@ local function item_text(it)
   return tostring(it)
 end
 
----A list that scrolls, on a dark block. items are texts or {text, disabled}. opts: x, y, w, h
----(needed), row_h (default 30), id (keeps the scroll), block = false to leave out the block.
+---A list that scrolls, on a dark block. items are texts or {text, disabled, tip, id}. opts: x, y,
+---w, h (needed), row_h (default 30), id (keeps the scroll), block = false to leave out the block,
+---bar = false to draw no bar under the chosen and hovered rows (2.68.0: the text's style shows
+---them, the theme's list_current and list_hover), inset (the text's left inset, default 10; 2.68.0).
 ---Returns the index and whether it changed on this update.
 function ui.list(items, index, o)
   o = o or {}
@@ -901,14 +903,20 @@ function ui.list(items, index, o)
       local whole = ry >= y + inner and ry + rh <= y + inner + view
       local over, clicked = interact(id .. "." .. i, x + inner, ry, cw, rh, disabled,
         { group = id, view = vbox, stop = whole, tip = type(it) == "table" and it.tip or nil, tip_wait = o.tip_wait })
-      if i == index then ui.draw("hover_bar", x + inner, ry, cw, rh) end
-      if over then ui.draw("hover_bar", x + inner, ry, cw, rh, { alpha = 128 }) end
+      if o.bar ~= false then
+        if i == index then ui.draw("hover_bar", x + inner, ry, cw, rh) end
+        if over then ui.draw("hover_bar", x + inner, ry, cw, rh, { alpha = 128 }) end
+      end
+      -- The chosen row's and the hovered row's styles over the list's (2.68.0: the whole style, as
+      -- the 3D tab's rows change their color and outline; before, the chosen row's color only).
       local style = with(th.list_text, { h = rh, valign = "center" })
-      if i == index then style.r, style.g, style.b = th.list_current.r, th.list_current.g, th.list_current.b end
+      if i == index and th.list_current then style = with(style, th.list_current) end
+      if over and not disabled and th.list_hover then style = with(style, th.list_hover) end
       if disabled then style.r, style.g, style.b = 128, 128, 128 end
-      hud.text(x + inner + 10, ry, item_text(it), style)
+      hud.text(x + inner + (o.inset or 10), ry, item_text(it), style)
       if ry >= y and ry + rh <= y + h then
-        show("row", (o.id ~= nil and tostring(o.id) or "list") .. "-" .. item_text(it), item_text(it),
+        local key = type(it) == "table" and it.id ~= nil and tostring(it.id) or item_text(it)
+        show("row", (o.id ~= nil and tostring(o.id) or "list") .. "-" .. key, item_text(it),
           x + inner, ry, cw, rh, { selected = i == index, disabled = disabled, value = tostring(i) })
       end
       if clicked and i ~= index then

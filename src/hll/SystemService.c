@@ -127,6 +127,7 @@ enum window_settings_scaling_type {
 	SCALING_NEAREST = 2,
 	SCALING_LANCZOS = 3,
 	SCALING_XBRZ = 4,
+	SCALING_FSR = 5,  // RQ MOD 2.68.0: AMD FidelityFX Super Resolution 1
 };
 
 struct window_settings {
@@ -163,7 +164,7 @@ enum window_settings_id {
 
 static int clamp_scaling(int type)
 {
-	if (type < SCALING_STANDARD || type > SCALING_XBRZ)
+	if (type < SCALING_STANDARD || type > SCALING_FSR)
 		return SCALING_STANDARD;
 	return type;
 }
@@ -219,6 +220,7 @@ static void save_window_settings(void)
 	cJSON_AddItemToArray(opts, cJSON_CreateString("nearest"));
 	cJSON_AddItemToArray(opts, cJSON_CreateString("lanczos"));
 	cJSON_AddItemToArray(opts, cJSON_CreateString("xbrz"));
+	cJSON_AddItemToArray(opts, cJSON_CreateString("fsr"));
 	cJSON_AddItemToObject(root, "scaling_options", opts);
 	cJSON_AddBoolToObject(root, "sharp_3d", gfx_get_sharp_3d());
 	save_json("WindowSetting.json", root);

@@ -8,10 +8,10 @@
 -- a blank page with no checkboxes, so the game keeps its own tabs, buttons, keys and sounds.
 -- rq.config.settings (2.35.0) builds a page from a list of rows and keeps its values in the
 -- mod's store; as_mod (modloader_roster.c) files those store calls under the mod.
--- Other 2 itself shows the window's magnification filter as a choice of five (2.65.2), with or
--- without mods; filter (modloader_config.c) reads it by name and sets it. Under them, the 3D at
--- the window's size (2.67.0), which sharp reads and sets.
-local rq, set_tab, set_mods, as_mod, filter, sharp = ...
+-- Other 2 itself shows the engine's own settings as the 3D tab shows its own (2.68.0), with or
+-- without mods: the window's magnification filter, the 3D at the window's size and Discord Rich
+-- Presence, which filter, sharp and discord (modloader_config.c) read and set.
+local rq, set_tab, set_mods, as_mod, filter, sharp, discord = ...
 local ui = rq.uikit
 local hook = rq.ain.hook
 
@@ -69,6 +69,22 @@ local function strip(cg)
   }
 end
 
+-- Other 2's picture (2.68.0): the 3D tab's three boxes copied from its picture (CG 40004), for the
+-- engine's settings drawn in them (below). The settings box is narrowed to 300..569 by its two
+-- halves (its inside is one color), clear of the game's "Connect to network", which ends at 267.
+-- With the Mods tab, the strip under the tabs is carried to it too.
+local CG_3D = 40004
+local stripped = false
+
+local function other2_cg()
+  local l = stripped and strip(OTHER2) or { { cg = OTHER2 } }
+  l[#l + 1] = { cg = CG_3D, src = { 270, 110, 135, 450 }, x = 300, y = 110, mode = "copy" }
+  l[#l + 1] = { cg = CG_3D, src = { 435, 110, 135, 450 }, x = 435, y = 110, mode = "copy" }
+  l[#l + 1] = { cg = CG_3D, src = { 579, 110, 300, 160 }, x = 579, y = 110, mode = "copy" }
+  l[#l + 1] = { cg = CG_3D, src = { 579, 290, 400, 270 }, x = 579, y = 290, mode = "copy" }
+  return l
+end
+
 local function blank_page()
   local l = strip(OTHER2)
   l[#l + 1] = { cg = OTHER2, src = { 950, PAGE.y, 1, PAGE.h }, x = PAGE.x, y = PAGE.y,
@@ -91,7 +107,8 @@ local function install()
     rq.log("config: this game has no Config tabs; pages stay hidden")
     return
   end
-  for _, cg in ipairs(BASES) do rq.image.compose(cg, strip(cg)) end
+  stripped = true
+  for _, cg in ipairs(BASES) do rq.image.compose(cg, cg == OTHER2 and other2_cg() or strip(cg)) end
 
   hook("コンフィグ共通_処理", {
     before = function(h)
@@ -128,7 +145,7 @@ local function install()
     after = function()
       if not building then return end
       building = false
-      rq.image.compose(OTHER2, strip(OTHER2))
+      rq.image.compose(OTHER2, other2_cg())
       -- Going to the title does not come back to コンフィグ共通_処理's after.
       open, hidden = true, false
       local p = pages[current]
@@ -244,89 +261,193 @@ local function hand_back(dir)
   if dir == "up" then give_keys(100009) end
 end
 
--- ---- Magnification on Other 2 (2.65.2) ----
--- The Window tab's Magnification has the game's two filters, Standard and Bicubic; the engine has
--- five (also in the title bar's menu). Other 2 shows all five under its checkboxes, as the Window
--- tab's rows, drawn with the kit. The engine's own, so its hooks are placed when the game starts.
-local FILTERS = {
-  { name = "standard", text = "Standard (bilinear)",
-    tip = "The game's own: smooth, a little soft. The Window tab's Standard." },
-  { name = "bicubic", text = "Bicubic", tip = "Sharper than Standard. The Window tab's Bicubic." },
-  { name = "nearest", text = "Nearest (pixel)",
-    tip = "Square pixels, no smoothing. Even only at whole sizes: 2x, 3x." },
-  { name = "lanczos", text = "Lanczos", tip = "Sharp and smooth, with a light halo on hard edges." },
-  { name = "xbrz", text = "xBRZ",
-    tip = "Rounds the stairs of edges, as for pixel art. Best when the window is larger." },
+-- ---- Other 2's settings, shown as the 3D tab shows its own (2.68.0) ----
+-- The 3D tab (T_Config3D) shows its settings in three boxes painted in its picture (CG 40004): the
+-- settings at the left, the values of the one picked at the top right and its comment under them,
+-- in the game's font 258 at size 20, a row every 20 pixels, red under the mouse and blue when
+-- picked. Other 2 shows the engine's own settings the same way: the window's magnification filter
+-- (2.65.2, FSR 1 since 2.68.0), the 3D at the window's size (2.67.0) and Discord Rich Presence
+-- (before 2.68.0 rows of checkboxes under the game's own two, Discord's a third checkbox the engine
+-- wrote into the game's code). The boxes are copied from the 3D tab's picture into Other 2's (CG
+-- 40007, other2_cg above); the rows are the kit's lists, so the keys and agents reach them.
+-- filter, sharp and discord (modloader_config.c) read and set each setting. The engine's own, so
+-- its hooks are placed when the game starts.
+local SETTINGS = {
+  {
+    id = "magnification", text = "Magnification",
+    comment = "How the game's 1024 by 768 picture is enlarged for a larger window, the full screen "
+      .. "or a monitor scaled above 100%. Also in the title bar's menu.",
+    get = function() return filter() end,
+    set = function(v) filter(v) end,
+    values = {
+      { id = "standard", text = "Standard (bilinear)",
+        about = "The game's own: smooth, a little soft. The Window tab's Standard." },
+      { id = "bicubic", text = "Bicubic", about = "Sharper than Standard. The Window tab's Bicubic." },
+      { id = "nearest", text = "Nearest (pixel)",
+        about = "Square pixels, no smoothing. Even only at whole sizes: 2X, 3X." },
+      { id = "lanczos", text = "Lanczos", about = "Sharp and smooth, with a light halo on hard edges." },
+      { id = "xbrz", text = "xBRZ",
+        about = "Rounds the stairs of edges, as for pixel art. Best when the window is larger." },
+      { id = "fsr", text = "FSR 1 (AMD)",
+        about = "AMD's FidelityFX Super Resolution 1: enlarges along the edges, then sharpens. "
+          .. "Crisp lines and text." },
+    },
+  },
+  {
+    id = "sharp-3d", text = "3D at the Window's Size",
+    comment = "Fights and quest maps drawn at the window's own pixels when it is larger than the "
+      .. "game's 1024 by 768: sharper models. Also in the title bar's menu.",
+    get = function() return sharp() and "on" or "off" end,
+    set = function(v) sharp(v == "on") end,
+    values = {
+      { id = "off", text = "Disabled", about = "The 3D is enlarged with the rest of the picture." },
+      { id = "on", text = "Enabled", about = "The 3D is drawn at the window's own pixels." },
+    },
+  },
+  {
+    id = "discord", text = "Discord Rich Presence",
+    comment = "Shows on your Discord profile that you are playing Rance Quest: getting ready, or "
+      .. "exploring a quest and for how long. Needs the Discord app open on this PC.",
+    get = function() return discord() and "on" or "off" end,
+    set = function(v) discord(v == "on") end,
+    values = {
+      { id = "off", text = "Disabled", about = "Nothing is shown on Discord." },
+      { id = "on", text = "Enabled", about = "Shown while the game runs." },
+    },
+  },
 }
-local MAG_ID = "magnification."
--- Under the filters (2.67.0): the 3D drawn at the window's own pixels; sharp (modloader_config.c)
--- reads and sets it, as the title bar's menu does.
-local SHARP = { id = "sharp-3d", y = 555, w = 420, text = "3D at the window's size",
-  tip = "Fights and quest maps drawn at the window's own pixels when it is larger than the game's "
-    .. "1024 by 768: sharper models. Off, the 3D is enlarged with the rest of the picture." }
--- The heading where the Window tab has its own (x 63), the rows 30 apart as there, 70 under the
--- last checkbox (Disable Discord Rich Presence at y 275; the stock rows are 70 apart).
-local MAG = { head_x = 63, head_y = 345, x = 70, y = 370, step = 30, w = 280 }
+-- The rows inside the boxes (other2_cg's): the settings box narrowed to 300..569, the values box
+-- and the comment box as the 3D tab's. The rows start 4 pixels inside a box, the text 2 more.
+local SET_LIST = { id = "setting", x = 301, y = 111, w = 268, h = 446 }
+local VALUE_LIST = { x = 580, y = 111, w = 298, h = 156 }
+local COMMENT = { x = 585, y = 296, w = 388, line = 20, lines = 13 }
+-- The 3D tab's texts (T_Config3D's fonts): white with a dark outline, blue with a white outline
+-- when picked, red with a grey one under the mouse; the comment white with none.
+local ROW_STYLE = { font = "game", face = 258, size = 20, spacing = 2, outline = { 64, 64, 96 } }
+local ROW_PICKED = { r = 0, g = 0, b = 255, outline = { 255, 255, 255 } }
+local ROW_HOVER = { r = 255, g = 0, b = 0, outline = { 128, 128, 128 } }
+local COMMENT_STYLE = { font = "game", face = 258, size = 20 }
+
 local mag_open = false   -- Other 2 shows as itself, not as the Mods page
 local mag_hidden = false -- the game's dialog, or a checkbox's own action, is over it
+local picked = 1         -- the setting whose values show (the 3D tab starts on its first too)
+local keys_on            -- the setting row the keys' cursor was on at the last frame
+local block_theme
 
 local function mag_shown()
   return mag_open and not mag_hidden
 end
 
--- Config's theme with the labels of Other 2's own rows: bold, as the Discord row's.
-local mag_theme
+-- The value of a setting in use, as its values' index; nil when it cannot be read.
+local function value_index(s)
+  local ok, v = pcall(s.get)
+  if not ok then return nil end
+  for i, x in ipairs(s.values) do
+    if x.id == v then return i end
+  end
+end
 
-local function draw_rows(cur)
-  ui.label("Magnification", { x = MAG.head_x, y = MAG.head_y })
-  for i, f in ipairs(FILTERS) do
-    local v, c = ui.checkbox(f.name == cur, f.text, { id = MAG_ID .. f.name, x = MAG.x,
-      y = MAG.y + (i - 1) * MAG.step, w = MAG.w, tip = f.tip })
-    if c and v and f.name ~= cur then
-      local set, err = pcall(filter, f.name)
-      if set then
-        rq.log("config: magnification " .. f.name)
-        cur = f.name
-      else
-        rq.log("config: magnification: " .. tostring(err))
-      end
+-- The row of a list under the keys' cursor, as "<list id>.<row>".
+local function focused_row(list_id)
+  local f = ui.focused()
+  if type(f) ~= "string" then return nil end
+  local n = f:match("^" .. list_id:gsub("%-", "%%-") .. "%.(%d+)$")
+  return n and tonumber(n)
+end
+
+-- The value row under the mouse, else under the keys' cursor.
+local function hovered_value(s, n)
+  local mx, my = rq.input.mouse()
+  local x, y = VALUE_LIST.x + 3, VALUE_LIST.y + 3
+  if mx and mx >= x and mx < VALUE_LIST.x + VALUE_LIST.w - 3 and my >= y then
+    local i = (my - y) // 20 + 1
+    if i >= 1 and i <= n then return i end
+  end
+  return focused_row(s.id)
+end
+
+-- Text cut into lines between words, as wide as the comment box.
+local function wrap(text, out)
+  local line = ""
+  for word in text:gmatch("%S+") do
+    local try = line == "" and word or (line .. " " .. word)
+    if line ~= "" and rq.hud.text_width(try, COMMENT_STYLE) > COMMENT.w then
+      out[#out + 1] = line
+      line = word
+    else
+      line = try
     end
   end
-  local ok, on = pcall(sharp)
-  if not ok then return end
-  local v, c = ui.checkbox(on, SHARP.text, { id = SHARP.id, x = MAG.x, y = SHARP.y, w = SHARP.w,
-    tip = SHARP.tip })
-  if c and v ~= on then
-    local set, err = pcall(sharp, v)
-    rq.log("config: 3D at the window's size " .. (set and (v and "on" or "off") or tostring(err)))
+  if line ~= "" then out[#out + 1] = line end
+end
+
+local function draw_block()
+  local names = {}
+  for i, s in ipairs(SETTINGS) do names[i] = { text = s.text, id = s.id } end
+  -- The keys' cursor moved onto a setting picks it, so Right goes to its values; the mouse picks by a
+  -- click, which the cursor left resting on a row does not undo.
+  local k = focused_row(SET_LIST.id)
+  if k ~= keys_on then
+    keys_on = k
+    if k and SETTINGS[k] then picked = k end
+  end
+  local p, changed = ui.list(names, picked, { id = SET_LIST.id, x = SET_LIST.x, y = SET_LIST.y,
+    w = SET_LIST.w, h = SET_LIST.h, row_h = 20, block = false, bar = false, inset = 2 })
+  if changed and p then picked = p end
+  local s = SETTINGS[picked]
+  local cur = value_index(s)
+  local texts = {}
+  for i, v in ipairs(s.values) do texts[i] = { text = v.text, id = v.id } end
+  local i, c = ui.list(texts, cur, { id = s.id, x = VALUE_LIST.x, y = VALUE_LIST.y, w = VALUE_LIST.w,
+    h = VALUE_LIST.h, row_h = 20, block = false, bar = false, inset = 2 })
+  if c and i and i ~= cur then
+    local v = s.values[i]
+    local ok, err = pcall(s.set, v.id)
+    rq.log("config: " .. s.id .. " " .. (ok and v.id or tostring(err)))
+    if ok then cur = i end
+  end
+  local lines = {}
+  wrap(s.comment, lines)
+  local about = s.values[hovered_value(s, #s.values) or cur or 0]
+  if about and about.about then
+    lines[#lines + 1] = ""
+    wrap(about.about, lines)
+  end
+  for n, line in ipairs(lines) do
+    if n > COMMENT.lines then break end
+    if line ~= "" then
+      rq.hud.text(COMMENT.x, COMMENT.y + (n - 1) * COMMENT.line, line, COMMENT_STYLE)
+    end
   end
 end
 
 local function draw_magnification()
-  local ok, cur = pcall(filter)
-  if not ok then return end
-  if not mag_theme then
-    mag_theme = ui.copy_theme(ui.themes.config)
-    mag_theme.label = { size = 16, bold = true }
+  if not block_theme then
+    block_theme = ui.copy_theme(ui.themes.config)
+    block_theme.list_text = ROW_STYLE
+    block_theme.list_current = ROW_PICKED
+    block_theme.list_hover = ROW_HOVER
+    -- The 3D tab's rows make no sound under the mouse.
+    block_theme.sound = { click = ui.themes.config.sound and ui.themes.config.sound.click }
   end
   local was = ui.theme
-  ui.use(mag_theme)
-  local drawn, err = pcall(draw_rows, cur)
+  ui.use(block_theme)
+  local drawn, err = pcall(draw_block)
   ui.use(was)
   if not drawn then error(err, 0) end
 end
 
--- The game's checkbox that Up from the first row goes back to: Other 2's last (Discord's row).
+-- The game's checkbox that Up and Left from the boxes go back to: Other 2's last.
 local function last_check()
   local ok, id = pcall(rq.ain.method, { "g_sConfig", "m_sConfigEtc2" }, "T_ConfigEtc2@getLastCheckBox")
   if ok and math.type(id) == "integer" and id > 210000 then return id end
   return 210002
 end
 
--- Up from the first row: the last checkbox. Down from the last: Return to game, as Down from the
--- last checkbox went before.
+-- Up from the top row and Left from the settings: the last checkbox. Down from the last row: Return
+-- to game, as Down from the last checkbox went before.
 local function mag_edge(dir)
-  if dir == "up" then
+  if dir == "up" or dir == "left" then
     give_keys(last_check())
   elseif dir == "down" then
     give_keys(100011)
@@ -334,8 +455,10 @@ local function mag_edge(dir)
 end
 
 local function mag_install()
+  rq.image.compose(OTHER2, other2_cg())
   hook("T_ConfigEtc2@create", { after = function()
     mag_open, mag_hidden = not mods, false
+    if mag_open then picked, keys_on = 1, nil end
   end })
   hook("T_ConfigEtc2@delete", { before = function()
     mag_open = false
@@ -355,21 +478,20 @@ local function mag_install()
     after = function() mag_hidden = false end,
   })
   -- Down from the last checkbox (the game goes on to Return to game) gives the kit's cursor the
-  -- filter in use.
+  -- setting picked.
   hook("T_ConfigEtc2@getNextCheckBox", { after = function(h)
     if mag_shown() and h.result == 100011 then
       local id = h.args[1]
       h.result = id
-      local ok, cur = pcall(filter)
-      take_keys(id, MAG_ID .. (ok and cur or FILTERS[1].name))
+      take_keys(id, SET_LIST.id .. "." .. picked)
     end
   end })
-  -- Up from the buttons at the bottom (the game goes to the last checkbox) gives it the last row.
+  -- Up from the buttons at the bottom (the game goes to the last checkbox) gives it too.
   hook("T_ConfigEtc2@moveUp", { before = function(h)
     local id = h.args[1]
     if mag_shown() and id >= 100011 and id <= 100013 then
       h.skip, h.result = true, id
-      take_keys(id, SHARP.id)
+      take_keys(id, SET_LIST.id .. "." .. picked)
     end
   end })
   -- The Window tab ticks Standard for every filter but Bicubic, and keeps the ticked one from being
@@ -388,7 +510,7 @@ end
 
 do
   local ok, err = pcall(mag_install)
-  if not ok then rq.log("config: no magnification choice on Other 2: " .. tostring(err)) end
+  if not ok then rq.log("config: no settings on Other 2: " .. tostring(err)) end
 end
 
 -- A first run's 3D settings (2.66.2). With no 3D level saved (３Ｄ設定レベル, 1 to 5) and no

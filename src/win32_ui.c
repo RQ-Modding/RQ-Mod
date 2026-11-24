@@ -12,7 +12,7 @@
 #include "win32_ui.h"
 
 #define RQ_FILTER_MENU_BASE 0xE100
-#define RQ_FILTER_COUNT 5
+#define RQ_FILTER_COUNT 6
 #define RQ_SHARP_3D_MENU 0xE110
 
 /* The window's system menu once the filters are in it. */
@@ -69,6 +69,8 @@ void win32_ui_init(SDL_Window *window)
 				    L"Filter: Lanczos");
 			AppendMenuW(sys, MF_STRING, RQ_FILTER_MENU_BASE + 4,
 				    L"Filter: xBRZ");
+			AppendMenuW(sys, MF_STRING, RQ_FILTER_MENU_BASE + 5,
+				    L"Filter: FSR 1 (AMD)");
 			AppendMenuW(sys, MF_STRING, RQ_SHARP_3D_MENU,
 				    L"3D at the window's size");
 			filter_menu = sys;
