@@ -3297,7 +3297,7 @@ function chara.max_uses(iic, skillId) end
 ---A character template for `rq.chara.define`.
 ---@class rq.CharaDef: rq.CharaFields
 ---@field id string The text id, such as "mymod:alice", under 64 bytes.
----@field lines? string[] Battle lines 1 to 6.
+---@field lines? string[] Battle lines, up to 5, each said at a moment of a fight: 1 on the character's own turn, 2 on another's turn, 3 with a basic attack, 4 with a special attack, 5 with support. `$` is a line break. Written when the character is made (since 2.70.1 up to 5: the docs said 6, and a sixth wrote past the game's list and closed the game).
 ---@field on_create? fun(iic: integer) Runs when this character is created.
 
 ---A patch for `rq.chara.edit`. `level`, `level_max`, `skills` and `lines` do not apply.
@@ -3335,10 +3335,11 @@ function chara.max_uses(iic, skillId) end
 ---Nothing joins the roster until `rq.chara.recruit`. Defining the same id again replaces the
 ---template. Up to 96 templates.
 ---
----Raises an error for a missing or too long id, an id whose number another id already has, or a
----97th template.
+---Raises an error for a missing or too long id, an id whose number another id already has, `lines`
+---that is not a list of at most 5, or a 97th template.
 ---
 ---Since: 0.4.0
+---Changed: 2.70.1 `lines` takes up to 5 and raises an error for more: a sixth closed the game when the character was made.
 ---@param def rq.CharaDef The template.
 ---@return integer no The character number the id maps to, 1000 or more.
 ---@see rq.chara.recruit
@@ -10346,7 +10347,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.70.0"
+rq.version = "2.70.1"
 
 rq.units = units
 rq.items = items

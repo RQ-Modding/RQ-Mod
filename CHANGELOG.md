@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.70.1
+
+A mod character's sixth battle line no longer closes the game.
+- `rq.chara.define`'s `lines` takes up to 5, each said at a moment of a fight: 1 on the character's own turn, 2 on another's turn, 3 with a basic attack, 4 with a special attack, 5 with support. The docs said 6, and a sixth line was written past the end of the game's list of a character's lines, so the game closed with an error when the character was made. `define` now raises an error for more than 5 lines, or for `lines` that is not a list, and the docs name each line's moment.
+- Cost: one check when a template is defined; nothing per frame or at load.
+- Lab: `chara-define` defines a character of its own, recruits it, reads its name, class, level and five lines back from the game and dismisses it; a sixth line and `lines` that is not a list are refused at `define`, and a refused id cannot be recruited.
+
 ## 2.70.0
 
 Deprecated calls: a call a mod should stop using says so and what to use instead, is struck through in the editor and marked in the reference, keeps working, and the log notes a mod's first use of it. And the quest number as `no`.

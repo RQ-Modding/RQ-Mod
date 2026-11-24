@@ -42,6 +42,10 @@
 #define EDIT_MAX 192
 #define CB_MAX 16
 #define ID_MAX 64
+/* sＣ.台詞 is an array of 6 and the game uses 1 to 5 (キャラ_台詞確認): its own turn, another's turn,
+ * a basic attack, a special attack, support. A sixth wrote 台詞[6], and the VM's bounds error closed
+ * the game when the character was made (before 2.70.1). */
+#define LINES_MAX 5
 #define MOD_MAX 48
 #define SKILL_SLOT_RANK 568
 
@@ -697,7 +701,7 @@ static void build_base(lua_State *L, int t, int iic, int no)
 	lua_getfield(L, t, "lines");
 	if (lua_istable(L, -1)) {
 		n = (int)lua_rawlen(L, -1);
-		for (i = 1; i <= n && i <= 6; i++) {
+		for (i = 1; i <= n && i <= LINES_MAX; i++) {
 			lua_rawgeti(L, -1, i);
 			if (lua_isstring(L, -1))
 				call_text(f_line, 2, iic, i, lua_tostring(L, -1));
@@ -1106,6 +1110,13 @@ int rq_lua_chara_define(lua_State *L)
 	lua_getfield(L, 1, "id");
 	if (!lua_isstring(L, -1) || !lua_tostring(L, -1)[0])
 		return luaL_error(L, "chara.define needs a text id");
+	lua_pop(L, 1);
+	lua_getfield(L, 1, "lines");
+	if (!lua_isnil(L, -1) && (!lua_istable(L, -1) || lua_rawlen(L, -1) > LINES_MAX))
+		return luaL_error(L, "chara.define: lines is a list of at most %d (its own turn, another's turn, "
+		                  "a basic attack, a special attack, support)", LINES_MAX);
+	lua_pop(L, 1);
+	lua_getfield(L, 1, "id");
 	id = strdup(lua_tostring(L, -1));
 	lua_pop(L, 1);
 	if (strlen(id) >= ID_MAX) {
