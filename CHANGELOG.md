@@ -12,6 +12,7 @@ Config's Other 2 laid out as the game's 3D tab, and a sixth filter for a larger 
 - Agents see the settings as `row-setting-magnification`, `row-setting-sharp-3d` and `row-setting-discord`, and the values as `row-magnification-standard` (and `-bicubic`, `-nearest`, `-lanczos`, `-xbrz`, `-fsr`), `row-sharp-3d-on`, `row-sharp-3d-off`, `row-discord-on` and `row-discord-off`, each `selected` when in use. The checkboxes `check-magnification-*`, `check-sharp-3d` and the Discord row are gone.
 - `rq.uikit.list`: a row's `id` names it for agents instead of its text; `opts.bar = false` draws no bar under the chosen and the hovered rows; `opts.inset`, the text's left inset; the theme's `list_hover`, the style of the row under the mouse; and the theme's `list_current` may be a whole style (an outline too), not only a color.
 - The Lab: `config-filter` goes through the boxes (each filter, the 3D's and Discord's values set and put back, the Window tab, the keys, Return to title); `filter-fsr` shoots Other 2 and a quest's map at twice the game's size with Lanczos, FSR 1 and Standard, and its checker finds the text sharper with FSR 1 than with Lanczos, with a third of its dark halo, the same picture otherwise and the map's 3D the same with both.
+- The release zip carries the MIT notices of Lua, cJSON and PL_MPEG, which are built into the programs from source, in `xsystem4/licenses/lua`, `cJSON` and `pl_mpeg`; before, CREDITS.md only named them. Rance Browser 1.4.1 and RQ Scene Editor 1.0.2 (not released) carry cJSON's in their own zips.
 
 ## 2.67.0
 
