@@ -41,7 +41,8 @@ rq.monster = monster
 local SPARE = 9
 local FAMILIAR = 10
 local INT_MAX = 2147483647
-local MOD_FIRST = 1000 -- a mod's monsters and groups: 1000 + hash % 9000
+local MOD_FIRST = 1000 -- a mod's monsters and groups: its `no`, else 1000 + hash % 9000
+local MOD_LAST = 9999
 local CAPTURE_SKILLS = { [166] = true, [451] = true, [531] = true }
 
 local function int(v)
@@ -87,6 +88,16 @@ end
 
 local function id_no(id)
   return MOD_FIRST + fnv(id) % 9000
+end
+
+-- A define's `no` (2.71.0): the number the mod picks, else the id's hash.
+local function pick_no(who, def)
+  local no = def.no
+  if no == nil then return id_no(def.id) end
+  if not int(no) or no < MOD_FIRST or no > MOD_LAST then
+    error(string.format("%s: no is a whole number from %d to %d", who, MOD_FIRST, MOD_LAST), 3)
+  end
+  return no
 end
 
 local function game_monster(no)
@@ -762,7 +773,7 @@ local function check_capture(who, c)
   return { item = c.item, cg = c.cg or 0, text = c.text or "" }
 end
 
-local DEF_ONLY = { id = true, base = true, capture = true }
+local DEF_ONLY = { id = true, no = true, base = true, capture = true }
 
 function monster.define(def)
   if type(def) ~= "table" then error("rq.monster.define: expected a table", 2) end
@@ -779,13 +790,16 @@ function monster.define(def)
   end
   check_patch(who, patch)
   local capture = def.capture ~= nil and check_capture(who, def.capture) or nil
-  local no = id_no(id)
+  local no = pick_no(who, def)
   local mod = mod_id()
   local old = defs[no]
   if old and old.id ~= id then
-    error(string.format("rq.monster.define: %s and %s have the same number %d; change one id", id, old.id, no), 2)
+    error(string.format("rq.monster.define: %s (mod %s) and %s (mod %s) have the same number %d; give one a no of its own",
+      id, mod, old.id, old.mod, no), 2)
   end
-  if old and old.mod ~= mod then error(string.format("%s: defined by %s", who, old.mod), 2) end
+  local was = def_ids[id] and defs[def_ids[id]]
+  if was and was.mod ~= mod then error(string.format("%s: defined by %s", who, was.mod), 2) end
+  if was and was.no ~= no then defs[was.no] = nil end
   defs[no] = { no = no, id = id, mod = mod, base = base, patch = copy(patch), capture = capture }
   def_ids[id] = no
   install()
@@ -806,9 +820,18 @@ local groups = {}    -- no -> { no, id, mod, name, exp, rank, lineups }
 local group_ids = {} -- id -> no
 local groups_hooked = false
 
--- A group's line-up for ra (1 to 6): the mod's line-ups in turn.
+-- A group's line-up for ra (1 to 6): the mod's line-ups in turn, its ranks as numbers. A mod
+-- monster's text id is kept until the line-up is drawn (2.71.0), so a group may name a monster
+-- defined after it, with a no of its own.
 local function lineup(r, ra)
-  return r.lineups[(ra - 1) % #r.lineups + 1]
+  local l = r.lineups[(ra - 1) % #r.lineups + 1]
+  local out = {}
+  for k = 1, 5 do
+    local v = l[k]
+    if type(v) == "string" then v = def_ids[v] or id_no(v) end
+    out[k] = v
+  end
+  return out
 end
 
 -- An area's groups of 1000 or more that no mod defined (a save whose mod is gone) become the area's
@@ -867,12 +890,12 @@ local function hook_groups()
   end })
 end
 
-local GROUP_FIELDS = { id = true, name = true, exp = true, rank = true, lineups = true }
+local GROUP_FIELDS = { id = true, no = true, name = true, exp = true, rank = true, lineups = true }
 
 -- A line-up's rank: a monster number (0 or false for none) or a mod monster's text id.
 local function lineup_monster(who, v, i, k)
   if v == nil or v == false or v == 0 then return 0 end
-  if type(v) == "string" and v ~= "" then return def_ids[v] or id_no(v) end
+  if type(v) == "string" and v ~= "" then return def_ids[v] or v end
   if int(v) and v >= 1 then
     if v < MOD_FIRST and not game_monster(v) then
       error(string.format("%s: lineups[%d][%d]: no monster number %d", who, i, k, v), 4)
@@ -919,13 +942,16 @@ function monster.group(def)
   if type(id) ~= "string" or id == "" then error("rq.monster.group: id must be a text", 2) end
   local who = "rq.monster.group: " .. id
   local lineups = check_group(who, def)
-  local no = id_no(id)
+  local no = pick_no(who, def)
   local mod = mod_id()
   local old = groups[no]
   if old and old.id ~= id then
-    error(string.format("rq.monster.group: %s and %s have the same number %d; change one id", id, old.id, no), 2)
+    error(string.format("rq.monster.group: %s (mod %s) and %s (mod %s) have the same number %d; give one a no of its own",
+      id, mod, old.id, old.mod, no), 2)
   end
-  if old and old.mod ~= mod then error(string.format("%s: defined by %s", who, old.mod), 2) end
+  local was = group_ids[id] and groups[group_ids[id]]
+  if was and was.mod ~= mod then error(string.format("%s: defined by %s", who, was.mod), 2) end
+  if was and was.no ~= no then groups[was.no] = nil end
   groups[no] = { no = no, id = id, mod = mod, name = def.name or id, exp = def.exp or 10, rank = def.rank or 0,
     lineups = lineups }
   group_ids[id] = no
@@ -1073,6 +1099,12 @@ end
 
 priv.monster_no = function(id)
   return def_ids[id]
+end
+
+-- rq.monster.no (2.71.0): the number a defined monster's or group's id took.
+function monster.no(id)
+  if type(id) ~= "string" then error("rq.monster.no: id must be a text", 2) end
+  return def_ids[id] or group_ids[id]
 end
 
 -- Placed now: a number of 1000 or more with no definition (a familiar item, an area's group left

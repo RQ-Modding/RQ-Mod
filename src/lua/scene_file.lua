@@ -20,14 +20,12 @@ local running = {}  -- the file scenes playing now, outermost first
 local queued        -- the preview's file, until it starts
 local frames = 0    -- frames seen by rq.on_frame, for the loop guard
 
--- FNV-1a, as the loader numbers a mod's characters, items and images.
+-- FNV-1a, for a scene's read flag when its key is too long.
 local function fnv(s)
   local h = 2166136261
   for k = 1, #s do h = ((h ~ s:byte(k)) * 16777619) & 0xffffffff end
   return h
 end
-
-local function mod_no(id) return 1000 + fnv(id) % 9000 end
 
 -- A game name (rq.ids), a number, or a mod's own id, as the number (or for a quest, the id) the
 -- game's calls take; nil and why when there is none.
@@ -37,11 +35,11 @@ local function find_game(kind, v)
   local ok, no, why = pcall(rq.ids.find, kind, v)
   if ok and no then return no end
   if kind == "chara" then
-    local n = mod_no(v)
-    if rq.chara.id_of(n) == v then return n end
+    local n = rq.chara.no(v)
+    if n then return n end
   elseif kind == "item" then
-    local n = mod_no(v)
-    if rq.item.id_of(n) == v then return n end
+    local n = rq.item.no(v)
+    if n then return n end
   elseif kind == "quest" then
     local ok2, n = pcall(rq.quests.no, v)
     if ok2 and n then return v end

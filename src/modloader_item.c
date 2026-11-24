@@ -34,8 +34,9 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 
-#define TPL_MAX 128
-#define EDIT_MAX 128
+/* 2.71.0: 1024 each (128 before), for a project with hundreds of items. */
+#define TPL_MAX RQ_TPL_MAX
+#define EDIT_MAX 1024
 #define CB_MAX 16
 #define ID_MAX 64
 #define MOD_MAX 48
@@ -43,6 +44,7 @@
 
 struct tpl {
 	char id[ID_MAX];
+	char mod[MOD_MAX];
 	int no;
 	int ref;
 };
@@ -56,8 +58,12 @@ struct edit {
 static int g_on;
 static struct tpl g_tpl[TPL_MAX];
 static int g_ntpl;
+static struct rq_numbers g_nums;
 static struct edit g_edit[EDIT_MAX];
 static int g_nedit;
+/* The item numbers some edit patches (2.71.0), so the refresh after a load reads one byte per
+ * item instead of walking up to 1024 edits for each of the 3000. */
+static unsigned char g_edited[RESTOCK_MIN];
 static int g_create_cb[CB_MAX], g_ncreate;
 static int gi_item = -2, gi_restock = -1;
 static int f_make = -1, f_data = -1, f_d0 = -1, f_d1 = -1, f_free = -1;
@@ -341,24 +347,29 @@ static void ensure_restock(void)
 
 /* ---- ids ---- */
 
-static int id_to_no(const char *id)
-{
-	uint32_t h = 2166136261u;
-	for (; *id; id++) {
-		h ^= (uint8_t)*id;
-		h *= 16777619u;
-	}
-	return 1000 + (int)(h % 9000u);
-}
-
 static struct tpl *tpl_by_no(int no)
 {
-	int i;
-	for (i = 0; i < g_ntpl; i++) {
-		if (g_tpl[i].no == no)
-			return &g_tpl[i];
-	}
-	return NULL;
+	int i = rq_numbers_by_no(&g_nums, no);
+	return i >= 0 ? &g_tpl[i] : NULL;
+}
+
+static const char *tpl_id_at(int i)
+{
+	return g_tpl[i].id;
+}
+
+static struct tpl *tpl_by_id(const char *id)
+{
+	int i = rq_numbers_by_id(&g_nums, id, tpl_id_at);
+	return i >= 0 ? &g_tpl[i] : NULL;
+}
+
+/* A text id's number: its template's (the mod's `no`, or the hash), else the hash (2.71.0; the
+ * hash alone before). */
+static int id_to_no(const char *id)
+{
+	struct tpl *t = tpl_by_id(id);
+	return t ? t->no : rq_id_hash_no(id);
 }
 
 static int resolve_no(lua_State *L, int idx)
@@ -628,8 +639,11 @@ void rq_item_refresh(void)
 		int no, place, hit = 0;
 		if (!p || !mread(p, "固有番号", &no) || !mread(p, "存在", &place) || place == 0)
 			continue;
-		for (i = 0; i < g_nedit && !hit; i++)
-			hit = g_edit[i].no == no;
+		if (no >= 0 && no < RESTOCK_MIN)
+			hit = g_edited[no];
+		else
+			for (i = 0; i < g_nedit && !hit; i++)
+				hit = g_edit[i].no == no;
 		if (!hit)
 			continue;
 		apply_edits(L, ii, no, 1);
@@ -793,9 +807,10 @@ static int ensure(lua_State *L)
 
 int rq_lua_item_define(lua_State *L)
 {
-	const char *id;
-	struct tpl *t;
-	int no;
+	const char *id, *mod;
+	struct tpl *t, *other;
+	int no, isint = 0;
+	lua_Integer v = 0;
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 	rq_image_resolve_fields(L, 1);
@@ -806,18 +821,35 @@ int rq_lua_item_define(lua_State *L)
 	id = lua_tostring(L, -1);
 	if (strlen(id) >= ID_MAX)
 		return luaL_error(L, "item.define id is too long");
-	no = id_to_no(id);
-	t = tpl_by_no(no);
-	if (t && strcmp(t->id, id))
-		return luaL_error(L, "item id '%s' collides with '%s' (same number %d); pick another id", id, t->id, no);
+	mod = rq_lua_caller_mod(L);
+	if (!mod || !mod[0])
+		mod = "_";
+	/* 2.71.0: a number the mod picks, the hash when it picks none. */
+	lua_getfield(L, 1, "no");
+	if (!lua_isnil(L, -1)) {
+		v = lua_type(L, -1) == LUA_TNUMBER ? lua_tointegerx(L, -1, &isint) : 0;
+		if (!isint || v < RQ_NO_MIN || v > RQ_NO_MAX)
+			return luaL_error(L, "item.define: no is a whole number from %d to %d", RQ_NO_MIN, RQ_NO_MAX);
+	}
+	lua_pop(L, 1);
+	no = isint ? (int)v : rq_id_hash_no(id);
+	t = tpl_by_id(id);
+	other = tpl_by_no(no);
+	if (other && other != t)
+		return luaL_error(L, "item.define: '%s' (mod %s) and '%s' (mod %s) have the same number %d; "
+		                  "give one a no of its own", id, mod, other->id, other->mod, no);
 	if (!t) {
 		if (g_ntpl >= TPL_MAX)
-			return luaL_error(L, "too many item.define calls");
-		t = &g_tpl[g_ntpl++];
+			return luaL_error(L, "item.define: more than %d items", TPL_MAX);
+		t = &g_tpl[g_ntpl];
+		rq_numbers_add(&g_nums, g_ntpl, id, no);
+		g_ntpl++;
 	} else {
 		luaL_unref(L, LUA_REGISTRYINDEX, t->ref);
+		rq_numbers_move(&g_nums, (int)(t - g_tpl), t->no, no);
 	}
 	snprintf(t->id, sizeof t->id, "%s", id);
+	snprintf(t->mod, sizeof t->mod, "%s", mod);
 	t->no = no;
 	lua_pop(L, 1);
 	lua_pushvalue(L, 1);
@@ -845,10 +877,12 @@ int rq_lua_item_edit(lua_State *L)
 	}
 	if (i == g_nedit) {
 		if (g_nedit >= EDIT_MAX)
-			return luaL_error(L, "too many item.edit calls");
+			return luaL_error(L, "item.edit: more than %d patches", EDIT_MAX);
 		g_nedit++;
 	}
 	g_edit[i].no = no;
+	if (no >= 0 && no < RESTOCK_MIN)
+		g_edited[no] = 1;
 	snprintf(g_edit[i].mod, sizeof g_edit[i].mod, "%s", mod);
 	lua_pushvalue(L, 2);
 	g_edit[i].ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -865,6 +899,18 @@ int rq_lua_item_number(lua_State *L)
 		return 1;
 	}
 	lua_pushinteger(L, v);
+	return 1;
+}
+
+/* rq.item.no(id), 2.71.0: the number a defined item's id took. */
+int rq_lua_item_no(lua_State *L)
+{
+	struct tpl *t = tpl_by_id(luaL_checkstring(L, 1));
+	if (!t) {
+		lua_pushnil(L);
+		return 1;
+	}
+	lua_pushinteger(L, t->no);
 	return 1;
 }
 

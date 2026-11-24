@@ -1798,6 +1798,7 @@ static void open_rq(lua_State *L)
 	set_cfn(L, "recalc", rq_lua_chara_recalc);
 	set_cfn(L, "number", rq_lua_chara_number);
 	set_cfn(L, "id_of", rq_lua_chara_id_of);
+	set_cfn(L, "no", rq_lua_chara_no);
 	set_cfn(L, "edit", rq_lua_chara_edit);
 	set_cfn(L, "get", rq_lua_chara_get);
 	set_cfn(L, "set", rq_lua_chara_set);
@@ -1813,6 +1814,7 @@ static void open_rq(lua_State *L)
 	set_cfn(L, "edit", rq_lua_item_edit);
 	set_cfn(L, "number", rq_lua_item_number);
 	set_cfn(L, "id_of", rq_lua_item_id_of);
+	set_cfn(L, "no", rq_lua_item_no);
 	set_cfn(L, "get", rq_lua_item_get);
 	set_cfn(L, "find", rq_lua_item_find);
 	set_cfn(L, "count", rq_lua_item_count);

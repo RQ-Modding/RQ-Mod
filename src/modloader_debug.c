@@ -431,6 +431,20 @@ int rq_lua_debug_stats(lua_State *L)
 	lua_setfield(L, -2, "copied");
 	lua_pushboolean(L, gi.vsync);
 	lua_setfield(L, -2, "vsync");
+	{
+		int n;
+		size_t bytes;
+		unsigned long drops, decodes;
+		rq_image_stats(&n, &bytes, &drops, &decodes);
+		lua_pushinteger(L, n);
+		lua_setfield(L, -2, "pictures");
+		lua_pushnumber(L, (double)bytes / (1024.0 * 1024.0));
+		lua_setfield(L, -2, "picture_mb");
+		lua_pushinteger(L, (lua_Integer)decodes);
+		lua_setfield(L, -2, "picture_decodes");
+		lua_pushinteger(L, (lua_Integer)drops);
+		lua_setfield(L, -2, "picture_drops");
+	}
 	return 1;
 }
 

@@ -1867,14 +1867,11 @@ end
 
 -- ---- Moment 7: an area entered ----
 
--- An item's number from a number or a mod's item id (items' text ids: 1000 + FNV-1a % 9000).
+-- An item's number from a number or a mod's item id (its template's number, 2.71.0).
 local function item_no(v)
   if int(v) then return v end
-  local h = 2166136261
-  for i = 1, #v do h = ((h ~ v:byte(i)) * 16777619) & 0xffffffff end
-  local no = 1000 + h % 9000
-  local ok, id = pcall(rq.item.id_of, no)
-  if ok and id == v then return no end
+  local ok, no = pcall(rq.item.no, v)
+  if ok then return no end
   return nil
 end
 

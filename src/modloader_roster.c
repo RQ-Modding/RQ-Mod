@@ -38,8 +38,9 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 
-#define TPL_MAX 96
-#define EDIT_MAX 192
+/* 2.71.0: 1024 each (96 and 192 before), for a project with a hundred characters and more. */
+#define TPL_MAX RQ_TPL_MAX
+#define EDIT_MAX 1024
 #define CB_MAX 16
 #define ID_MAX 64
 /* sＣ.台詞 is an array of 6 and the game uses 1 to 5 (キャラ_台詞確認): its own turn, another's turn,
@@ -65,6 +66,7 @@ struct edit {
 static int g_on;
 static struct tpl g_tpl[TPL_MAX];
 static int g_ntpl;
+static struct rq_numbers g_nums;
 static struct edit g_edit[EDIT_MAX];
 static int g_nedit;
 static int g_create_cb[CB_MAX];
@@ -405,24 +407,29 @@ static int chara_no(int iic)
 
 /* ---- ids ---- */
 
-static int id_to_no(const char *id)
-{
-	uint32_t h = 2166136261u;
-	for (; *id; id++) {
-		h ^= (uint8_t)*id;
-		h *= 16777619u;
-	}
-	return 1000 + (int)(h % 9000u);
-}
-
 static struct tpl *tpl_by_no(int no)
 {
-	int i;
-	for (i = 0; i < g_ntpl; i++) {
-		if (g_tpl[i].no == no)
-			return &g_tpl[i];
-	}
-	return NULL;
+	int i = rq_numbers_by_no(&g_nums, no);
+	return i >= 0 ? &g_tpl[i] : NULL;
+}
+
+static const char *tpl_id_at(int i)
+{
+	return g_tpl[i].id;
+}
+
+static struct tpl *tpl_by_id(const char *id)
+{
+	int i = rq_numbers_by_id(&g_nums, id, tpl_id_at);
+	return i >= 0 ? &g_tpl[i] : NULL;
+}
+
+/* A text id's number: its template's (the mod's `no`, or the hash), else the hash, so a character
+ * whose mod is gone is still found by its id in a save (2.71.0; the hash alone before). */
+static int id_to_no(const char *id)
+{
+	struct tpl *t = tpl_by_id(id);
+	return t ? t->no : rq_id_hash_no(id);
 }
 
 /* The loader's own Lua that keeps values for a mod (rq.config.settings, 2.35.0) runs from its own
@@ -1097,10 +1104,29 @@ int rq_roster_install(struct ain *a)
 
 /* ---- Lua: define / recruit / lookup ---- */
 
+/* The define's `no` (2.71.0): 0 when it has none, -1 when it is not a whole number from 1000 to
+ * 9999. */
+static int def_no(lua_State *L)
+{
+	int isint = 0;
+	lua_Integer v;
+
+	lua_getfield(L, 1, "no");
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return 0;
+	}
+	v = lua_type(L, -1) == LUA_TNUMBER ? lua_tointegerx(L, -1, &isint) : 0;
+	lua_pop(L, 1);
+	if (!isint || v < RQ_NO_MIN || v > RQ_NO_MAX)
+		return -1;
+	return (int)v;
+}
+
 int rq_lua_chara_define(lua_State *L)
 {
 	char *id;
-	struct tpl *t;
+	struct tpl *t, *other;
 	int no;
 
 	luaL_checktype(L, 1, LUA_TTABLE);
@@ -1123,21 +1149,32 @@ int rq_lua_chara_define(lua_State *L)
 		free(id);
 		return luaL_error(L, "chara.define id is too long (max %d)", ID_MAX - 1);
 	}
-	no = id_to_no(id);
-	t = tpl_by_no(no);
-	if (t && strcmp(t->id, id)) {
-		lua_pushfstring(L, "chara id '%s' collides with '%s' (same number %d); pick another id", id, t->id, no);
+	no = def_no(L);
+	if (no < 0) {
+		free(id);
+		return luaL_error(L, "chara.define: no is a whole number from %d to %d", RQ_NO_MIN, RQ_NO_MAX);
+	}
+	if (!no)
+		no = rq_id_hash_no(id);
+	t = tpl_by_id(id);
+	other = tpl_by_no(no);
+	if (other && other != t) {
+		lua_pushfstring(L, "chara.define: '%s' (mod %s) and '%s' (mod %s) have the same number %d; "
+		                "give one a no of its own", id, mod_of(L), other->id, other->mod, no);
 		free(id);
 		return lua_error(L);
 	}
 	if (!t) {
 		if (g_ntpl >= TPL_MAX) {
 			free(id);
-			return luaL_error(L, "too many chara.define calls");
+			return luaL_error(L, "chara.define: more than %d characters", TPL_MAX);
 		}
-		t = &g_tpl[g_ntpl++];
+		t = &g_tpl[g_ntpl];
+		rq_numbers_add(&g_nums, g_ntpl, id, no);
+		g_ntpl++;
 	} else {
 		luaL_unref(L, LUA_REGISTRYINDEX, t->ref);
+		rq_numbers_move(&g_nums, (int)(t - g_tpl), t->no, no);
 	}
 	snprintf(t->id, sizeof t->id, "%s", id);
 	snprintf(t->mod, sizeof t->mod, "%s", mod_of(L));
@@ -1241,6 +1278,18 @@ int rq_lua_chara_number(lua_State *L)
 	return 1;
 }
 
+/* rq.chara.no(id), 2.71.0: the number a defined character's id took. */
+int rq_lua_chara_no(lua_State *L)
+{
+	struct tpl *t = tpl_by_id(luaL_checkstring(L, 1));
+	if (!t) {
+		lua_pushnil(L);
+		return 1;
+	}
+	lua_pushinteger(L, t->no);
+	return 1;
+}
+
 int rq_lua_chara_id_of(lua_State *L)
 {
 	struct tpl *t = tpl_by_no((int)luaL_checkinteger(L, 1));
@@ -1272,7 +1321,7 @@ int rq_lua_chara_edit(lua_State *L)
 	}
 	if (i == g_nedit) {
 		if (g_nedit >= EDIT_MAX)
-			return luaL_error(L, "too many chara.edit calls");
+			return luaL_error(L, "chara.edit: more than %d patches", EDIT_MAX);
 		g_nedit++;
 	}
 	g_edit[i].no = no;

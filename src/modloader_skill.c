@@ -38,10 +38,50 @@ static void skill_sort_args(void);
 #define DESCRIBE_CB_MAX 16
 static int g_describe_refs[DESCRIBE_CB_MAX];
 static int g_ndescribe;
-#define SKILL_DEF_MAX 128
+/* 2.71.0: 1024 defines and patches together, every mod's (128 before). */
+#define SKILL_DEF_MAX 1024
 static int g_def_refs[SKILL_DEF_MAX];
 static int g_def_patch_id[SKILL_DEF_MAX]; /* 0 = define, else the skill id a patch edits */
 static int g_def_n;
+/* Who defined each skill number (2.71.0): another mod's define of a number taken, or a text id
+ * on a number taken, is an error naming both; before, the second overwrote the first. */
+#define SKILL_NO_MAX 1000
+struct skill_owner {
+	char mod[48];
+	char text[64]; /* the text id, or "" for a number */
+	int def;       /* index + 1 of its define in g_def_refs */
+};
+static struct skill_owner g_owner[SKILL_NO_MAX + 1];
+
+/* The game's registers for each kind (構造体／スキル.jaf: Ｓ物理登録, Ｓ魔法登録, Ｓ特殊登録,
+ * Ｓ補助登録, Ｓ能力登録, Ｓ能力Ｚ登録), with the defaults for the fields a define leaves out. */
+static const struct skill_kind {
+	const char *name;
+	int type, action, panel, target, bairitsu, basic;
+} k_kinds[] = {
+	{ "physical", 10, 1, 100, 1, 100, 1 },
+	{ "magic", 10, 2, 100, 2, 100, 0 },
+	{ "special", 10, 3, 100, 2, 0, 0 },
+	{ "support", 10, 4, 101, 11, 0, 0 },
+	{ "ability", 20, 0, 102, 0, 0, 0 },
+	{ "knowledge", 30, 0, 105, 0, 0, 0 },
+};
+#define NKINDS ((int)(sizeof k_kinds / sizeof k_kinds[0]))
+
+static const struct skill_kind *kind_of(const char *name)
+{
+	int i;
+	for (i = 0; name && i < NKINDS; i++) {
+		if (!strcmp(k_kinds[i].name, name))
+			return &k_kinds[i];
+	}
+	return NULL;
+}
+
+/* Fields a define writes straight into the skill's row, after the register's (2.71.0). */
+static const char *const k_def_page_fields[] = {
+	"element", "big", "locked", "no_first_turn", "once_per_battle", "needs_charge", "efa", "efb",
+};
 /* Text ids ("mymod:slash") hash into 700..999. Vanilla uses up to about 600. */
 #define SKILL_TEXT_BASE 700
 #define SKILL_TEXT_SPAN 300
@@ -416,22 +456,17 @@ static void apply_patch(lua_State *L, int id)
 	rq_log("skill.patch: id %d", id);
 }
 
-/* Fill one S[id] the way Ｓ物理登録 / Ｓ能力Ｚ登録 do. Table is on the stack. */
+/* Fill one S[id] the way the game's register for its kind does. Table is on the stack. */
 static void apply_define(lua_State *L)
 {
-	int id, physical, args[2];
-	char kind[32];
+	int id, args[2], i;
+	const struct skill_kind *k;
 
 	lua_getfield(L, -1, "kind");
-	kind[0] = 0;
-	if (lua_isstring(L, -1)) {
-		const char *s = lua_tostring(L, -1);
-		snprintf(kind, sizeof kind, "%s", s ? s : "");
-	}
+	k = kind_of(lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL);
 	lua_pop(L, 1);
-	physical = !strcmp(kind, "physical");
-	if (!physical && strcmp(kind, "knowledge") != 0) {
-		rq_log("skill.define: kind must be physical or knowledge");
+	if (!k) {
+		rq_log("skill.define: no such kind");
 		return;
 	}
 	id = field_int(L, "__id", 0);
@@ -455,15 +490,15 @@ static void apply_define(lua_State *L)
 		free(desc);
 		/* ef applied after the int fields; keep the pointer alive */
 		args[0] = id;
-		args[1] = physical ? 10 : 30;
+		args[1] = k->type;
 		call_ints(g_f_type, args, 2);
-		args[1] = physical ? 1 : 0;
+		args[1] = k->action;
 		call_ints(g_f_act, args, 2);
-		args[1] = physical ? 100 : 105;
+		args[1] = k->panel;
 		call_ints(g_f_panel, args, 2);
-		args[1] = field_int(L, "target", physical ? 1 : 0);
+		args[1] = field_int(L, "target", k->target);
 		call_ints(g_fno_target, args, 2);
-		args[1] = field_int(L, "bairitsu", physical ? 100 : 0);
+		args[1] = field_int(L, "bairitsu", k->bairitsu);
 		call_ints(g_fno_bairitsu, args, 2);
 		args[1] = field_int(L, "flat", 0);
 		call_ints(g_f_flat, args, 2);
@@ -479,14 +514,25 @@ static void apply_define(lua_State *L)
 		call_ints(g_f_kouka4, args, 2);
 		args[1] = field_int(L, "cap", 0);
 		call_ints(g_f_cap, args, 2);
-		args[1] = field_int(L, "basic", physical ? 1 : 0);
+		args[1] = field_int(L, "basic", k->basic);
 		call_ints(g_f_basic, args, 2);
 		args[1] = field_int(L, "weapon", 0);
 		call_ints(g_f_weapon, args, 2);
 		call_str(g_f_ef, id, ef);
 		free(ef);
 	}
-	rq_log("skill.define: id %d %s", id, physical ? "physical" : "knowledge");
+	{
+		struct page *p = spage(id);
+		for (i = 0; p && i < (int)(sizeof k_def_page_fields / sizeof k_def_page_fields[0]); i++) {
+			int m;
+			lua_getfield(L, -1, k_def_page_fields[i]);
+			m = lua_isnil(L, -1) ? -1 : smemb(p, salias_jp(k_def_page_fields[i]));
+			if (m >= 0 && (lua_isnumber(L, -1) || lua_isboolean(L, -1)))
+				page_set_var(p, m, lua_isboolean(L, -1) ? lua_toboolean(L, -1) : (int)lua_tointeger(L, -1));
+			lua_pop(L, 1);
+		}
+	}
+	rq_log("skill.define: id %d %s", id, k->name);
 }
 
 static void skill_boot(void)
@@ -653,25 +699,62 @@ int rq_skill_install(struct ain *ain)
 	return 1;
 }
 
+/* "'mymod:slash'" or "number 650", for the collision error. */
+static const char *owner_name(lua_State *L, const char *text, int id)
+{
+	return text[0] ? lua_pushfstring(L, "'%s'", text) : lua_pushfstring(L, "number %d", id);
+}
+
 int rq_lua_skill_define(lua_State *L)
 {
-	int id;
+	int id, at;
+	const char *text = "", *mod;
+	struct skill_owner *o;
 
 	luaL_checktype(L, 1, LUA_TTABLE);
+	lua_getfield(L, 1, "kind");
+	if (!kind_of(lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL))
+		return luaL_error(L, "skill.define: kind must be physical, magic, special, support, ability or "
+		                  "knowledge");
+	lua_pop(L, 1);
 	lua_getfield(L, 1, "id");
 	if (lua_isnil(L, -1))
 		return luaL_error(L, "skill.define needs id");
-	id = skill_id_at(L, lua_gettop(L), 1);
+	id = skill_id_at(L, lua_gettop(L), 0);
+	if (lua_type(L, -1) == LUA_TSTRING)
+		text = lua_tostring(L, -1);
+	if (id < 1)
+		return luaL_error(L, "skill.define: no skill number 0");
+	mod = rq_lua_caller_mod(L);
+	if (!mod || !mod[0])
+		mod = "_";
+	o = &g_owner[id];
+	if (o->def && (strcmp(o->mod, mod) || strcmp(o->text, text))) {
+		const char *a = owner_name(L, text, id), *b = owner_name(L, o->text, id);
+		return luaL_error(L, "skill.define: %s (mod %s) and %s (mod %s) take skill number %d; give one "
+		                  "another number", a, mod, b, o->mod, id);
+	}
+	if (o->def) {
+		at = o->def - 1;
+		luaL_unref(L, LUA_REGISTRYINDEX, g_def_refs[at]);
+	} else {
+		if (g_def_n >= SKILL_DEF_MAX)
+			return luaL_error(L, "rq.skill: more than %d defines and patches", SKILL_DEF_MAX);
+		at = g_def_n++;
+		g_def_patch_id[at] = 0;
+		snprintf(o->mod, sizeof o->mod, "%s", mod);
+		snprintf(o->text, sizeof o->text, "%s", text);
+		o->def = at + 1;
+		if (text[0])
+			snprintf(g_text_id[id - SKILL_TEXT_BASE], sizeof g_text_id[0], "%s", text);
+	}
 	lua_pop(L, 1);
-	if (g_def_n >= SKILL_DEF_MAX)
-		return luaL_error(L, "too many rq.skill.define calls");
 	lua_pushinteger(L, id);
 	lua_setfield(L, 1, "__id");
 	lua_pushvalue(L, 1);
-	g_def_patch_id[g_def_n] = 0;
-	g_def_refs[g_def_n++] = luaL_ref(L, LUA_REGISTRYINDEX);
+	g_def_refs[at] = luaL_ref(L, LUA_REGISTRYINDEX);
 	if (g_boot_done) {
-		lua_rawgeti(L, LUA_REGISTRYINDEX, g_def_refs[g_def_n - 1]);
+		lua_rawgeti(L, LUA_REGISTRYINDEX, g_def_refs[at]);
 		apply_define(L);
 		lua_pop(L, 1);
 	}
@@ -686,7 +769,7 @@ int rq_lua_skill_patch(lua_State *L)
 
 	luaL_checktype(L, 2, LUA_TTABLE);
 	if (g_def_n >= SKILL_DEF_MAX)
-		return luaL_error(L, "too many rq.skill calls");
+		return luaL_error(L, "rq.skill: more than %d defines and patches", SKILL_DEF_MAX);
 	lua_pushvalue(L, 2);
 	g_def_patch_id[g_def_n] = id;
 	g_def_refs[g_def_n++] = luaL_ref(L, LUA_REGISTRYINDEX);

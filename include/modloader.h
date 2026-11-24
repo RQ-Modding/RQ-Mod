@@ -76,6 +76,8 @@ int rq_skill_syscall(int code);
 int rq_lua_skill_on_describe(struct lua_State *L);
 int rq_lua_skill_get(struct lua_State *L);
 /* Mod-folder images served as game CGs (modloader_image.c). */
+/* rq.debug.stats' pictures (2.71.0): how many, the kept copies' bytes, drops, decodes. */
+void rq_image_stats(int *count, size_t *bytes, unsigned long *drops, unsigned long *decodes);
 bool rq_image_has(int id);
 struct cg *rq_image_load(int id);
 bool rq_image_metrics(int id, struct cg_metrics *out);
@@ -263,6 +265,7 @@ int rq_item_syscall(int code);
 int rq_lua_item_define(struct lua_State *L);
 int rq_lua_item_edit(struct lua_State *L);
 int rq_lua_item_number(struct lua_State *L);
+int rq_lua_item_no(struct lua_State *L);
 int rq_lua_item_id_of(struct lua_State *L);
 int rq_lua_item_get(struct lua_State *L);
 int rq_lua_item_find(struct lua_State *L);
@@ -328,6 +331,7 @@ int rq_lua_chara_is_recruited(struct lua_State *L);
 int rq_lua_chara_dismiss(struct lua_State *L);
 int rq_lua_chara_recalc(struct lua_State *L);
 int rq_lua_chara_number(struct lua_State *L);
+int rq_lua_chara_no(struct lua_State *L);
 int rq_lua_chara_id_of(struct lua_State *L);
 int rq_lua_chara_edit(struct lua_State *L);
 int rq_lua_chara_get(struct lua_State *L);
@@ -599,7 +603,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.70.1"
+#define RQ_VERSION "2.71.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

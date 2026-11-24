@@ -36,6 +36,18 @@
 --
 -- The forecast: Ｔ戦闘予測 runs the damage steps with 条件 "模擬"; ◆行動タイプ then still holds
 -- the last real action, so a spell is told by its action kind (Ｓ行動種類 2).
+--
+-- A skill's own effect (2.71.0): rq.skill.define's on_use runs in an after hook of Ｔ特殊行動 or
+-- Ｔ補助行動, once per target, after the game's own steps for the skill (its line, its effect
+-- name, the game's effect when kinou is not 0). ctx:damage takes the HP at once; a lethal one runs
+-- the game's 死亡計算 with the user as the killer (the down, Kalar's curse, Hanny Zippo, Rich
+-- Enemy), with ◆死んだよ put back to 0 so the display does not fade the target before its number.
+-- The numbers show as the turn start's numbers apart do: before the target's 戦闘表示_状態確認,
+-- the HP is put back up by them and each shows with 戦闘敵_ダメージ / 戦闘味方_ダメージ (dead at
+-- 0 HP, then 蘇生 for Hanny Zippo) or the regeneration's heal; a support skill's heal on its own
+-- target goes into ◆体力回復あり, which the game's display shows as its heals. A unit the display
+-- does not check (another than the target) is shown after 戦闘_特殊処理 or 戦闘_補助処理, before
+-- 戦闘_行動実行's 戦闘_終了確認 decides whether the fight is over.
 
 local rq = ...
 local call, hook, global, set_global = rq.ain.call, rq.ain.hook, rq.ain.global, rq.ain.set_global
@@ -274,6 +286,10 @@ local function show_parts(list, unit, iic)
       else
         call("戦闘敵_ダメージ", unit, p.d, 0, false, hp == 0, false, -1, -1)
       end
+      if p.revive then
+        call(ally and "戦闘味方_蘇生" or "戦闘敵_蘇生", unit, true)
+        hp = call("Ｃ体力", iic, -1)
+      end
     else
       hp = hp + p.h
       call("Ｃ体力", iic, hp)
@@ -455,6 +471,233 @@ function rq.battle.on_hit(fn)
     hit_install()
   end
   return remove
+end
+
+-- on_use (2.71.0): a mod skill's own effect --------------------------------------------
+
+local uses = {}        -- skill number -> on_use
+local use_parts = {}   -- battle unit -> { iic, list }, the numbers its display has not shown
+local use_hooked = false
+
+local Use = {}
+Use.__index = Use
+
+-- The battle number of a roster slot in the fight; an error when it is not in it.
+local function in_fight(iic, fn)
+  whole(iic, fn)
+  local unit = iic > 0 and call("戦闘番号_取得", iic) or 0
+  if unit <= 0 then
+    error(fn .. ": roster slot " .. iic .. " is not in the fight", 3)
+  end
+  return unit
+end
+
+local function add_use_part(unit, iic, p)
+  local e = use_parts[unit]
+  if not e then
+    e = { iic = iic, list = {} }
+    use_parts[unit] = e
+  end
+  e.list[#e.list + 1] = p
+end
+
+function Use:damage(n, opts)
+  whole(n, "ctx:damage")
+  local who, lethal, save, log = self.target, true, true, true
+  if opts ~= nil then
+    if type(opts) ~= "table" then
+      error("ctx:damage: expected a table of options", 2)
+    end
+    if opts.target ~= nil then
+      whole(opts.target, "ctx:damage target")
+      who = opts.target
+    end
+    local v = opt_bool(opts, "lethal", "ctx:damage")
+    if v ~= nil then lethal = v end
+    v = opt_bool(opts, "persevere", "ctx:damage")
+    if v ~= nil then save = v end
+    v = opt_bool(opts, "log", "ctx:damage")
+    if v ~= nil then log = v end
+  end
+  if who <= 0 then
+    error("ctx:damage: the skill has no target here; give opts.target", 2)
+  end
+  local unit = in_fight(who, "ctx:damage")
+  local side = side_of(unit)
+  if side == "summon" then
+    lethal = false -- the game shows no down for a summon, nor a number
+  end
+  if call("Ｃ状態変化", who, -1) == 3 then
+    return 0
+  end
+  local hp = call("Ｃ体力", who, -1)
+  local d = math.min(n, lethal and hp or hp - 1)
+  if d <= 0 then
+    return 0
+  end
+  local extra = ""
+  if d == hp and save and hp ~= 1 and persevere(who) then
+    d = hp - 1
+    extra = " (Persevere activated)"
+  end
+  call("Ｃ体力", who, hp - d)
+  local part = { d = d }
+  if hp - d == 0 then
+    local more = global("◆ログ２追加")
+    set_global("◆ログ２追加", "")
+    set_global("◆死んだ直後に蘇生したよ", 0)
+    call("死亡計算", self.user, who, self.skill)
+    set_global("◆死んだよ", 0)
+    extra = extra .. " (incapacitated)"
+    if global("◆死んだ直後に蘇生したよ") == 1 then
+      part.revive = true
+      extra = extra .. " (Hanny Zippo)"
+    end
+    set_global("◆死んだ直後に蘇生したよ", 0)
+    extra = extra .. global("◆ログ２追加")
+    set_global("◆ログ２追加", more)
+  end
+  if side ~= "summon" then
+    add_use_part(unit, who, part)
+  end
+  if log then
+    add_log(" " .. call("Ｃ短縮名前", who, "") .. " took " .. d .. " damage." .. extra, "ctx:damage")
+  end
+  return d
+end
+
+function Use:heal(n, opts)
+  whole(n, "ctx:heal")
+  local who, log = self.target, true
+  if opts ~= nil then
+    if type(opts) ~= "table" then
+      error("ctx:heal: expected a table of options", 2)
+    end
+    if opts.target ~= nil then
+      whole(opts.target, "ctx:heal target")
+      who = opts.target
+    end
+    local v = opt_bool(opts, "log", "ctx:heal")
+    if v ~= nil then log = v end
+  end
+  if who <= 0 then
+    error("ctx:heal: the skill has no target here; give opts.target", 2)
+  end
+  local unit = in_fight(who, "ctx:heal")
+  local hp = call("Ｃ体力", who, -1)
+  if hp <= 0 or call("Ｃ状態変化", who, -1) == 3 then
+    return 0
+  end
+  local d = math.min(n, call("Ｃ体力最大", who, -1) - hp)
+  if d <= 0 then
+    return 0
+  end
+  call("Ｃ体力", who, hp + d)
+  if self.kind == "support" and who == self.target then
+    set_global("◆体力回復あり", global("◆体力回復あり") + d)
+  elseif side_of(unit) ~= "summon" then
+    add_use_part(unit, who, { h = d })
+  end
+  if log then
+    add_log(" " .. call("Ｃ短縮名前", who, "") .. " recovered " .. d .. " HP.", "ctx:heal")
+  end
+  return d
+end
+
+function Use:log(text)
+  add_log(text, "ctx:log")
+end
+
+local function show_use(unit)
+  local e = use_parts[unit]
+  use_parts[unit] = nil
+  local hp = call("Ｃ体力", e.iic, -1)
+  for _, p in ipairs(e.list) do
+    hp = hp + (p.d or 0) - (p.h or 0)
+  end
+  call("Ｃ体力", e.iic, hp)
+  showing = true
+  local ok, err = pcall(show_parts, e.list, unit, e.iic)
+  showing = false
+  if not ok then
+    rq.log("rq.skill on_use: numbers: " .. tostring(err))
+  end
+end
+
+local function use_after(kind)
+  return function(h)
+    local a = h.args
+    local fn = uses[a[3]]
+    if not fn or global("◆溜めになった") ~= 0 then
+      return
+    end
+    local user, target = a[1], a[2] or 0
+    local unit = call("戦闘番号_取得", user)
+    local ctx = setmetatable({
+      user = user,
+      target = target,
+      skill = a[3],
+      kind = kind,
+      unit = unit,
+      target_unit = target > 0 and call("戦闘番号_取得", target) or 0,
+      side = side_of(unit),
+    }, Use)
+    local ok, err = pcall(fn, ctx)
+    if not ok then
+      rq.log("rq.skill on_use (skill " .. tostring(a[3]) .. "): " .. tostring(err))
+    end
+  end
+end
+
+local function use_install()
+  use_hooked = true
+  hook("Ｔ特殊行動", { after = use_after("special") })
+  hook("Ｔ補助行動", { after = use_after("support") })
+  hook("戦闘表示_状態確認", { before = function(h)
+    local unit = h.args[1]
+    if not showing and use_parts[unit] then
+      show_use(unit)
+    end
+  end })
+  for _, name in ipairs({ "戦闘_特殊処理", "戦闘_補助処理" }) do
+    hook(name, {
+      before = function() use_parts = {} end,
+      after = function()
+        local left = {}
+        for unit in pairs(use_parts) do
+          left[#left + 1] = unit
+        end
+        table.sort(left)
+        for _, unit in ipairs(left) do
+          if use_parts[unit] then
+            show_use(unit)
+            call("戦闘表示_状態確認", unit, 0, 0)
+          end
+        end
+      end,
+    })
+  end
+end
+
+local c_skill_define = rq.skill.define
+
+function rq.skill.define(spec)
+  local fn
+  if type(spec) == "table" and spec.on_use ~= nil then
+    fn = spec.on_use
+    if type(fn) ~= "function" then
+      error("rq.skill.define: on_use must be a function", 2)
+    end
+    if spec.kind ~= "special" and spec.kind ~= "support" then
+      error("rq.skill.define: on_use is for a special or support skill", 2)
+    end
+  end
+  local no = c_skill_define(spec)
+  uses[no] = fn
+  if fn and not use_hooked then
+    use_install()
+  end
+  return no
 end
 
 -- on_magic -----------------------------------------------------------------------------

@@ -47,7 +47,7 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 
-#define IMG_MAX 256
+/* 2.71.0: no cap but the 90,000 numbers (256 before, every mod's together). */
 #define IMG_BASE 900000
 #define IMG_SPAN 90000
 #define PLACEHOLDER_ID (IMG_BASE + IMG_SPAN)
@@ -76,6 +76,11 @@ struct img {
 	double fps;       /* a moving picture's speed, 0 = the file's own delays */
 	int real;         /* clock = "real" */
 	char err[160];    /* why a moving picture could not be read */
+	/* 2.71.0: a still picture's or a compose's kept copy is dropped, least recently used first,
+	 * when the kept copies pass IMG_BUDGET, and decoded or built again at its next use. */
+	int droppable;
+	size_t bytes;     /* of cg, counted in g_img_bytes while droppable */
+	unsigned long used;
 };
 
 enum layer_kind { LAYER_CG, LAYER_FILL, LAYER_TEXT };
@@ -97,8 +102,71 @@ struct layer {
 	struct rq_gametext gt;
 };
 
-static struct img g_img[IMG_MAX];
-static int g_nimg;
+/* Each picture is its own allocation, so a pointer to it stays good while the list grows; the
+ * list is found by number through an open hash (id -> index + 1), rebuilt when it grows or a
+ * picture is removed (2.71.0; a walk of a fixed 256 before, on every CG the game loads). */
+static struct img **g_imgs;
+static int g_nimg, g_capimg;
+static int *g_hash;
+static unsigned g_hcap;
+#define IMG_BUDGET ((size_t)128 * 1024 * 1024)
+static size_t g_img_bytes;
+static unsigned long g_img_clock;
+static int g_decoding;
+static unsigned long g_img_drops, g_img_decodes;
+
+static unsigned hash_at(int id)
+{
+	return ((uint32_t)id * 2654435761u) & (g_hcap - 1);
+}
+
+static void hash_rebuild(unsigned cap)
+{
+	int i;
+	free(g_hash);
+	g_hcap = cap;
+	g_hash = xcalloc(cap, sizeof *g_hash);
+	for (i = 0; i < g_nimg; i++) {
+		unsigned h = hash_at(g_imgs[i]->id);
+		while (g_hash[h])
+			h = (h + 1) & (g_hcap - 1);
+		g_hash[h] = i + 1;
+	}
+}
+
+static struct img *new_img(int id)
+{
+	struct img *m;
+	if (g_nimg == g_capimg) {
+		g_capimg = g_capimg ? g_capimg * 2 : 64;
+		g_imgs = xrealloc(g_imgs, (size_t)g_capimg * sizeof *g_imgs);
+	}
+	m = xcalloc(1, sizeof *m);
+	m->id = id;
+	g_imgs[g_nimg++] = m;
+	if ((unsigned)g_nimg * 2 > g_hcap)
+		hash_rebuild(g_hcap ? g_hcap * 2 : 128);
+	else {
+		unsigned h = hash_at(id);
+		while (g_hash[h])
+			h = (h + 1) & (g_hcap - 1);
+		g_hash[h] = g_nimg;
+	}
+	return m;
+}
+
+/* Frees a kept copy and takes it off the budget. */
+static void drop_cg(struct img *m)
+{
+	if (!m->cg)
+		return;
+	cg_free(m->cg);
+	m->cg = NULL;
+	if (m->droppable)
+		g_img_bytes -= m->bytes;
+	m->droppable = 0;
+	m->bytes = 0;
+}
 
 static void free_layers(struct img *m)
 {
@@ -122,10 +190,13 @@ static void cg_changed(int id)
 
 static struct img *find_img(int id)
 {
-	int i;
-	for (i = 0; i < g_nimg; i++) {
-		if (g_img[i].id == id)
-			return &g_img[i];
+	unsigned h;
+	if (!g_hcap)
+		return NULL;
+	for (h = hash_at(id); g_hash[h]; h = (h + 1) & (g_hcap - 1)) {
+		struct img *m = g_imgs[g_hash[h] - 1];
+		if (m->id == id)
+			return m;
 	}
 	return NULL;
 }
@@ -911,13 +982,55 @@ static struct cg *load_still(const char *path, char *why, size_t why_len)
 	return cg;
 }
 
+static struct cg *decode_now(struct img *m);
+
+/* Drops the least recently used kept copies, but `keep`, until they fit the budget. Not while a
+ * compose is being built: its layers may be reading another picture's copy. */
+static void fit_budget(struct img *keep)
+{
+	while (g_img_bytes > IMG_BUDGET) {
+		struct img *old = NULL;
+		int i;
+		for (i = 0; i < g_nimg; i++) {
+			struct img *o = g_imgs[i];
+			if (o != keep && o->droppable && o->cg && !o->building && (!old || o->used < old->used))
+				old = o;
+		}
+		if (!old)
+			return;
+		drop_cg(old);
+		g_img_drops++;
+	}
+}
+
 static struct cg *decode(struct img *m)
+{
+	struct cg *cg;
+
+	m->used = ++g_img_clock;
+	if (m->cg)
+		return m->cg;
+	g_decoding++;
+	cg = decode_now(m);
+	g_decoding--;
+	if (cg)
+		g_img_decodes++;
+	if (cg && m->cg == cg && !m->droppable && m->id != PLACEHOLDER_ID && m->id != DISCORD_ID
+	    && (m->layers || file_kind(m->path) == KIND_STILL)) {
+		m->droppable = 1;
+		m->bytes = (size_t)cg->metrics.w * cg->metrics.h * 4;
+		g_img_bytes += m->bytes;
+	}
+	if (!g_decoding)
+		fit_budget(m);
+	return cg;
+}
+
+static struct cg *decode_now(struct img *m)
 {
 	struct cg *cg;
 	int tw = m->w, th = m->h, kind;
 
-	if (m->cg)
-		return m->cg;
 	if (m->failed)
 		return NULL;
 	if (m->id == PLACEHOLDER_ID)
@@ -959,6 +1072,14 @@ static struct cg *decode(struct img *m)
 	}
 	m->cg = fit_cg(cg, tw, th, m->fit);
 	return m->cg;
+}
+
+void rq_image_stats(int *count, size_t *bytes, unsigned long *drops, unsigned long *decodes)
+{
+	*count = g_nimg;
+	*bytes = g_img_bytes;
+	*drops = g_img_drops;
+	*decodes = g_img_decodes;
 }
 
 bool rq_image_has(int id)
@@ -1006,16 +1127,10 @@ void rq_image_redirect(int game_id, int custom_id)
 	m = find_img(game_id);
 	if (m && m->replace && !strcmp(m->path, src->path) && m->fit == src->fit)
 		return;
-	if (!m) {
-		if (g_nimg >= IMG_MAX)
-			return;
-		m = &g_img[g_nimg++];
-		memset(m, 0, sizeof *m);
-		m->id = game_id;
-	} else if (m->cg) {
-		cg_free(m->cg);
-		m->cg = NULL;
-	}
+	if (!m)
+		m = new_img(game_id);
+	else
+		drop_cg(m);
 	free_layers(m);
 	rq_moving_drop(game_id);
 	m->replace = 1;
@@ -1035,23 +1150,15 @@ void rq_image_redirect(int game_id, int custom_id)
 /* The icon of an item whose mod gives none. */
 int rq_image_placeholder(void)
 {
-	if (!find_img(PLACEHOLDER_ID)) {
-		if (g_nimg >= IMG_MAX)
-			return 0;
-		memset(&g_img[g_nimg], 0, sizeof g_img[g_nimg]);
-		g_img[g_nimg++].id = PLACEHOLDER_ID;
-	}
+	if (!find_img(PLACEHOLDER_ID))
+		new_img(PLACEHOLDER_ID);
 	return PLACEHOLDER_ID;
 }
 
 int rq_image_discord(void)
 {
-	if (!find_img(DISCORD_ID)) {
-		if (g_nimg >= IMG_MAX)
-			return 0;
-		memset(&g_img[g_nimg], 0, sizeof g_img[g_nimg]);
-		g_img[g_nimg++].id = DISCORD_ID;
-	}
+	if (!find_img(DISCORD_ID))
+		new_img(DISCORD_ID);
 	return DISCORD_ID;
 }
 
@@ -1371,16 +1478,8 @@ static int opt_int(lua_State *L, int opts, const char *key)
 static struct img *slot_for(lua_State *L, int id)
 {
 	struct img *m = find_img(id);
-	if (m)
-		return m;
-	if (g_nimg >= IMG_MAX) {
-		luaL_error(L, "too many mod images (max %d)", IMG_MAX);
-		return NULL;
-	}
-	m = &g_img[g_nimg++];
-	memset(m, 0, sizeof *m);
-	m->id = id;
-	return m;
+	(void)L;
+	return m ? m : new_img(id);
 }
 
 /* The full path of a file in the calling mod's folder; raises an error for a path outside it
@@ -1401,10 +1500,7 @@ static void set_path(struct img *m, const char *full)
 {
 	snprintf(m->path, sizeof m->path, "%s", full);
 	free_layers(m);
-	if (m->cg) {
-		cg_free(m->cg);
-		m->cg = NULL;
-	}
+	drop_cg(m);
 	rq_moving_drop(m->id);
 	m->failed = 0;
 	m->err[0] = 0;
@@ -1465,12 +1561,17 @@ static void apply_args(struct img *m, const struct img_args *a)
 
 static void remove_img(struct img *m)
 {
-	int id = m->id;
-	if (m->cg)
-		cg_free(m->cg);
+	int id = m->id, i;
+	drop_cg(m);
 	free_layers(m);
 	rq_moving_drop(id);
-	*m = g_img[--g_nimg];
+	for (i = 0; i < g_nimg && g_imgs[i] != m; i++)
+		;
+	if (i < g_nimg) {
+		g_imgs[i] = g_imgs[--g_nimg];
+		hash_rebuild(g_hcap);
+	}
+	free(m);
 	cg_changed(id);
 }
 
@@ -1486,25 +1587,31 @@ static void check_moving(lua_State *L, struct img *m, const char *rel)
 	luaL_error(L, "image '%s': %s", rel, err);
 }
 
+/* A key's number: IMG_BASE + FNV-1a % IMG_SPAN, or when another key holds it, the next number
+ * no other key holds (2.71.0; an error before), so a key keeps its number from run to run while
+ * the same keys are added in the same order. 0 when all 90,000 are taken. */
 static int key_to_id(const char *key)
 {
-	uint32_t h = 2166136261u;
-	for (; *key; key++) {
-		h ^= (uint8_t)*key;
-		h *= 16777619u;
+	int id = IMG_BASE + (int)(rq_fnv1a(key) % IMG_SPAN), n;
+	for (n = 0; n < IMG_SPAN; n++) {
+		struct img *m = find_img(id);
+		if (!m || (!m->replace && !strcmp(m->key, key)))
+			return id;
+		if (++id >= IMG_BASE + IMG_SPAN)
+			id = IMG_BASE;
 	}
-	return IMG_BASE + (int)(h % IMG_SPAN);
+	return 0;
 }
 
 /* Shared by rq.image.add and the character fields. Returns the CG number. */
 static int add_image(lua_State *L, const char *key, const char *rel, int opts, int def_fit, int def_w, int def_h)
 {
 	int id = key_to_id(key);
-	struct img *m = find_img(id);
+	struct img *m;
 	struct img_args a;
 
-	if (m && (m->replace || strcmp(m->key, key)))
-		return luaL_error(L, "image key '%s' collides with '%s'; pick another key", key, m->replace ? "a replaced CG" : m->key);
+	if (!id)
+		return luaL_error(L, "image key '%s': all %d picture numbers are taken", key, IMG_SPAN);
 	parse_args(L, opts, rel, def_fit, def_w, def_h, &a);
 	a.keep_size = 0;
 	m = slot_for(L, id);
@@ -1551,14 +1658,12 @@ int rq_lua_image_replace(lua_State *L)
 int rq_lua_image_restore(lua_State *L)
 {
 	int id = (int)luaL_checkinteger(L, 1);
-	int i;
+	struct img *m = find_img(id);
 
-	for (i = 0; i < g_nimg; i++) {
-		if (g_img[i].id == id && g_img[i].replace) {
-			remove_img(&g_img[i]);
-			lua_pushboolean(L, 1);
-			return 1;
-		}
+	if (m && m->replace) {
+		remove_img(m);
+		lua_pushboolean(L, 1);
+		return 1;
 	}
 	lua_pushboolean(L, 0);
 	return 1;
@@ -1726,10 +1831,8 @@ int rq_lua_image_compose(lua_State *L)
 		if (strlen(key) >= 100)
 			return luaL_error(L, "image key is too long");
 		id = key_to_id(key);
-		m = find_img(id);
-		if (m && (m->replace || strcmp(m->key, key)))
-			return luaL_error(L, "image key '%s' collides with '%s'; pick another key", key,
-					  m->replace ? "a replaced CG" : m->key);
+		if (!id)
+			return luaL_error(L, "image key '%s': all %d picture numbers are taken", key, IMG_SPAN);
 	}
 	n = (int)lua_rawlen(L, 2);
 	if (n <= 0 || n > 256)
@@ -1767,10 +1870,7 @@ int rq_lua_image_compose(lua_State *L)
 	}
 	m = slot_for(L, id);
 	free_layers(m);
-	if (m->cg) {
-		cg_free(m->cg);
-		m->cg = NULL;
-	}
+	drop_cg(m);
 	m->replace = replace;
 	if (!replace)
 		snprintf(m->key, sizeof m->key, "%s", lua_tostring(L, 1));

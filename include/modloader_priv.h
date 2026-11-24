@@ -36,6 +36,28 @@ extern int g_rq_skip_sdl;
 void rq_log(const char *fmt, ...);
 void rq_log_tag(const char *tag, const char *fmt, ...);
 
+/* A mod's templates by number and by text id (2.71.0, modloader_numbers.c), for the characters'
+ * and the items' tables: numbers 1000 to 9999, at most 1024 templates, so the id table is at most
+ * half full. Entries hold the template's index + 1; templates are replaced in place, never removed. */
+#include <stdint.h>
+#define RQ_NO_MIN 1000
+#define RQ_NO_MAX 9999
+#define RQ_TPL_MAX 1024
+#define RQ_IDS_SLOTS 2048
+struct rq_numbers {
+	short by_no[RQ_NO_MAX - RQ_NO_MIN + 1];
+	short by_id[RQ_IDS_SLOTS];
+};
+uint32_t rq_fnv1a(const char *s);
+/* The number of a text id no template has: 1000 + FNV-1a % 9000, as before 2.71.0. */
+int rq_id_hash_no(const char *id);
+/* The template's index, or -1. */
+int rq_numbers_by_no(const struct rq_numbers *x, int no);
+int rq_numbers_by_id(const struct rq_numbers *x, const char *id, const char *(*id_at)(int index));
+void rq_numbers_add(struct rq_numbers *x, int index, const char *id, int no);
+/* A template's number changed when it was defined again. */
+void rq_numbers_move(struct rq_numbers *x, int index, int old_no, int no);
+
 /* rq.ain.stack (2.27.0), in modloader_crash.c beside the crash report's AIN stack. */
 struct lua_State;
 int rq_lua_ain_stack(struct lua_State *L);

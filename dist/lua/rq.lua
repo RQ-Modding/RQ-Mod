@@ -2067,13 +2067,19 @@ function orb.full_heal(iic) end
 ---
 ---Skill numbers run 1 to 1000; the game's end near 600. A text id such as `"mymod:slash"` becomes a
 ---stable number from 700 to 999. Strings are UTF-8 in Lua. The calls that write raise an error for a
----number outside 1 to 1000. Up to 128 `define` and `patch` calls in all.
+---number outside 1 to 1000. Up to 1024 `define` and `patch` calls in all, every mod's together (128
+---before 2.71.0).
+---
+---A skill number belongs to the mod that defined it first (since 2.71.0): the same mod may define it
+---again, which replaces its definition, but another mod's `define` of it, or of a text id whose
+---number it is, raises an error naming both mods. Before, the second definition overwrote the first.
 ---
 ---Since 2.35.0 each call places the hooks it needs the first time (`rq.skill.install`): before, a
 ---`define` or `patch` without it was never applied, and `get` gave empty names.
 ---
 ---Since: 0.2.0
 ---Changed: 2.35.0 No `install` needed.
+---Changed: 2.71.0 1024 calls; a number one mod defined is refused to another.
 ---@class rq.skill
 local skill = {}
 
@@ -2120,11 +2126,11 @@ function skill.get(id) end
 ---A new skill for `rq.skill.define`.
 ---@class rq.SkillSpec
 ---@field id integer|string A number 1 to 1000, or a text id.
----@field kind "physical"|"knowledge" "physical": an active attack (type 10, action 1, panel 100). "knowledge": a passive (type 30, action 0, panel 105).
+---@field kind "physical"|"magic"|"special"|"support"|"ability"|"knowledge" The game's kind, written as the game registers its own skills of that kind (all six since 2.71.0; before, "physical" and "knowledge"). "physical": an attack (type 10, action 1, panel 100; target 1, bairitsu 100, basic 1 when left out). "magic": a spell (10, 2, 100; target 2, bairitsu 100). "special": a special action (10, 3, 100; target 2). "support": a support action (10, 4, 101; target 11). "ability": a passive of the ability kind (20, 0, 102). "knowledge": a passive (30, 0, 105). The three numbers are `rq.skill.get`'s `type`, `action` and `panel`.
 ---@field name? string The name.
 ---@field flavor? string The battle-log verb (`Ｓ表示文`).
 ---@field desc? string The hover text; `$` is a line break.
----@field target? integer 1 melee (front row), 2 ranged, 3 all enemies, 4 needs two or more front-row enemies (`rq.ids.target`).
+---@field target? integer 1 melee (front row), 2 ranged, 3 all enemies, 4 needs two or more front-row enemies, 10 the user, 11 an ally, 12 all allies, 20 a random target (`rq.ids.target`). Default: the kind's, as `kind` says.
 ---@field bairitsu? integer The multiplier (`倍率`).
 ---@field flat? integer Added damage (`付与ダメージ`).
 ---@field kinou? integer The function code (`機能`).
@@ -2135,21 +2141,127 @@ function skill.get(id) end
 ---@field cap? integer The damage cap (`ダメージ上限`); 0 for none.
 ---@field basic? integer The basic-skill flag (`基本技`).
 ---@field weapon? integer The weapon it needs (`発動条件／武器`).
----@field ef? string The game's effect text (`ＳＥＦ`).
+---@field ef? string The game's effect text (`ＳＥＦ`): the name of the Flash file a fight plays for the skill, `Data/Flash/Battle/<ef>.swf`. A mod's own effect is a file it adds under that name with `rq.image.add_flash`.
+---@field element? integer The element (`属性`, `rq.ids.element`); a magic skill's damage takes it as the game's spells do. Since 2.71.0.
+---@field big? integer|boolean `大技`: a big move. Since 2.71.0.
+---@field locked? integer|boolean `削除不可`: cannot be erased. Since 2.71.0.
+---@field no_first_turn? integer|boolean `初ターン使用禁止技`: not on the first turn. Since 2.71.0.
+---@field once_per_battle? integer|boolean `同一戦闘一度のみ技`: once per fight. Since 2.71.0.
+---@field needs_charge? integer|boolean `要溜め`: needs a turn of charge. Since 2.71.0.
+---@field efa? integer `ＥＦＡ`. Since 2.71.0.
+---@field efb? integer `ＥＦＢ`. Since 2.71.0.
+---@field on_use? fun(ctx: rq.SkillUseCtx) A special or support skill's own effect, run in a fight once for each target, after the game's own steps for the skill (see `rq.SkillUseCtx`). Since 2.71.0.
+
+---What a skill's `on_use` gets (`rq.skill.define`): the skill's user and one target, and what the
+---skill does to them.
+---
+---It runs once for each target the skill reaches, after the game's own steps for the skill: its log
+---line, its effect (`ef`), and what the game's code for its `kinou` does when `kinou` is not 0. With
+---`kinou` 0 (the default) the skill does only what `on_use` does. It does not run on the turn a
+---skill that needs a charge charges, nor in the game's forecast.
+---
+---The HP `ctx:damage` takes and `ctx:heal` gives change at once; the numbers show on the target as
+---the game shows a hit's and a heal's, after the skill's effect. When the action ends, the game
+---checks for the end of the fight, as after an attack: a lethal `damage` on the last enemy wins it.
+---An error in `on_use` is logged, and the fight goes on.
+---
+---Since: 2.71.0
+---@class rq.SkillUseCtx
+---@field user integer The user's roster slot.
+---@field target integer The target's roster slot; 0 for a skill without one.
+---@field skill integer The skill number.
+---@field kind "special"|"support" The skill's kind.
+---@field unit integer The user's battle number: 1 to 5 allies, 11 to 15 enemies.
+---@field target_unit integer The target's battle number; 0 for none.
+---@field side "ally"|"enemy"|"summon" The user's side.
+local SkillUseCtx = {}
+
+---Takes HP from the target, or from another character in the fight, shown as the game's damage
+---number.
+---
+---The HP may reach 0 unless `opts.lethal` is false (then it stops at 1). At 0 the character goes
+---down as from the user's hit: the game's own death handling (`死亡計算`) runs with the user as the
+---killer, so Kalar's curse, Hanny Zippo (back at full HP once a fight, its number shown) and Rich
+---Enemy (438) work, and `rq.battle.on_down` runs. Persevere meets a lethal damage as a hit does
+---(skill 481 always leaves 1 HP, skill 247 half the time, once a fight), unless `opts.persevere` is
+---false. A downed character takes nothing, and a familiar shows no number and never goes down: its
+---damage stops at 1 HP.
+---
+---The battle log gets the game's line, " X took N damage.", with " (incapacitated)", " (Hanny
+---Zippo)" and " (Persevere activated)" as the game adds them, unless `opts.log` is false.
+---
+---Raises an error for a number that is not whole or is below 0, an option of the wrong type, no
+---target (a skill without one, and no `opts.target`), or a character not in the fight.
+---
+---Since: 2.71.0
+---
+---```lua
+---rq.skill.define({ id = "mymod:drain", kind = "special", name = "Drain", target = 2, ef = "mymod_drain",
+---  desc = "Takes 10% of the target's HP.$The user gets it.",
+---  on_use = function(ctx)
+---    local got = ctx:damage(math.floor(rq.chara.get(ctx.target).hp_max / 10))
+---    ctx:heal(got, { target = ctx.user })
+---  end })
+---```
+---@param n integer The HP to take, 0 or more.
+---@param opts? {target?: integer, lethal?: boolean, persevere?: boolean, log?: boolean} `target`: a roster slot in the fight, default the skill's target. `lethal`: may bring the HP to 0, default true. `persevere`: Persevere may save from a lethal damage, default true. `log`: the game's log line, default true.
+---@return integer taken The HP taken.
+function SkillUseCtx:damage(n, opts) end
+
+---Gives HP to the target, or to another character in the fight, shown as the game's heal.
+---
+---The HP stops at the most HP. A downed character gets nothing. A support skill's heal on its own
+---target shows as the game's heals do; any other shows as a regeneration's number. The battle log
+---gets the game's line, " X recovered N HP.", unless `opts.log` is false.
+---
+---Raises an error as `ctx:damage` does.
+---
+---Since: 2.71.0
+---
+---```lua
+---rq.skill.define({ id = "mymod:mend", kind = "support", name = "Mend", target = 11,
+---  on_use = function(ctx) ctx:heal(300) end })
+---```
+---@param n integer The HP to give, 0 or more.
+---@param opts? {target?: integer, log?: boolean} `target`: a roster slot in the fight, default the skill's target. `log`: the game's log line, default true.
+---@return integer healed The HP given, after the cap.
+function SkillUseCtx:heal(n, opts) end
+
+---Adds text to the battle log line of this action.
+---
+---Write a whole sentence, starting with a space as the game's lines do.
+---
+---Raises an error for a value that is not a string.
+---
+---Since: 2.71.0
+---@param text string The text to add.
+---@see rq.battle.on_log
+function SkillUseCtx:log(text) end
 
 ---Defines a new skill.
 ---
----The row is written at the end of every `Ｓ起動時登録`, and at once when boot already ran.
+---The row is written at the end of every `Ｓ起動時登録`, and at once when boot already ran. Each kind
+---is written as the game writes its own skills of that kind; the fields left out keep the kind's
+---defaults.
 ---
----Raises an error for a missing id, a too long id, a text id whose number another has, or past 128
----calls.
+---A special or support skill may do what it does in Lua: `on_use` runs in a fight once for each
+---target, after the game's own steps for the skill (see `rq.SkillUseCtx`). A skill's own effect is
+---a Flash file under `Data/Flash/Battle/<ef>.swf`, added with `rq.image.add_flash`.
+---
+---Raises an error for a missing id, a too long id, a kind not of the six, a number or text id
+---another mod defined (naming both), a text id whose number another text id has, an `on_use` that is
+---not a function or on a skill neither special nor support, or past 1024 calls.
 ---
 ---Since: 0.2.0
 ---Changed: 0.5.0 Text ids; returns the number.
+---Changed: 2.71.0 The kinds "magic", "special", "support" and "ability"; `element` and the other fields of the skill's row; `on_use`; another mod's number refused; 1024 calls.
 ---
 ---```lua
 ---local SLASH = rq.skill.define({ id = "mymod:slash", kind = "physical", name = "Slash",
 ---  target = 1, bairitsu = 120, desc = "A quick cut.$Front row." })
+---local BOLT = rq.skill.define({ id = "mymod:bolt", kind = "magic", name = "Bolt", target = 2,
+---  bairitsu = 150, element = rq.ids.element.ELECTRIC, ef = "mymod_bolt" })
+---rq.image.add_flash("Data/Flash/Battle/mymod_bolt.swf", "fx/bolt.aff")
 ---```
 ---@param spec rq.SkillSpec The skill.
 ---@return integer id The skill number.
@@ -2189,7 +2301,10 @@ function skill.define(spec) end
 ---Fields left out stay as the game made them. Patches apply after `Ｓ起動時登録`, in call order with
 ---the defines, and at once when boot already ran. An unknown field is logged and skipped.
 ---
+---Raises an error past 1024 `define` and `patch` calls, every mod's together.
+---
 ---Since: 0.5.0
+---Changed: 2.71.0 1024 calls (128 before).
 ---
 ---```lua
 ---rq.skill.patch(246, { name = "Quick Start", desc = "Acts first.$Two ranks." })
@@ -2895,6 +3010,10 @@ function debug.action(action) end
 ---@field shown_by string The GPU that drives that monitor, "" when Windows does not say.
 ---@field copied boolean The game is drawn by one GPU and shown by another, so every frame is copied between them, which costs time each frame (`swap_ms`). Windows draws an OpenGL game on one GPU wherever its window goes: the main display's when the game starts. With an external GPU, make the monitor you play on Windows' main display and start the game again: its GPU draws the game, with nothing copied. A laptop that shows its frames through its integrated GPU copies them on its own panel too.
 ---@field vsync boolean The game asks the driver to wait for the monitor before it shows a frame (the game's Wait for VSync setting), which caps `fps` at the monitor's `refresh`. A driver's own setting can force it on or off.
+---@field pictures integer The mods' pictures (`rq.image.add`, `compose`, `replace` and the characters' faces and portraits). Since 2.71.0.
+---@field picture_mb number The pixels of the still and composed pictures read and kept, in MB: at most 128 once a picture is drawn (see `rq.image`). Since 2.71.0.
+---@field picture_decodes integer The pictures read since the game started, again after being let go too. Since 2.71.0.
+---@field picture_drops integer The pictures let go to keep within 128 MB since the game started. Since 2.71.0.
 
 ---Returns the game's frame and CPU times, and the GPU and monitor it draws for.
 ---
@@ -2907,6 +3026,7 @@ function debug.action(action) end
 ---when the window moves to another monitor.
 ---
 ---Since: 2.69.0
+---Changed: 2.71.0 `pictures`, `picture_mb`, `picture_decodes` and `picture_drops`.
 ---
 ---```lua
 ---local a = rq.debug.stats()
@@ -3297,6 +3417,7 @@ function chara.max_uses(iic, skillId) end
 ---A character template for `rq.chara.define`.
 ---@class rq.CharaDef: rq.CharaFields
 ---@field id string The text id, such as "mymod:alice", under 64 bytes.
+---@field no? integer The character number, 1000 to 9999, picked by the mod. Default: 1000 + an FNV-1a hash of `id` modulo 9000. A number of its own keeps a large project's characters off each other's and other mods' numbers. Since 2.71.0.
 ---@field lines? string[] Battle lines, up to 5, each said at a moment of a fight: 1 on the character's own turn, 2 on another's turn, 3 with a basic attack, 4 with a special attack, 5 with support. `$` is a line break. Written when the character is made (since 2.70.1 up to 5: the docs said 6, and a sixth wrote past the game's list and closed the game).
 ---@field on_create? fun(iic: integer) Runs when this character is created.
 
@@ -3333,13 +3454,18 @@ function chara.max_uses(iic, skillId) end
 ---Registers a character template.
 ---
 ---Nothing joins the roster until `rq.chara.recruit`. Defining the same id again replaces the
----template. Up to 96 templates.
+---template. Up to 1024 templates, every mod's together.
 ---
----Raises an error for a missing or too long id, an id whose number another id already has, `lines`
----that is not a list of at most 5, or a 97th template.
+---The number is `def.no`, else the id's hash (see `rq.CharaDef.no`), and the save keeps it: a
+---character keeps its number as long as its id and `no` stay. `rq.chara.no` gives an id's number.
+---
+---Raises an error for a missing or too long id, a `no` that is not a whole number from 1000 to 9999,
+---an id whose number another id already has (naming both ids and their mods), `lines` that is not a
+---list of at most 5, or a 1025th template.
 ---
 ---Since: 0.4.0
 ---Changed: 2.70.1 `lines` takes up to 5 and raises an error for more: a sixth closed the game when the character was made.
+---Changed: 2.71.0 `no`; 1024 templates (96 before); the error names both mods.
 ---@param def rq.CharaDef The template.
 ---@return integer no The character number the id maps to, 1000 or more.
 ---@see rq.chara.recruit
@@ -3452,15 +3578,31 @@ function chara.number(iic) end
 ---@return string|nil id The text id, or nil when no mod defined that number.
 function chara.id_of(no) end
 
+---Returns the character number of a defined text id.
+---
+---The number `rq.chara.define` gave the id: its `no`, else the id's hash.
+---
+---Since: 2.71.0
+---
+---```lua
+---local ALICE = rq.chara.no("mymod:alice")
+---```
+---@param id string The text id.
+---@return integer|nil no The character number, or nil when no mod defined that id.
+---@see rq.chara.id_of
+function chara.no(id) end
+
 ---Patches a character, again at the end of every recalculation, so it covers old saves too.
 ---
 ---Each mod keeps one patch per character; calling again replaces it. Every edited character is
 ---recalculated once right after a save loads. A patch made later, with the save already loaded,
 ---waits for the character's next recalculation; `rq.chara.recalc` applies it now. `weapon`, `armor`,
----`item` and `special` apply only when the character is created. Up to 192 patches.
+---`item` and `special` apply only when the character is created. Up to 1024 patches, every mod's
+---together.
 ---
 ---Since: 0.4.0
 ---Changed: 1.2.1 Edited characters are recalculated once after a save loads.
+---Changed: 2.71.0 1024 patches (192 before).
 ---
 ---```lua
 ---rq.chara.edit("mymod:alice", { init = { spd = 10 }, weakness_known = true })
@@ -4210,10 +4352,18 @@ function chara.on_level_up(fn) end
 ---A PNG of any kind works in every call: 16-bit, grey, a palette, 1 to 4 bits, a see-through colour
 ---(`tRNS`) and interlaced files. A broken one is refused with a reason (2.64.0).
 ---
+---**Many pictures** (2.71.0). `add` and `compose` take as many keys as the 90,000 numbers from 900000
+---hold (256 before), every mod's together. A still picture and a `compose` are read when they are
+---first drawn and kept, all of them within 128 MB of pixels (4 bytes a pixel: a 1024 by 768 picture
+---is 3 MB); past it, the one drawn longest ago is let go and read again from its file or its layers
+---the next time it is drawn, the same picture. A screen already showing a picture keeps it.
+---`rq.debug.stats` counts them. Moving pictures are read when they are added and always kept.
+---
 ---Since: 0.6.0
 ---Changed: 2.25.0 GIF and animated WebP are moving pictures; `flash_bitmap` and `flash_bitmaps`.
 ---Changed: 2.63.0 `add_flash`, `remove_flash`, `flash_info` and `play_flash`.
 ---Changed: 2.64.0 `texture` and `textures`; every kind of PNG.
+---Changed: 2.71.0 No cap of 256 pictures; the kept pictures within 128 MB.
 ---
 ---```lua
 ---rq.chara.define({ id = "mymod:alice", name = "Alice", face = "faces/alice.png", class = 1 })
@@ -4225,23 +4375,28 @@ local image = {}
 
 ---Registers a file from the mod's folder as a new CG number.
 ---
----The number comes from the key (900000 and up), so it is the same every run and safe to keep in a
----save. Without `w` and `h` the file keeps its own size. A GIF or an animated WebP is a moving picture
----(see `rq.image`); it is read when it is added, so a bad file is an error here.
+---The number comes from the key: 900000 + an FNV-1a hash of the key modulo 90000, so it is the same
+---every run. A key whose number another key already holds takes the next free one (since 2.71.0;
+---before, an error), which then depends on the order of the calls: keep a key, not its number, where
+---it must outlast a change of mods. Without `w` and `h` the file keeps its own size. A GIF or an
+---animated WebP is a moving picture (see `rq.image`); it is read when it is added, so a bad file is an
+---error here.
 ---
 ---Raises an error for a file not in the mod's folder, a path outside it, an unknown fit, a too long
----key, a key whose number another key has, or past 256 mod images; for a moving picture also for a bad
----`fps` or `clock`, a file it cannot read, a GIF over 1024 pixels a side or a WebP over 4096, and the
----limits in `rq.image`. A call that raises an error adds nothing, except that a moving picture that
----cannot be read takes away the image the key had.
+---key, or all 90,000 numbers taken; for a moving picture also for a bad `fps` or `clock`, a file it
+---cannot read, a GIF over 1024 pixels a side or a WebP over 4096, and the limits in `rq.image`. A call
+---that raises an error adds nothing, except that a moving picture that cannot be read takes away the
+---image the key had.
 ---
----A still picture is read at its first use. Any kind of PNG works (see `rq.image`); a PNG with a
----see-through colour (`tRNS`) shows it see-through. A still picture that cannot be read then, or one
----over 16384 pixels a side, is not drawn and the log says why.
+---A still picture is read at its first use, and again after it was let go (see `rq.image`). Any kind
+---of PNG works (see `rq.image`); a PNG with a see-through colour (`tRNS`) shows it see-through. A
+---still picture that cannot be read then, or one over 16384 pixels a side, is not drawn and the log
+---says why.
 ---
 ---Since: 0.6.0
 ---Changed: 2.25.0 A GIF or an animated WebP is a moving picture; `opts.fps` and `opts.clock`.
 ---Changed: 2.64.0 Every kind of PNG; a see-through colour; at most 16384 pixels a side.
+---Changed: 2.71.0 No cap of 256; a key whose number is taken gets the next free one; kept within 128 MB.
 ---
 ---```lua
 ---local ICON = rq.image.add("mymod:icon", "icons/star.png", { fit = "contain", w = 56, h = 56 })
@@ -4320,10 +4475,11 @@ function image.info(cg) end
 
 ---Makes a CG from parts of other CGs, fills and text.
 ---
----It is built when it is first shown. A key gives a new number as `add` does; a game CG number
----replaces that CG, and `rq.image.restore` undoes it. The size is `opts.w` by `opts.h`, else the game
----CG's own, else the first layer's extent. Other CGs are read as they are when it is built, mod images
----included. Calling it again with the same key or number rebuilds it.
+---It is built when it is first shown, and built again when it is shown after it was let go (see
+---`rq.image`). A key gives a new number as `add` does; a game CG number replaces that CG, and
+---`rq.image.restore` undoes it. The size is `opts.w` by `opts.h`, else the game CG's own, else the
+---first layer's extent. Other CGs are read as they are when it is built, mod images included.
+---Calling it again with the same key or number rebuilds it.
 ---
 ---A text layer with `font = "game"` is drawn by the game when `compose` is called, or, before the
 ---game runs (in `init.lua`), when the CG is first built.
@@ -4335,6 +4491,7 @@ function image.info(cg) end
 ---Since: 1.8.0
 ---Changed: 2.5.0 Text layers take `font = "game"`.
 ---Changed: 2.11.0 A text layer's `shadow.a`.
+---Changed: 2.71.0 No cap of 256; kept within 128 MB, built again after it was let go.
 ---
 ---```lua
 ---local TAB = rq.image.compose("mymod:tab", {
@@ -4689,7 +4846,8 @@ function image.play_flash(key, opts) end
 
 ---An item template for `rq.item.define`.
 ---@class rq.ItemDef
----@field id string The text id, such as "mymod:binoculars". It becomes a stable number from 1000 up.
+---@field id string The text id, such as "mymod:binoculars". It becomes a stable number from 1000 up: `no`, else the id's hash.
+---@field no? integer The item number, 1000 to 9999, picked by the mod. Default: 1000 + an FNV-1a hash of `id` modulo 9000. Since 2.71.0.
 ---@field name string The name.
 ---@field type? "weapon"|"armor"|"item"|"special"|"quest"|"none" The slot: weapon (1), armor (11), item (17), special (21), quest (22), none (23, cannot be equipped). Default "item".
 ---@field subtype? integer The detailed kind (`種類詳細`, `rq.ids.item_kind`); a familiar is 20.
@@ -4757,11 +4915,15 @@ local item = {}
 
 ---Registers an item template.
 ---
----No instance exists until it is given or stocked.
+---No instance exists until it is given or stocked. Defining the same id again replaces the template.
+---Up to 1024 templates, every mod's together. The number is `def.no`, else the id's hash, and the
+---save keeps it in each instance; `rq.item.no` gives an id's number.
 ---
----Raises an error for a text id whose number another id already has.
+---Raises an error for a `no` that is not a whole number from 1000 to 9999, a text id whose number
+---another id already has (naming both ids and their mods), or a 1025th template.
 ---
 ---Since: 0.8.0
+---Changed: 2.71.0 `no`; 1024 templates (128 before); the error names both mods.
 ---@param def rq.ItemDef The template.
 ---@return integer no The item number.
 function item.define(def) end
@@ -4835,7 +4997,7 @@ function item.transform(ii, who) end
 ---The patch takes the same fields as `rq.item.set`. It applies to every new instance, and to the ones
 ---already in the save after each load, or on the next frame when called later (all fields but `place`
 ---and `no`; an equipped item recalculates its owner). The save then keeps those values, also when the
----mod is removed. Each mod keeps one patch per item.
+---mod is removed. Each mod keeps one patch per item; up to 1024 patches, every mod's together.
 ---
 ---A patch's `info` stays when the game builds an item's description again from its kind and effects
 ---(its appraisal after a quest, gear that grows, the move to the third world); with several patches,
@@ -4844,6 +5006,7 @@ function item.transform(ii, who) end
 ---Since: 0.8.0
 ---Changed: 0.15.0 Reaches instances already in the save.
 ---Changed: 2.65.1 A patch's `info` stays through the game's own description.
+---Changed: 2.71.0 1024 patches (128 before).
 ---@param who string|integer An item number or text id.
 ---@param patch table The fields to set.
 function item.edit(who, patch) end
@@ -4885,6 +5048,21 @@ function item.number(ii) end
 ---@param no integer The item number.
 ---@return string|nil id The text id, or nil when no mod defined that number.
 function item.id_of(no) end
+
+---Returns the item number of a defined text id.
+---
+---The number `rq.item.define` gave the id: its `no`, else the id's hash. The calls that take an item
+---take the text id too; this is for those that take a number only, such as `rq.item.find`.
+---
+---Since: 2.71.0
+---
+---```lua
+---local lenses = rq.item.find(rq.item.no("mymod:lens"))
+---```
+---@param id string The text id.
+---@return integer|nil no The item number, or nil when no mod defined that id.
+---@see rq.item.id_of
+function item.no(id) end
 
 ---Locks an item in the vault or the storage, or unlocks it, as the vault's LOCK and UNDO LOCK do
 ---(`アイテム_ＬＯＣＫ`, `アイテム_ＵＮＬＯＣＫ`).
@@ -9833,7 +10011,8 @@ local monster = {}
 ---What `rq.monster.define` takes: a game monster to start from, then any field of `rq.MonsterEdit`
 ---for the mod's monster.
 ---@class rq.MonsterDef: rq.MonsterEdit
----@field id string The text id, such as "mymod:king_roach". It becomes the monster's number, from 1000 to 9999.
+---@field id string The text id, such as "mymod:king_roach". It becomes the monster's number, from 1000 to 9999: `no`, else the id's hash.
+---@field no? integer The monster's number, 1000 to 9999, picked by the mod. Default: 1000 + an FNV-1a hash of `id` modulo 9000. Since 2.71.0.
 ---@field base integer The game monster whose data and look it starts from (`rq.ids.monster`), below 1000.
 ---@field capture? rq.MonsterCapture What a capture skill gives; without it the monster always escapes a capture.
 
@@ -9976,8 +10155,8 @@ function monster.on_create(fn) end
 ---Defines a monster of the mod's own, on a game monster's data.
 ---
 ---The monster is `base` with the fields given, as `rq.monster.edit` would change it, under its own
----number: 1000 + an FNV-1a hash of `id` modulo 9000, as an item's text id (`rq.item.define`), so it
----is the same every run. The game builds it as it builds `base` (its look, its motions, the world's
+---number: `def.no`, else 1000 + an FNV-1a hash of `id` modulo 9000, as an item's text id
+---(`rq.item.define`), so it is the same every run. The game builds it as it builds `base` (its look, its motions, the world's
 ---rules) and counts it as its own: its kills and whether its weak point is known are kept in the
 ---save under its id (`rq.monster.get`'s `kills` and `weak_known`). It fights through
 ---`rq.battle.start`'s `enemies` (by number or id), a group of the mod's (`rq.monster.group`), or as
@@ -9990,14 +10169,17 @@ function monster.on_create(fn) end
 ---`rq.monster.edit` says.
 ---
 ---The mod that defined an id may define it again, which replaces the definition from the next
----build. A mod's monster that is not loaded any more (a save that holds its number) is built as
----the game's Data-less Ghost, with a line in the log.
+---build, under a new `no` too. A mod's monster that is not loaded any more (a save that holds its
+---number) is built as the game's Data-less Ghost, with a line in the log. `rq.monster.no` gives an
+---id's number.
 ---
----Raises an error for a `def` that is not a table, an `id` that is not a text, a `base` that is not
----a game monster, an unknown field, a value of the wrong kind (as `rq.monster.edit`), a bad
----`capture`, an id whose number another id has, or an id another mod defined.
+---Raises an error for a `def` that is not a table, an `id` that is not a text, a `no` that is not a
+---whole number from 1000 to 9999, a `base` that is not a game monster, an unknown field, a value of
+---the wrong kind (as `rq.monster.edit`), a bad `capture`, an id whose number another id has (naming
+---both ids and their mods), or an id another mod defined.
 ---
 ---Since: 2.40.0
+---Changed: 2.71.0 `no`; the error names both mods.
 ---
 ---```lua
 ---local CAN = rq.ids.monster.CAN_CAN
@@ -10016,17 +10198,19 @@ function monster.define(def) end
 
 ---A mod's enemy group, as `rq.monster.group` takes it.
 ---@class rq.MonsterGroup
----@field id string The text id, such as "mymod:roaches". It becomes the group's number, from 1000 to 9999.
+---@field id string The text id, such as "mymod:roaches". It becomes the group's number, from 1000 to 9999: `no`, else the id's hash.
+---@field no? integer The group's number, 1000 to 9999, picked by the mod. Groups and monsters number apart, so a group may take a monster's number. Default: 1000 + an FNV-1a hash of `id` modulo 9000. Since 2.71.0.
 ---@field name? string The name the game's log shows for the group. Default: the id.
 ---@field exp? integer The fight's EXP, 0 or more. Default 10.
 ---@field rank? integer The fight's rank (the game's `FA[3]`), 0 or more; worlds 2 and 3 add 2 and 4, as to the game's groups. Default 0.
----@field lineups (integer|string|false)[][] 1 to 6 line-ups, each a list of up to 5 monsters by rank: a monster number, a mod's monster's text id, or 0 or false for an empty rank. Each needs one monster.
+---@field lineups (integer|string|false)[][] 1 to 6 line-ups, each a list of up to 5 monsters by rank: a monster number, a mod's monster's text id, or 0 or false for an empty rank. Each needs one monster. A text id is found when the line-up is drawn, so it may name a monster defined after the group (since 2.71.0); one no mod defines by then is the id's hash, built as the Data-less Ghost.
 
 ---Defines an enemy group of the mod's own.
 ---
 ---A group is what the game draws on a quest's map: a line-up of up to five enemies, the fight's EXP
 ---and its rank. Put it in an area's list with `rq.encounters.set_groups`, or fight it with
----`rq.battle.start`'s `group`. Its number is 1000 + an FNV-1a hash of `id` modulo 9000.
+---`rq.battle.start`'s `group`. Its number is `def.no`, else 1000 + an FNV-1a hash of `id` modulo
+---9000; `rq.monster.no` gives it.
 ---
 ---The line-up is drawn as the game draws one: a number from 1 to 5, drawn again once when it is the
 ---last fight's, picks `lineups[(n - 1) % #lineups + 1]`; an enemy standing on the map takes the 6th
@@ -10040,10 +10224,11 @@ function monster.define(def) end
 ---Raises an error for a `def` that is not a table, an `id` that is not a text, an unknown field, a
 ---`name` that is not a text, an `exp` or `rank` that is not whole and 0 or more, `lineups` that are
 ---not a list of 1 to 6 lists, a rank outside 1 to 5, a monster number the game's list does not have
----(below 1000), a line-up with no monster, an id whose number another id has, or an id another mod
----defined.
+---(below 1000), a line-up with no monster, a `no` that is not a whole number from 1000 to 9999, an
+---id whose number another id has (naming both ids and their mods), or an id another mod defined.
 ---
 ---Since: 2.40.0
+---Changed: 2.71.0 `no`; a line-up's text id found when it is drawn; the error names both mods.
 ---
 ---```lua
 ---local R = rq.ids.monster.COCKROACH
@@ -10054,6 +10239,23 @@ function monster.define(def) end
 ---@param def rq.MonsterGroup The group.
 ---@return integer no The group's number, 1000 to 9999.
 function monster.group(def) end
+
+---Returns the number of a mod's monster or group by its text id.
+---
+---The number `rq.monster.define` or `rq.monster.group` gave the id: its `no`, else the id's hash. A
+---monster's id is looked up first, then a group's.
+---
+---Raises an error for an id that is not a text.
+---
+---Since: 2.71.0
+---
+---```lua
+---local KING = rq.monster.no("mymod:king_roach")
+---local SWARM = rq.monster.no("mymod:roaches")
+---```
+---@param id string The text id.
+---@return integer|nil no The number, or nil when no mod defined that id.
+function monster.no(id) end
 
 ---A model in the game's model table, as `rq.monster.models` lists it.
 ---@class rq.ModelInfo
@@ -10347,7 +10549,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.70.1"
+rq.version = "2.71.0"
 
 rq.units = units
 rq.items = items
