@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.72.2
+
+The Burning Forest's trees drawn under anti-aliasing as they are without it.
+- Under the game's Anti-Aliasing (Config's 3D tab, 2X to 8X; 4X on a first run since 2.66.2), a mesh cut out by an alpha map of its own and drawn with the opaque meshes took its coverage from the map alone, so the parts the map keeps but its picture's own alpha leaves clear were drawn solid. The Burning Forest's rooms showed it: each tree's leaves stood in a solid block of the dark green and grey its picture holds where it is clear. The coverage is now the map's cut times the picture's alpha, as without anti-aliasing, where those parts are blended out (the opaque meshes are drawn with blending on): the trees look as they do with anti-aliasing off, their edges smoothed.
+- Cost: none; one multiplication in the 3D shader for those meshes.
+- Lab: `alpha-maps` shoots the Burning Forest's first stock room with anti-aliasing off and at 4X, with the game's pictures and with the trees' picture in stripes of opaque magenta and clear cyan, all of which the trees' alpha map keeps; no clear stripe may show (`check-alpha-maps.py`). With 2.72.1's drawing, 72,656 cyan pixels showed at 4X beside 97,179 magenta; now none, off or at 4X. With the game's pictures, the pixels of the 3D view that anti-aliasing changed by more than 64 in a channel went from 30,343 of 477,204 to 5,231 (the trees' edges, and their swaying between the two shots).
+
 ## 2.72.1
 
 The game's fades between screens drawn again.

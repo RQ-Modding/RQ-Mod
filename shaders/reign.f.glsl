@@ -264,12 +264,14 @@ void main() {
 	} else if (alpha_mode == ALPHA_MAP_TEST) {
 		float cut = texture(alpha_texture, tex_coord).r;
 		if (alpha_to_coverage) {
-			// The coverage from the alpha map alone, so the colour's own alpha leaves the
-			// inside solid, as without anti-aliasing.
+			// The map's cut at 0.1 as a ramp one pixel wide, times the colour's own alpha:
+			// without anti-aliasing, what the map keeps is blended by that alpha (the
+			// opaque meshes are drawn with blending on), so where the colour is clear the
+			// mesh is too.
 			cut = clamp((cut - 0.1) / max(fwidth(cut), 0.0001) + 0.5, 0.0, 1.0);
 			if (cut <= 0.0)
 				discard;
-			alpha = cut;
+			alpha *= cut;
 		} else if (cut < 0.1)
 			discard;
 	}
