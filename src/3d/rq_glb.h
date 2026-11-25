@@ -90,15 +90,28 @@ struct amt *rq_glb_amt(const struct rq_glb *glb);
  * are told apart when the file is read). */
 int rq_glb_animations(const struct rq_glb *glb);
 const char *rq_glb_animation_name(const struct rq_glb *glb, int i);   /* UTF-8, as the file names it */
+const char *rq_glb_animation_mot_name(const struct rq_glb *glb, int i);   /* Shift-JIS: rq_glb_mot's name */
 int rq_glb_animation_frames(const struct rq_glb *glb, int i);
 int rq_glb_animation_find(const struct rq_glb *glb, const char *name);   /* -1: none */
 struct mot *rq_glb_mot(const struct rq_glb *glb, int i);
+
+/* The animation that plays one of the game's moments by default, moment as the game names its
+ * motions ("taiki", "kougeki", "daikougeki", "damage", "aruki"): the animation named so, else the
+ * first whose name ends in "_" and the moment ("gokiburi_taiki", as Rance Browser's export names a
+ * game model's), in any ASCII case; -1 for none. *others (may be NULL) gets how many more end so,
+ * which the default leaves aside. */
+int rq_glb_animation_for(const struct rq_glb *glb, const char *moment, int *others);
 
 /* A picture of the model by the name its material gives (rq_glb_pol's textures): a new 8-bit
  * RGBA cg the caller frees with cg_free, has_alpha as the material draws it. A picture that does
  * not decode comes back as a small one of the material's colour, with a warning in the log; NULL
  * only for a name the model does not have. */
 struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name);
+
+/* Decodes every picture the materials use, as the game decodes each at a model's load: a note in
+ * the report (may be NULL) for each that does not, and their count. For the checks of a file
+ * (Rance Browser's --check-model and its 3D tab); opening a file reads only the pictures' headers. */
+int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report);
 
 struct rq_glb_info {
 	int bones;          /* 0: a still model */

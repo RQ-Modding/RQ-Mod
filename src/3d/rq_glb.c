@@ -430,7 +430,7 @@ static const char *image_label(const struct build *b, int i, char *buf, size_t l
 	else if (im->uri && strncmp(im->uri, "data:", 5))
 		snprintf(buf, len, "\"%s\"", im->uri);
 	else
-		snprintf(buf, len, "picture %d", i);
+		snprintf(buf, len, "%d", i);
 	return buf;
 }
 
@@ -2407,6 +2407,18 @@ static void file_release(const struct cgltf_memory_options *mo, const struct cgl
 	free(data);
 }
 
+/* A .glb's header, or the brace a .gltf's JSON starts with: cgltf reads any other file as JSON and
+ * says only that its JSON does not read. */
+static bool looks_like_gltf(const uint8_t *p, size_t n)
+{
+	if (n >= 4 && !memcmp(p, "glTF", 4))
+		return true;
+	size_t i = 0;
+	while (i < n && (p[i] == ' ' || p[i] == '\t' || p[i] == '\r' || p[i] == '\n'))
+		i++;
+	return i < n && p[i] == '{';
+}
+
 static bool extension_known(const char *e)
 {
 	static const char *const known[] = { "KHR_texture_transform", "KHR_materials_unlit", "KHR_mesh_quantization" };
@@ -2490,6 +2502,8 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 
 	cgltf_result res = cgltf_parse(&opts, g->bytes, size, &g->data);
 	if (res != cgltf_result_success) {
+		if (res == cgltf_result_invalid_json && !looks_like_gltf(g->bytes, size))
+			res = cgltf_result_unknown_format;
 		problem(&b, true, "files that do not read", "%s", result_text(res));
 		goto fail;
 	}
@@ -2523,7 +2537,9 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 	}
 	res = cgltf_validate(g->data);
 	if (res != cgltf_result_success) {
-		problem(&b, true, "files that do not read", "%s (a count or an index past its data)", result_text(res));
+		/* cgltf_validate says too short for a count or an index past its data, else invalid */
+		problem(&b, true, "files that do not read", "%s", res == cgltf_result_data_too_short
+		        ? "a count or an index goes past its data (it breaks glTF's rules)" : result_text(res));
 		goto fail;
 	}
 	g->nimages = (int)b.d->images_count;
@@ -2701,6 +2717,11 @@ int rq_glb_animation_frames(const struct rq_glb *glb, int i)
 	return i >= 0 && i < glb->nanims ? glb->anims[i].frames : 0;
 }
 
+const char *rq_glb_animation_mot_name(const struct rq_glb *glb, int i)
+{
+	return i >= 0 && i < glb->nanims ? glb->anims[i].mot->name : NULL;
+}
+
 int rq_glb_animation_find(const struct rq_glb *glb, const char *name)
 {
 	for (int i = 0; name && i < glb->nanims; i++) {
@@ -2708,6 +2729,50 @@ int rq_glb_animation_find(const struct rq_glb *glb, const char *name)
 			return i;
 	}
 	return -1;
+}
+
+/* a and b the same but for ASCII's case (a name outside ASCII as it is) */
+static bool same_ascii_nocase(const char *a, const char *b)
+{
+	for (;; a++, b++) {
+		int ca = (unsigned char)*a, cb = (unsigned char)*b;
+		if (ca >= 'A' && ca <= 'Z')
+			ca += 'a' - 'A';
+		if (cb >= 'A' && cb <= 'Z')
+			cb += 'a' - 'A';
+		if (ca != cb)
+			return false;
+		if (!ca)
+			return true;
+	}
+}
+
+/* name ends in "_" and moment ("gokiburi_taiki" for "taiki"), but for ASCII's case */
+static bool ends_in_moment(const char *name, const char *moment)
+{
+	size_t n = strlen(name), m = strlen(moment);
+	return n > m + 1 && name[n - m - 1] == '_' && same_ascii_nocase(name + n - m, moment);
+}
+
+int rq_glb_animation_for(const struct rq_glb *glb, const char *moment, int *others)
+{
+	int found = -1, more = 0;
+	if (moment && moment[0]) {
+		for (int i = 0; i < glb->nanims && found < 0; i++)
+			if (same_ascii_nocase(glb->anims[i].name, moment))
+				found = i;
+		for (int i = 0; i < glb->nanims; i++) {
+			if (i == found || !ends_in_moment(glb->anims[i].name, moment))
+				continue;
+			if (found < 0)
+				found = i;
+			else
+				more++;
+		}
+	}
+	if (others)
+		*others = more;
+	return found;
 }
 
 struct mot *rq_glb_mot(const struct rq_glb *glb, int i)
@@ -2832,6 +2897,39 @@ struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name)
 	}
 	cg->metrics.has_alpha = alpha;
 	return cg;
+}
+
+int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report)
+{
+	struct build b;
+	memset(&b, 0, sizeof b);
+	b.report = report;
+	b.d = glb->data;
+	int bad = 0;
+	for (int i = 0; i < glb->nimages; i++) {
+		const struct glb_image *im = &glb->images[i];
+		bool used = false;
+		for (int k = 0; k < glb->npics && !used; k++)
+			used = glb->pics[k].image == i;
+		if (!used || !im->ok)
+			continue;
+		char why[200] = "";
+		struct cg *cg = im->jpeg ? cg_load_buffer((uint8_t *)im->data, im->size)
+		                         : rq_pixels_png(im->data, im->size, RQ_PIXELS_TEXTURE_SIDE, why, sizeof why);
+		bool ok = cg && cg->pixels && cg->metrics.w > 0 && cg->metrics.h > 0;
+		if (cg)
+			cg_free(cg);
+		if (ok)
+			continue;
+		bad++;
+		char lb[300];
+		image_label(&b, i, lb, sizeof lb);
+		problem(&b, false, "pictures that do not decode", "picture %s does not decode%s%s%s: the game draws its "
+		        "material's colour in its place", lb, why[0] ? " (" : "", why, why[0] ? ")" : "");
+	}
+	report_rest(&b);
+	free(b.kinds);
+	return bad;
 }
 
 void rq_glb_info(const struct rq_glb *glb, struct rq_glb_info *out)
