@@ -1007,13 +1007,72 @@ function monster.models()
       local id = i >= file and by_index[i] or nil
       local made = id and models_made[id]
       out[#out + 1] = { model = MODEL0 + i, name = name, poly = poly, scale = scale, x = x, y = y, z = z,
-        motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil }
+        motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil,
+        file = made and made.file or nil,
+        hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil }
     end
   end
   return out
 end
 
-local MODEL_FIELDS = { id = true, base = true, scale = true, x = true, y = true, z = true, textures = true }
+local MODEL_FIELDS = { id = true, base = true, scale = true, x = true, y = true, z = true, textures = true,
+  file = true, motions = true, hit = true }
+
+-- 2.73.0: the moments of a fight a file's animations play, the game's motion for each, and the name
+-- the game gives that motion's file (the default animation's name).
+local MOMENTS = { "idle", "attack", "big_attack", "damage" }
+local MOMENT_MOTION = { idle = 0, attack = 1, big_attack = 2, damage = 4 }
+local MOMENT_NAME = { idle = "taiki", attack = "kougeki", big_attack = "daikougeki", damage = "damage" }
+local hit_of = {} -- a mod's model number -> { attack, big_attack } in percent (2.73.0)
+
+local function check_hit(who, v)
+  if v == nil then return nil end
+  local function pct(x, what)
+    if not int(x) or x < 0 or x > 100 then error(who .. ": " .. what .. " must be a whole number from 0 to 100", 4) end
+    return x
+  end
+  if type(v) ~= "table" then
+    if type(v) ~= "number" then error(who .. ": hit must be a number or a table", 3) end
+    local p = pct(v, "hit")
+    return { attack = p, big_attack = p }
+  end
+  for k in pairs(v) do
+    if k ~= "attack" and k ~= "big_attack" then error(who .. ": hit: no moment " .. tostring(k), 3) end
+  end
+  return { attack = v.attack ~= nil and pct(v.attack, "hit.attack") or nil,
+    big_attack = v.big_attack ~= nil and pct(v.big_attack, "hit.big_attack") or nil }
+end
+
+-- The file's animation for each moment (by the game's motion number), from motions or the default;
+-- nil and the error's text for a name the file lacks or a needed moment with none. got is
+-- model_file_stage's table.
+local function pick_motions(who, file, got, motions)
+  local has = #got.animations > 0 and table.concat(got.animations, ", ") or "none"
+  local pick = {}
+  for _, m in ipairs(MOMENTS) do
+    local want = motions and motions[m]
+    local at
+    if want ~= nil then
+      for i, name in ipairs(got.animations) do
+        if name == want then at = i break end
+      end
+      if not at then
+        return nil, string.format('%s: %s: motions.%s: the file has no animation "%s" (it has: %s)', who, file, m,
+          want, has)
+      end
+    else
+      at = got.defaults[m]
+    end
+    pick[MOMENT_MOTION[m]] = at
+  end
+  for _, m in ipairs({ "idle", "attack", "damage" }) do
+    if not pick[MOMENT_MOTION[m]] then
+      return nil, string.format('%s: %s: no animation plays %s: name one "%s" (or ending in "_%s"), or give motions.%s'
+        .. " (the file has: %s)", who, file, m, MOMENT_NAME[m], MOMENT_NAME[m], m, has)
+    end
+  end
+  return pick
+end
 
 function monster.model(def)
   if type(def) ~= "table" then error("rq.monster.model: expected a table", 2) end
@@ -1023,10 +1082,10 @@ function monster.model(def)
   for k in pairs(def) do
     if not MODEL_FIELDS[k] then error(who .. ": no field " .. tostring(k), 2) end
   end
-  local n, file = model_table()
+  local n, file_count = model_table()
   local base = def.base
-  if not int(base) or base < MODEL0 or base >= MODEL0 + file then
-    error(string.format("%s: base must be a game model, %d to %d", who, MODEL0, MODEL0 + file - 1), 2)
+  if not int(base) or base < MODEL0 or base >= MODEL0 + file_count then
+    error(string.format("%s: base must be a game model, %d to %d", who, MODEL0, MODEL0 + file_count - 1), 2)
   end
   local name, _, scale, x, y, z = priv.model_info(base - MODEL0)
   if not name then error(who .. ": no model " .. base, 2) end
@@ -1039,23 +1098,54 @@ function monster.model(def)
   if def.scale ~= nil and (def.scale <= 0 or def.scale > 50) then error(who .. ": scale must be above 0, at most 50", 2) end
   local tex = def.textures
   if tex ~= nil and type(tex) ~= "table" then error(who .. ": textures must be a table", 2) end
+  local file = def.file
+  if file ~= nil and (type(file) ~= "string" or file == "") then error(who .. ": file must be a text", 2) end
+  if file and tex ~= nil then error(who .. ": textures with file: the file has its own pictures", 2) end
+  local motions = def.motions
+  if motions ~= nil then
+    if not file then error(who .. ": motions needs a file", 2) end
+    if type(motions) ~= "table" then error(who .. ": motions must be a table", 2) end
+    for k, v in pairs(motions) do
+      if not MOMENT_MOTION[k] then error(who .. ": motions: no moment " .. tostring(k), 2) end
+      if type(v) ~= "string" then error(who .. ": motions." .. k .. " must be a text", 2) end
+    end
+  end
+  local hit = check_hit(who, def.hit)
   local mod = mod_id()
   local old = models_made[id]
   if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
   -- Every texture is checked before the model is made or changed: a refused table changes nothing.
   local staged, err = priv.textures_stage(base - MODEL0, tex, who, old and old.no or 0)
   if not staged then error(err, 2) end
-  local at = priv.model_derive(old and old.slot or -1, base - MODEL0, def.scale or scale, def.x or x,
-    def.y or y, def.z or z, staged > 0)
+  local at
+  if file then
+    -- The file is read and checked now (2.73.0): a refused one changes nothing.
+    local got, ferr = priv.model_file_stage(file, who)
+    if not got then error(ferr, 2) end
+    local pick, perr = pick_motions(who, file, got, motions)
+    if not pick then
+      priv.model_file_unstage()
+      error(perr, 2)
+    end
+    at = priv.model_file_commit(old and old.slot or -1, base - MODEL0, def.scale or 1, def.x or 0, def.y or 0,
+      def.z or 0, pick, who)
+  else
+    at = priv.model_derive(old and old.slot or -1, base - MODEL0, def.scale or scale, def.x or x,
+      def.y or y, def.z or z, staged > 0)
+  end
   if not at then error(who .. ": the model cannot be made", 2) end
   if not old then
     old = { slot = nmodels, mod = mod }
     nmodels = nmodels + 1
     models_made[id] = old
   end
+  if old.file and not file then priv.model_file_drop(MODEL0 + at) end
   old.no = MODEL0 + at
   old.textures = staged > 0 and copy(tex) or nil
+  old.file = file
+  old.hit = type(def.hit) == "table" and copy(def.hit) or def.hit
   base_of[old.no] = base
+  hit_of[old.no] = hit
   priv.textures_commit(old.no, id)
   return old.no
 end
@@ -1083,7 +1173,15 @@ local function hook_model_lookups()
     if ok2 and type(own) == "number" and own >= 0 then return end
     h.args[1] = b
   end })
+  -- 2.73.0: a model's own hit (0 at the game's fast speed, as the game's).
   hook("戦闘_敵モーション当たり待ち率", { before = function(h)
+    local own = hit_of[h.args[1]]
+    local p = own and (h.args[2] == 2 and own.big_attack or own.attack)
+    if p then
+      h.skip = true
+      h.result = call("戦闘速度") == 2 and 0 or p
+      return
+    end
     local b = base_of[h.args[1]]
     if b then h.args[1] = b end
   end })

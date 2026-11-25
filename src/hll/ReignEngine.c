@@ -27,6 +27,7 @@
 #include "vm/page.h"
 
 #ifdef RQ_MODLOADER
+#include <SDL.h>
 #include "system4/hashtable.h"
 #include "system4/utfsjis.h"
 #include "../3d/3d_internal.h"
@@ -176,10 +177,25 @@ static void rq_drop_stale(int handle, int self, const char *name)
 		p->model_cache = r.ht;
 		model_free(m);
 		char *shown = sjis2utf(name, 0);
-		rq_log("texture: dropped %s from plugin %d", shown, handle);
+		rq_log("%s: dropped %s from plugin %d", strstr(name, "\\*g") ? "model" : "texture", shown, handle);
 		free(shown);
 	}
 	rq_pending_take(pend, at);
+}
+
+// RQ MOD: a mod's own model (modloader_model.c) whose file changed: each plugin that keeps it under
+// `key` loads it again at its next load, as for a texture's change.
+void rq_reign_model_changed(const char *key)
+{
+	for (int h = 0; h < RE_MAX_PLUGINS; h++) {
+		if (!plugins[h] || !plugins[h]->model_cache || !ht_get(plugins[h]->model_cache, key, NULL))
+			continue;
+		struct rq_pending *p = &rq_pending[h];
+		if (rq_pending_find(p, key) < 0) {
+			p->keys = xrealloc(p->keys, (p->n + 1) * sizeof(char *));
+			p->keys[p->n++] = xstrdup(key);
+		}
+	}
 }
 #endif
 
@@ -291,6 +307,19 @@ static bool ReignEngine_ReleaseInstance(int plugin, int instance)
 static bool ReignEngine_LoadInstance(int plugin, int instance, struct string *name)
 {
 	rq_drop_stale(plugin, instance, name->text);
+#ifdef RQ_MODLOADER
+	// RQ MOD: a mod's own model (modloader_model.c) built from its file: the time in the log.
+	if (strstr(name->text, "\\*g")) {
+		struct RE_plugin *p = RE_get_plugin(plugin);
+		bool kept = p && p->model_cache && ht_get(p->model_cache, name->text, NULL);
+		uint64_t t0 = SDL_GetPerformanceCounter();
+		bool ok = RE_instance_load(get_instance(plugin, instance), name->text);
+		if (!kept)
+			rq_log("model: %s %s in %.1f ms", name->text, ok ? "built" : "not built",
+			       (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+		return ok;
+	}
+#endif
 	return RE_instance_load(get_instance(plugin, instance), name->text);
 }
 

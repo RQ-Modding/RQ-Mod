@@ -446,6 +446,16 @@ int rq_lua_debug_stats(lua_State *L)
 		lua_setfield(L, -2, "picture_drops");
 	}
 	{
+		/* 2.73.0: the mods' models of their own files. */
+		int n;
+		size_t bytes;
+		rq_model_stats(&n, &bytes);
+		lua_pushinteger(L, n);
+		lua_setfield(L, -2, "models");
+		lua_pushnumber(L, (double)bytes / (1024.0 * 1024.0));
+		lua_setfield(L, -2, "model_mb");
+	}
+	{
 		/* 2.72.0: HD mode. */
 		struct gfx_hd_stats hs;
 		gfx_hd_stats(&hs);

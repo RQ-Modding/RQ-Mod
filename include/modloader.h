@@ -617,7 +617,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.72.2"
+#define RQ_VERSION "2.73.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -662,6 +662,19 @@ int rq_lua_random_fix(struct lua_State *L);
 int rq_models_count(int *file_count);
 bool rq_model_info(int i, char **name, char **poly, float *scale, float *x, float *y, float *z, int *motions);
 int rq_model_derive(int slot, int base, float scale, float x, float y, float z, bool textures);
+/* 2.73.0: a mod's model from its own file: the base's entry with its folder "*g<number>\<stem>" and
+ * the motions 0, 1, 2 and 4 the file's animations (motion[k], Shift-JIS, NULL for none), played
+ * whole (frames[k] each). Returns the entry's index as rq_model_derive does. */
+int rq_model_derive_file(int slot, int base, float scale, float x, float y, float z, const char *stem,
+                         const char *const motion[5], const int frames[5]);
+/* modloader_model.c (2.73.0): model_file_stage, model_file_commit and model_file_drop for
+ * lua/monster.lua, set in the private table at priv; the models' count and files' bytes for
+ * rq.debug.stats. */
+void rq_model_private(struct lua_State *L, int priv);
+void rq_model_stats(int *count, size_t *bytes);
+/* hll/ReignEngine.c: the model each plugin keeps under `key` (the name the game loads) is loaded
+ * again at its next load with no copy on screen. */
+void rq_reign_model_changed(const char *key);
 void rq_random_seed(int seed);
 void rq_random_fix(int value);
 int rq_random_int(int max);

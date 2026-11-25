@@ -219,6 +219,8 @@ void rq_state_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_derive");
 	/* 2.64.0: a mod's model's own textures (lua/monster.lua). */
 	rq_texture_private(L, priv);
+	/* 2.73.0: a mod's model of its own file (lua/monster.lua). */
+	rq_model_private(L, priv);
 	/* 2.45.0: trying the game's code on a character, then putting it back (lua/skills.lua). */
 	lua_pushcfunction(L, rq_lua_keep);
 	lua_setfield(L, priv, "keep");
