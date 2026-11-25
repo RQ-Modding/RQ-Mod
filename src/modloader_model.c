@@ -3,9 +3,11 @@
  * Models of a mod's own (2.73.0). rq.monster.model's `file` (lua/monster.lua) reads and checks a
  * glTF file of the mod's folder when it is called (model_file_stage), then gives it an entry of the
  * game's model table (model_file_commit, hll/MonsterInfo.c), whose folder is marked
- * "*g<number>\<name>". The 3D code (3d/model.c) asks RE_mod_model for each model it loads and builds
- * the one marked so from the file (3d/rq_glb.h) in the place of the game's files. No game model has
- * the mark, so a game model costs one look for it.
+ * "*g<number>\<name>". rq.dungeon.look's (lua/quests.lua) gives a look of the map's objects a row of
+ * the game's object table, named so under the objects' folder (model_file_look). The 3D code
+ * (3d/model.c) asks RE_mod_model for each model it loads and builds the one marked so from the file
+ * (3d/rq_glb.h) in the place of the game's files. No game model has the mark, so a game model costs
+ * one look for it.
  */
 
 #ifdef RQ_MODLOADER
@@ -30,9 +32,9 @@
 
 #define MODEL0 100000u
 
-/* A model a mod gave by its file, by its entry's number in the model table. */
+/* A model a mod gave by its file, by its entry's number in the model table or its look's number. */
 struct file_model {
-	unsigned no;          /* 100000 + the entry's place */
+	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999 */
 	char *stem;           /* the folder's last part: "*g<no>\<stem>" */
 	char *file;           /* the path the mod gave, UTF-8 */
 	size_t bytes;         /* the bytes read: the file and the files a .gltf names */
@@ -81,10 +83,11 @@ void rq_model_stats(int *count, size_t *bytes)
 	*bytes = total;
 }
 
-/* The name the game loads the model numbered `no` under, from its folder. */
+/* The name the game loads the model numbered `no` under, from its folder: a monster's under the
+ * model table's folder, a look's (a number under MODEL0, rq.dungeon.look) under the map objects'. */
 static void model_key(char *out, size_t n, unsigned no, const char *stem)
 {
-	snprintf(out, n, "Data\\PolyData\\Chara\\*g%u\\%s", no, stem);
+	snprintf(out, n, "Data\\PolyData\\%s\\*g%u\\%s", no >= MODEL0 ? "Chara" : "Etc", no, stem);
 }
 
 /* ---- reading ---- */
@@ -386,6 +389,56 @@ static int l_model_file_drop(lua_State *L)
 	return 0;
 }
 
+/* model_file_look(no, idle, touch, who) -> the idle's and the touch's frames and the model's name, or
+ * nil. The staged file becomes look number `no` (rq.dungeon.look, lua/quests.lua), which the game
+ * loads as the map object "*g<no>\<stem>": with an idle or a touch (their places in the file, 1 on;
+ * nil for none) it gets an animation of that name, the idle's frames then the touch's (rq_glb_join),
+ * which the object table's row plays in ranges of one motion, as the game's rows play theirs. The
+ * look's older file is let go. */
+static int l_model_file_look(lua_State *L)
+{
+	unsigned no = (unsigned)luaL_checkinteger(L, 1);
+	int idle = (int)luaL_optinteger(L, 2, 0) - 1;
+	int touch = (int)luaL_optinteger(L, 3, 0) - 1;
+	const char *who = luaL_checkstring(L, 4);
+	char name[RQ_PATH_MAX], plays[2][160];
+	int frames[2], i;
+
+	if (!g_staged.glb || !no || no >= MODEL0)
+		return 0;
+	if (idle >= rq_glb_animations(g_staged.glb))
+		idle = -1;
+	if (touch >= rq_glb_animations(g_staged.glb))
+		touch = -1;
+	frames[0] = idle >= 0 ? rq_glb_animation_frames(g_staged.glb, idle) : 0;
+	frames[1] = touch >= 0 ? rq_glb_animation_frames(g_staged.glb, touch) : 0;
+	if (idle >= 0)
+		snprintf(plays[0], sizeof plays[0], "idle: \"%s\" (%d frames)", rq_glb_animation_name(g_staged.glb, idle), frames[0]);
+	else
+		snprintf(plays[0], sizeof plays[0], "still");
+	if (touch >= 0)
+		snprintf(plays[1], sizeof plays[1], "touch: \"%s\" (%d frames)", rq_glb_animation_name(g_staged.glb, touch), frames[1]);
+	else
+		snprintf(plays[1], sizeof plays[1], "no touch");
+	snprintf(name, sizeof name, "*g%u\\%s", no, g_staged.stem);
+	if ((idle >= 0 || touch >= 0) && rq_glb_join(g_staged.glb, name, idle, touch) < 0) {
+		rq_log("model: %s: %s: its animations cannot be joined as \"%s\"", who, g_staged.file, name);
+		return 0;
+	}
+	rq_log("model: %s: %s is look %u: %s, %s", who, g_staged.file, no, plays[0], plays[1]);
+	if ((i = find_model(no)) >= 0)
+		drop_model(i);
+	g_models = xrealloc(g_models, (size_t)(g_nmodels + 1) * sizeof *g_models);
+	g_models[g_nmodels] = g_staged;
+	g_models[g_nmodels].no = no;
+	g_nmodels++;
+	memset(&g_staged, 0, sizeof g_staged);
+	lua_pushinteger(L, frames[0]);
+	lua_pushinteger(L, frames[1]);
+	lua_pushstring(L, name);
+	return 3;
+}
+
 /* model_file_unstage(): the staged file is let go (a call that raises after reading it). */
 static int l_model_file_unstage(lua_State *L)
 {
@@ -402,6 +455,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_commit");
 	lua_pushcfunction(L, l_model_file_drop);
 	lua_setfield(L, priv, "model_file_drop");
+	lua_pushcfunction(L, l_model_file_look);
+	lua_setfield(L, priv, "model_file_look");
 	lua_pushcfunction(L, l_model_file_unstage);
 	lua_setfield(L, priv, "model_file_unstage");
 }

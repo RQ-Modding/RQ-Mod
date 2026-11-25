@@ -95,6 +95,12 @@ int rq_glb_animation_frames(const struct rq_glb *glb, int i);
 int rq_glb_animation_find(const struct rq_glb *glb, const char *name);   /* -1: none */
 struct mot *rq_glb_mot(const struct rq_glb *glb, int i);
 
+/* Adds an animation named `name` (the same in UTF-8 and Shift-JIS: ASCII) made of animation
+ * `first`'s frames, then animation `then`'s (either -1 for none), as the game's object table plays
+ * ranges of one motion: an object's idle, then its touch. Its index, or -1 when both are -1, the
+ * name is one the file already has, or the two have different bones. */
+int rq_glb_join(struct rq_glb *glb, const char *name, int first, int then);
+
 /* The animation that plays one of the game's moments by default, moment as the game names its
  * motions ("taiki", "kougeki", "daikougeki", "damage", "aruki"): the animation named so, else the
  * first whose name ends in "_" and the moment ("gokiburi_taiki", as Rance Browser's export names a

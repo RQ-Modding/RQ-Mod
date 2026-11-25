@@ -544,9 +544,10 @@ function dungeon.place_player(x, z, opts) end
 ---used "exp" in `grid().events`.
 ---
 ---`custom` puts a mod's own object: a silent map event whose number the loader makes from `opts.id`,
----shown with one of the game's props (`opts.look`, `rq.dungeon.looks()`). A step on it runs the
----function `rq.dungeon.on_object` registered for that id. It is used once, as the game's events, unless
----`opts.keep` is true. It stays for the whole quest, area by area, and in a save made in the quest.
+---shown with one of the game's props or a mod's own look (`opts.look`, `rq.dungeon.looks()`,
+---`rq.dungeon.look`). A step on it runs the function `rq.dungeon.on_object` registered for that id. It
+---is used once, as the game's events, unless `opts.keep` is true. It stays for the whole quest, area
+---by area, and in a save made in the quest.
 ---
 ---Raises an error for an unknown kind or look, `opts` that is not a table, an id that is not a text of
 ---1 to 64 bytes or that has the number of another id, a cell that is not free floor, or when not on a
@@ -554,6 +555,7 @@ function dungeon.place_player(x, z, opts) end
 ---
 ---Since: 0.25.0
 ---Changed: 2.39.0 The kinds `trap`, `enemy`, `escape` and `custom`, and `opts.id`, `look` and `keep`.
+---Changed: 2.73.0 `look` takes a mod's own look (`rq.dungeon.look`).
 ---
 ---```lua
 ---local g = rq.dungeon.grid()
@@ -562,7 +564,7 @@ function dungeon.place_player(x, z, opts) end
 ---@param kind "chest"|"red-chest"|"spring"|"achievement"|"exp"|"gold"|"trap"|"enemy"|"escape"|"custom" The object.
 ---@param x integer The cell, east.
 ---@param z integer The cell, north.
----@param opts? {content?: integer, rank?: integer, id?: string, look?: string, keep?: boolean} For a chest: `content`, a fixed item number; `rank`, its rank. For `custom`: `id`, the object's id, such as `"mymod:altar"`; `look`, a name from `rq.dungeon.looks()`, default "event"; `keep`, true to put it back after each step, default false.
+---@param opts? {content?: integer, rank?: integer, id?: string, look?: string, keep?: boolean} For a chest: `content`, a fixed item number; `rank`, its rank. For `custom`: `id`, the object's id, such as `"mymod:altar"`; `look`, a name from `rq.dungeon.looks()` (a game look or a mod's look's id), default "event"; `keep`, true to put it back after each step, default false.
 ---@return boolean placed true when the object was put down.
 function dungeon.place(kind, x, z, opts) end
 
@@ -575,7 +577,7 @@ function dungeon.place(kind, x, z, opts) end
 ---@field number integer The game's number on it (`maptz`): a chest's fixed item (with `rq.loot.install` in place, as Loot Preview puts it, 10000 + the item instance rolled for the chest when it was placed), a map event's number, a warp's direction.
 ---@field rank? integer The game's third number (`maptv`): a chest's rank. nil on a `custom` object.
 ---@field id? string A `custom` object's id; nil when no loaded mod placed it or registered its id.
----@field look? string A `custom` object's look.
+---@field look? string A `custom` object's look: a game look's name or a mod's look's id; "event" for a mod's look whose mod is not loaded, which is drawn so.
 ---@field keep? boolean A `custom` object comes back after each step.
 
 ---Lists the objects on the current map.
@@ -614,7 +616,7 @@ function dungeon.remove(x, z) end
 ---@field z integer The cell, north.
 ---@field quest integer The quest being played.
 ---@field area integer The area, 1 to 16.
----@field look string The object's look.
+---@field look string The object's look, as `rq.MapObject.look` gives it.
 ---@field keep boolean Writable. true puts the object back on its cell after the function. It starts as `place`'s `keep` at every step: a true written here is for this step only.
 ---@field remove fun(self: rq.ObjectCtx) Takes the object away for good: the same as `keep = false`.
 
@@ -623,7 +625,8 @@ function dungeon.remove(x, z) end
 ---It runs in place of the quest's own handling of a map event. What it returns ends the quest or not:
 ---nil or 0 go on; `"clear"` or 1 clears the quest; `"escape"` or 4 ends it as the escape device does
 ---(the items kept); `"fail"` or 2 and `"abandon"` or 3 as a defeat and a give-up. The object is taken off its cell before the function runs, as the game
----does with its events; with `ctx.keep` it is put back after. The function may wait as a quest moment
+---does with its events (a mod's own look plays its touch first, `rq.dungeon.look`); with `ctx.keep` it
+---is put back after. The function may wait as a quest moment
 ---does: `rq.ui.confirm`, `rq.ui.notice`, `rq.battle.start`. `rq.quests.on_event` does not see these
 ---events.
 ---
@@ -665,13 +668,77 @@ function dungeon.on_object(id, fn) end
 ---`exp` (a cyan die), `gold` (a coin), `trap` (dark dots on the floor), `enemy` and `enemy-2` (a red
 ---star), `escape` (a green frame), `warp` and `warp-2` (a purple frame), `event` and `event-2` (a
 ---green star with a yellow "!"), `event-3` (a green star), `event-4` (a red star with a "!") and
----`hidden` (the game's silent event, which shows nothing). The look is only what is drawn: a step on
----the cell runs the object's function whatever its look, also for the props the game would
----otherwise take itself (spring, achievement, EXP, gold).
+---`hidden` (the game's silent event, which shows nothing), then the ids of the mods' own looks
+---(`rq.dungeon.look`). The look is only what is drawn: a step on the cell runs the object's function
+---whatever its look, also for the props the game would otherwise take itself (spring, achievement,
+---EXP, gold).
 ---
 ---Since: 2.39.0
----@return string[] looks The names, sorted.
+---Changed: 2.73.0 The mods' own looks.
+---@return string[] looks The names and ids, sorted.
 function dungeon.looks() end
+
+---What `rq.dungeon.look` takes.
+---@class rq.LookDef
+---@field id string The look's id, 1 to 64 bytes, such as "mymod:crystal": the `look` of `rq.dungeon.place`'s custom objects and of a quest map's. Not a name of the game's looks.
+---@field file string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/crystal.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
+---@field like? string The game's look whose rules it keeps: whether the party may walk onto its cell, and how near a step touches it (one of `rq.dungeon.looks()`' game names, not "hidden"). Default: "event".
+---@field motions? rq.LookMotions The file's animations it plays, by their names in the file.
+---@field scale? number Its size: the file's times this, above 0 and at most 50. Default: 1.
+
+---The animations a mod's own look plays on a quest's map (`rq.dungeon.look`'s `motions`), each by its
+---name in the file, at the game's 30 frames a second.
+---@class rq.LookMotions
+---@field idle? string The animation while it stands, round and round. Default: the one named "idle" (in any case), else the file's only animation when it is not the touch. Without one it stands still: at the touch's first frame when it has a touch, else as the file's model stands.
+---@field touch? string The animation it plays once when the party steps on it, before its function runs. Default: the one named "touch" (in any case). Without one the step goes on at once.
+
+---Makes a look of the mod's own for its objects on a quest's map: a 3D model of the mod's file.
+---
+---The file (a glTF 2.0 file made in Blender, or another program that writes glTF) is read and
+---checked when this is called, as `rq.monster.model`'s `file` is: its problems are worded for its
+---maker, the error names the first ones and `logs\rqmod.log` lists every one, with the animations
+---the look plays. The look gets a row of the game's object table, its number made from the id, so a
+---cell keeps it in a save. `rq.dungeon.place`'s `custom` objects and a quest map's objects take the
+---id as their `look`, and `rq.dungeon.looks()` lists it. It is drawn with the game's outline and
+---lights, as the game's props are.
+---
+---On the map it plays its idle round and round. A step on it plays its touch once (the party waits
+---for it), then runs the object's function (`rq.dungeon.on_object`) and goes off its cell as the
+---game's events do; a kept object comes back with its idle from the start.
+---
+---Call it at the mod's top level, and before a quest that places it is defined (`rq.quests.define`
+---checks its objects' looks). The mod that made an id may call again, which changes the look (its
+---file, animations, rules and size) on the cells drawn after it, such as an area entered again. A
+---cell whose look's mod is not loaded shows the game's "event" look, and its object still runs its
+---function if one is registered.
+---
+---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes, is a
+---name of the game's looks, has the number of another look or was made by another mod, an unknown
+---field, a `like` that is not a game look or is "hidden", a `scale` that is not a number above 0 and
+---at most 50, `motions` that is not a table, names a moment other than `idle` and `touch` or an
+---animation the file lacks, and a `file` that is not a text, outside the mod's folder, missing or
+---larger than 64 MB, or that the game cannot draw (with the file's problems). A call that raises an
+---error changes nothing.
+---
+---Since: 2.73.0
+---
+---```lua
+---rq.dungeon.look({ id = "mymod:crystal", file = "models/crystal.glb",
+---  motions = { idle = "spin", touch = "burst" } })
+---rq.dungeon.on_object("mymod:shrine", function(ctx)
+---  rq.ui.notice("The crystal hums.")
+---  ctx.keep = true
+---end)
+---rq.dungeon.on_area(function(ctx)
+---  if ctx.quest == 126 and ctx.area == 1 and ctx.first then
+---    local g = rq.dungeon.grid()
+---    rq.dungeon.place("custom", g.player.x + 2, g.player.z, { id = "mymod:shrine", look = "mymod:crystal" })
+---  end
+---end)
+---```
+---@param def rq.LookDef The look's id, its file, and what it plays.
+---@return integer number The look's number in the game's object table, 10000 to 19999.
+function dungeon.look(def) end
 
 ---The weights of the trap kinds, from `rq.dungeon.traps()`: each 0 to 10.
 ---@class rq.TrapWeights
@@ -8373,7 +8440,7 @@ function quests.edit(no, patch) end
 ---@field spot? "any"|"wide"|{x: integer, z: integer} Where: a free spot of the room (the default); its wide spot, in the open middle of a large room, for a boss or a treasure; or a cell, as `rq.dungeon.grid` counts them (`{ 25, 25 }` or `{ x = 25, z = 25 }`). A cell that is not free floor in the room drawn gives a free spot, with a line in the log.
 ---@field item? integer|string A chest's item: a number, or a mod's item id (`rq.item.define`). Default: the map's `loot`. It may come out unidentified, as any chest's item (the game identifies a set item 1 time in 3, more with a member's skill), and then the appraisal at the end keeps it only when the player pays for it.
 ---@field id? string A custom object's id, 1 to 64 bytes.
----@field look? string A custom object's look, one of `rq.dungeon.looks()`. Default "event".
+---@field look? string A custom object's look, one of `rq.dungeon.looks()` (a mod's own look made before the quest is defined, `rq.dungeon.look`). Default "event".
 ---@field keep? boolean A custom object stays on its cell after each step, as `rq.dungeon.place`'s `keep`.
 ---@field run? fun(ctx: rq.ObjectCtx): ("clear"|"fail"|"abandon"|"escape"|integer|nil) A custom object's function, registered as `rq.dungeon.on_object` registers one: nil goes on, a result ends the quest.
 

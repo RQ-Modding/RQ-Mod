@@ -2798,6 +2798,51 @@ struct mot *rq_glb_mot(const struct rq_glb *glb, int i)
 	return m;
 }
 
+int rq_glb_join(struct rq_glb *glb, const char *name, int first, int then)
+{
+	const struct mot *a = first >= 0 && first < glb->nanims ? glb->anims[first].mot : NULL;
+	const struct mot *b = then >= 0 && then < glb->nanims ? glb->anims[then].mot : NULL;
+	if ((!a && !b) || !name || !*name || (a && b && a->nr_bones != b->nr_bones))
+		return -1;
+	for (int i = 0; i < glb->nanims; i++) {
+		if (!strcmp(glb->anims[i].name, name) || !strcmp(glb->anims[i].mot->name, name))
+			return -1;
+	}
+	const struct mot *s = a ? a : b;
+	uint32_t na = a ? a->nr_frames : 0, nb = b ? b->nr_frames : 0;
+	struct mot *m = xcalloc(1, sizeof(struct mot) + s->nr_bones * sizeof(struct mot_bone *));
+	m->name = xstrdup(name);
+	m->nr_frames = na + nb;
+	m->nr_bones = s->nr_bones;
+	for (uint32_t k = 0; k < s->nr_bones; k++) {
+		struct mot_bone *mb = xmalloc(sizeof(struct mot_bone) + sizeof(struct mot_frame) * (na + nb));
+		mb->name = xstrdup(s->motions[k]->name);
+		mb->id = s->motions[k]->id;
+		mb->parent = s->motions[k]->parent;
+		if (na)
+			memcpy(mb->frames, a->motions[k]->frames, na * sizeof(struct mot_frame));
+		if (nb)
+			memcpy(mb->frames + na, b->motions[k]->frames, nb * sizeof(struct mot_frame));
+		m->motions[k] = mb;
+	}
+	/* the texture frames of each part, 0 for a part without them (update_motion's own default) */
+	if ((a && a->nr_texture_indices) || (b && b->nr_texture_indices)) {
+		m->nr_texture_indices = na + nb;
+		m->texture_indices = xcalloc(na + nb, sizeof *m->texture_indices);
+		if (a && a->nr_texture_indices)
+			memcpy(m->texture_indices, a->texture_indices,
+			       (a->nr_texture_indices < na ? a->nr_texture_indices : na) * sizeof *m->texture_indices);
+		if (b && b->nr_texture_indices)
+			memcpy(m->texture_indices + na, b->texture_indices,
+			       (b->nr_texture_indices < nb ? b->nr_texture_indices : nb) * sizeof *m->texture_indices);
+	}
+	glb->anims = xrealloc(glb->anims, (glb->nanims + 1) * sizeof *glb->anims);
+	glb->anims[glb->nanims].name = xstrdup(name);
+	glb->anims[glb->nanims].frames = (int)(na + nb);
+	glb->anims[glb->nanims].mot = m;
+	return glb->nanims++;
+}
+
 /* ---- pictures, decoded when model.c loads them ---- */
 
 static struct cg *solid_picture(const float c[4])

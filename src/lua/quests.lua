@@ -14,8 +14,12 @@
 --   rq.quests.define's map              areas on the game's 4 by 4 grid, each a stock room of one
 --                                        of its tilesets or one of its fixed maps, set up as its
 --                                        quest scripts set theirs; get's map; set_run's progress
+-- Loader 2.73.0:
+--   rq.dungeon.look                      a look of a mod's own from a glTF file: a row of the
+--                                        game's object table, its idle and its touch
 --
--- Built only on public calls: rq.ain.call, global, set_global, global_len, hook and stack.
+-- Built on public calls (rq.ain.call, global, set_global, global_len, set_global_len, method, hook
+-- and stack), and the model registry's private calls for a look's file.
 --   Ｑ[no]                    a quest: 名前, 説明文[1..5], 発生場所, 特殊な条件, 状態, 種類, 難易度,
 --                             参加回数, クリア回数, 取得名声値, 参加条件Ａ/Ｂ/Ｃ[1..3], メイン, キット,
 --                             チェック (a mod's quest's mark: "rq:" and its id)
@@ -41,6 +45,13 @@
 --   発生ＭＸ/ＭＹ/ＭＰ, 広域…  the room's spots (mapd), 1 free, 2 taken; ＭＤランダム takes them
 --   クエスト処理／基本(9, …, fg)  the map's moments; 割り込み２(fg) the game's own answer
 --   Ｔマップ割り込み          the map hands over to the quest's script (a fight, a touch, the menu)
+--   g_sObjectInfo.m_asInfo    the object table: m_nNo, m_szName (the model under Data\PolyData\Etc),
+--                             m_nEnterFlag, m_nState (0 still, 2 looping), m_nBegin, m_nEnd,
+--                             m_nLoopBegin, m_nLoopEnd (frames of one motion named as the model)
+--   g_sMapObject              the map's 3D objects by the map's cells (ＴＸ＞ＭＸ, ＴＹ＞ＭＹ):
+--                             setMotionState (1 once), setMotionFrame
+--   g_sMapBackup              the suspend save's copy of the map, which Resume makes again
+--                             (T_MapBackup@restore): m_sObjectData.m_anNo[cell], each cell's prop
 local rq, priv = ...
 local call, hook, g, set = rq.ain.call, rq.ain.hook, rq.ain.global, rq.ain.set_global
 local quests, dungeon = rq.quests, rq.dungeon
@@ -1159,7 +1170,8 @@ local LOOKS = {
   event = 207, ["event-2"] = 216, ["event-3"] = 208, ["event-4"] = 218, hidden = 211,
 }
 local LOOK_NAME = {}
-for name, prop in pairs(LOOKS) do LOOK_NAME[prop] = name end
+local GAME_LOOK = {}
+for name, prop in pairs(LOOKS) do LOOK_NAME[prop], GAME_LOOK[name] = name, true end
 local CUSTOM_CODE = 12          -- a silent map event: no jingle
 local CUSTOM_BASE = 1000000000  -- a mod's object's number: CUSTOM_BASE + a hash of its id
 local CUSTOM_SPAN = 1000000000
@@ -1206,6 +1218,239 @@ local function clear_cell(xx, yy)
   for _, f in ipairs({ "maptt", "maptz", "maptv", "mapnn" }) do set("Ｍ", bm, f, xx, yy, 0) end
 end
 
+-- ---- A look of a mod's own (2.73.0): rq.dungeon.look ----
+-- A glTF file of the mod's folder, read and checked at the call (priv.model_file_stage, as
+-- rq.monster.model's file), becomes a row of the game's object table (g_sObjectInfo.m_asInfo,
+-- which T_ObjectInfoManager@loadAcx fills from Data\MapObject.acx when the game starts; it is in no
+-- save), after the game's rows (201 to 308), its number from the id. The row names the model the
+-- registry builds from the file (model_file_look: the folder "*g<number>\<stem>" under the map
+-- objects') and plays the file's idle and touch, put one after the other in one motion: frames 0 to
+-- idle - 1 loop while it stands (state 2), and the touch plays from frame idle once when the party
+-- steps on it (イベント処理, before the object is taken off). A number with no look (its mod gone)
+-- reads as the event's row wherever the game looks it up.
+local LOOK_LO, LOOK_HI = 10000, 19999
+local LOOK_FIELDS = { id = true, file = true, like = true, motions = true, scale = true }
+local look_by_id, look_by_no = {}, {}
+local ghosts = {}     -- look numbers on the map with no look (its mod gone): rows drawn as the event
+local game_rows       -- the game's rows in the object table, before the looks' (nil: not counted)
+local looks_hooked, scale_hooked = false, false
+
+local function look_number(id)
+  local h = 2166136261
+  for i = 1, #id do h = ((h ~ id:byte(i)) * 16777619) & 0xffffffff end
+  return LOOK_LO + h % (LOOK_HI - LOOK_LO + 1)
+end
+
+local function is_look_no(n)
+  return int(n) and n >= LOOK_LO and n <= LOOK_HI
+end
+
+-- A cell's look by its prop: a game look's name, a mod's look's id, "event" for a look whose mod
+-- is gone (drawn as the event).
+local function look_name(prop)
+  return LOOK_NAME[prop] or (is_look_no(prop) and "event") or nil
+end
+
+local ROW_FIELDS = { "m_szName", "m_nEnterFlag", "m_nState", "m_nBegin", "m_nEnd", "m_nLoopBegin", "m_nLoopEnd",
+  "m_nFPS" }
+
+-- Writes the looks' rows after the game's, all of them again (a look called again changes its
+-- row), and a row for each number in ghosts, a copy of the event's. False when the game has not
+-- loaded its table yet (a look called from init.lua: the hook on loadAcx writes them then).
+local function write_rows()
+  local ok, n = pcall(rq.ain.global_len, "g_sObjectInfo", "m_asInfo")
+  if not ok or not int(n) or n == 0 then return false end
+  if not game_rows or game_rows > n then game_rows = n end
+  local enter, event = {}, nil
+  for i = 0, game_rows - 1 do
+    local no = gint("g_sObjectInfo", "m_asInfo", i, "m_nNo")
+    enter[no] = gint("g_sObjectInfo", "m_asInfo", i, "m_nEnterFlag")
+    if no == LOOKS.event then
+      event = {}
+      for _, f in ipairs(ROW_FIELDS) do event[f] = g("g_sObjectInfo", "m_asInfo", i, f) end
+    end
+    if is_look_no(no) then logf("rq.dungeon.look: the game's object table has a row numbered %d, a look's number", no) end
+  end
+  local list = {}
+  for _, l in pairs(look_by_id) do list[#list + 1] = l end
+  if event then
+    for no in pairs(ghosts) do
+      if not look_by_no[no] then list[#list + 1] = { no = no, ghost = true } end
+    end
+  end
+  table.sort(list, function(a, b) return a.no < b.no end)
+  local done, err = pcall(function()
+    rq.ain.set_global_len("g_sObjectInfo", "m_asInfo", game_rows + #list)
+    for i, l in ipairs(list) do
+      local at = game_rows + i - 1
+      local row
+      if l.ghost then
+        row = { m_nNo = l.no }
+        for f, v in pairs(event) do row[f] = v end
+      else
+        -- the motion's range: idle then touch; a motion of one frame ends at 1 (begin 0 and end 0
+        -- is the game's still object, which plays none)
+        local last = l.idle + l.touch - 1
+        if l.idle + l.touch == 1 then last = 1 end
+        if last < 0 then last = 0 end
+        row = { m_nNo = l.no, m_szName = l.name, m_nEnterFlag = enter[LOOKS[l.like]] or 1,
+          m_nState = l.idle > 0 and 2 or 0, m_nBegin = 0, m_nEnd = last, m_nLoopBegin = 0,
+          m_nLoopEnd = l.idle > 0 and l.idle - 1 or 0, m_nFPS = 30 }
+      end
+      for f, v in pairs(row) do set("g_sObjectInfo", "m_asInfo", at, f, v) end
+    end
+  end)
+  if not done then logf("rq.dungeon.look: the object table: %s", tostring(err)) end
+  return done
+end
+
+local function hook_looks()
+  if looks_hooked then return end
+  looks_hooked = true
+  hook("T_ObjectInfoManager@loadAcx", { after = function()
+    game_rows = nil
+    write_rows()
+  end })
+  -- The distance at which the party touches it: its like's (当り距離計算 gives some looks more).
+  hook("当り距離計算", { before = function(h)
+    local l = look_by_no[h.args[1]]
+    if l then h.args[1] = LOOKS[l.like] end
+  end })
+end
+
+-- A look's scale on the cell's size (置物データ_サイズ, 100 for 1), placed for the first look with
+-- one: each object the map makes asks it once.
+local function hook_scale()
+  if scale_hooked then return end
+  scale_hooked = true
+  hook("置物データ_サイズ", { after = function(h)
+    if not int(h.result) then return end
+    local ok, no = pcall(call, "置物番号", h.args[1], h.args[2])
+    local l = ok and look_by_no[no]
+    if l and l.scale ~= 1 then h.result = math.floor(h.result * l.scale + 0.5) end
+  end })
+end
+
+-- A look's number with no look (a save's object whose mod is gone) gets a row of its own, a copy
+-- of the event's, before the game looks it up: the object is drawn and touched as the event. The
+-- game finds rows by a search of the table, so no hook sits on its lookups (the map's load asks
+-- once for each of its 2500 cells).
+local function need_row(n)
+  if not is_look_no(n) or look_by_no[n] or ghosts[n] then return end
+  ghosts[n] = true
+  logf("rq.dungeon.look: look %d is not made (its mod is not loaded): drawn as the event", n)
+  hook_looks()
+  write_rows()
+end
+
+-- Resume makes the map again from the suspend save's copy, with no ＭＤ固定: its cells are read
+-- once there, before the objects are made.
+hook("T_MapBackup@restore", { before = function()
+  local t0 = rq.time_ms()
+  local ok, err = pcall(function()
+    for i = 0, 2499 do
+      local n = g("g_sMapBackup", "m_sObjectData", "m_anNo", i)
+      if n >= LOOK_LO and n <= LOOK_HI then need_row(n) end
+    end
+  end)
+  if not ok then logf("rq.dungeon.look: the suspend save's map: %s", tostring(err)) end
+  logf("rq.dungeon.look: the suspend save's map read in %d ms", rq.time_ms() - t0)
+end })
+
+-- The touch, on the cell's 3D object, before the game takes the object off (イベント処理's hook).
+local function play_touch(xx, yy, prop)
+  local l = look_by_no[prop]
+  if not l or l.touch <= 0 then return end
+  local ok, err = pcall(function()
+    local mx, my = call("ＴＸ＞ＭＸ", xx), call("ＴＹ＞ＭＹ", yy)
+    local objects = { "g_sMapObject" }
+    if call("置物番号", mx, my) ~= l.no then return end
+    rq.ain.method(objects, "T_MapObjectManager@setMotionState", mx, my, 1)
+    rq.ain.method(objects, "T_MapObjectManager@setMotionFrame", mx, my, l.idle + 0.0)
+    call("_W", math.ceil((l.touch - 1) * 1000 / 30))
+  end)
+  if not ok then logf("rq.dungeon.look %s: its touch: %s", l.id, tostring(err)) end
+end
+
+-- The file's animation for the idle and the touch (their places, 1 on): motions' names, else the
+-- animation named "idle" or "touch" in any case, and for the idle the file's only animation when it
+-- is not the touch. nil and the error's text for a name the file lacks.
+local function pick_look_motions(who, file, got, motions)
+  local names = got.animations
+  local pick = {}
+  for _, m in ipairs({ "idle", "touch" }) do
+    local want = motions and motions[m]
+    for i, name in ipairs(names) do
+      if (want ~= nil and name == want) or (want == nil and name:lower() == m) then pick[m] = i break end
+    end
+    if want ~= nil and not pick[m] then
+      return nil, string.format('%s: %s: motions.%s: the file has no animation "%s" (it has: %s)', who, file, m,
+        want, #names > 0 and table.concat(names, ", ") or "none")
+    end
+  end
+  if not pick.idle and not (motions and motions.idle) and #names == 1 and pick.touch ~= 1 then pick.idle = 1 end
+  return pick
+end
+
+function dungeon.look(def)
+  if type(def) ~= "table" then error("rq.dungeon.look: expected a table", 2) end
+  local id = def.id
+  if type(id) ~= "string" or id == "" or #id > 64 then error("rq.dungeon.look: the id must be a text of 1 to 64 bytes", 2) end
+  local who = "rq.dungeon.look: " .. id
+  for k in pairs(def) do
+    if not LOOK_FIELDS[k] then error(who .. ": no field " .. tostring(k), 2) end
+  end
+  if GAME_LOOK[id] then error(who .. ": the id is one of the game's looks", 2) end
+  local file = def.file
+  if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 2) end
+  local like = def.like
+  if like == nil then like = "event" end
+  if not GAME_LOOK[like] or like == "hidden" then
+    error(who .. ": like must be one of the game's looks, not hidden (" .. tostring(like) .. ")", 2)
+  end
+  local scale = def.scale
+  if scale ~= nil and (type(scale) ~= "number" or scale ~= scale or scale <= 0 or scale > 50) then
+    error(who .. ": scale must be a number above 0, at most 50", 2)
+  end
+  local motions = def.motions
+  if motions ~= nil then
+    if type(motions) ~= "table" then error(who .. ": motions must be a table", 2) end
+    for k, v in pairs(motions) do
+      if k ~= "idle" and k ~= "touch" then error(who .. ": motions: no moment " .. tostring(k), 2) end
+      if type(v) ~= "string" then error(who .. ": motions." .. k .. " must be a text", 2) end
+    end
+  end
+  local mod = mod_id()
+  local old = look_by_id[id]
+  if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
+  local no = look_number(id)
+  local other = look_by_no[no]
+  if other and other.id ~= id then
+    error(string.format('%s: the ids "%s" (%s) and "%s" share a number; rename one', who, other.id, other.mod, id), 2)
+  end
+  -- The file is read and checked now: a refused one changes nothing.
+  local got, ferr = priv.model_file_stage(file, who)
+  if not got then error(ferr, 2) end
+  local pick, perr = pick_look_motions(who, file, got, motions)
+  if not pick then
+    priv.model_file_unstage()
+    error(perr, 2)
+  end
+  local idle, touch, name = priv.model_file_look(no, pick.idle, pick.touch, who)
+  if not idle then
+    priv.model_file_unstage()
+    error(who .. ": the look cannot be made", 2)
+  end
+  local l = old or { id = id, no = no, mod = mod }
+  l.file, l.like, l.scale, l.idle, l.touch, l.name = file, like, scale or 1, idle, touch, name
+  look_by_id[id], look_by_no[no], ghosts[no] = l, l, nil
+  LOOKS[id], LOOK_NAME[no] = no, id
+  hook_looks()
+  if l.scale ~= 1 then hook_scale() end
+  write_rows()
+  return no
+end
+
 function dungeon.looks()
   local out = {}
   for name in pairs(LOOKS) do out[#out + 1] = name end
@@ -1225,7 +1470,7 @@ function dungeon.objects()
         code = tt, number = tz, rank = tv }
       if tt == CUSTOM_CODE and is_custom(tz) then
         o.kind, o.id, o.rank = "custom", known[tz], nil
-        o.look, o.keep = LOOK_NAME[tv % KEEP], tv >= KEEP
+        o.look, o.keep = look_name(tv % KEEP), tv >= KEEP
       end
       out[#out + 1] = o
     end
@@ -1311,8 +1556,9 @@ local function run_object(n, xx, yy, tv)
     logf("rq.dungeon: an object with no rq.dungeon.on_object callback (%s)", id or ("number " .. n))
     return 0
   end
+  local look = look_name(tv % KEEP)
   local ctx = { id = id, x = xx - 1, z = MAP - yy, quest = quest_now(), area = gint("◆ＢＭＡＰ"),
-    look = LOOK_NAME[tv % KEEP], keep = tv >= KEEP }
+    look = look, keep = tv >= KEEP }
   function ctx.remove() ctx.keep = false end
   local ok, r = pcall(h.fn, ctx)
   if not ok then
@@ -1320,7 +1566,8 @@ local function run_object(n, xx, yy, tv)
     r = nil
   end
   if ctx.keep == true then
-    local prop = LOOKS[ctx.look] or (tv % KEEP)
+    -- its own prop unless the function gave it another look (a gone mod's look stays its number)
+    local prop = ctx.look ~= look and LOOKS[ctx.look] or (tv % KEEP)
     -- Put back with the object's own keep: a function's ctx.keep is for this step only.
     local put, err = pcall(call, "ＭＤ固定", xx, yy, CUSTOM_CODE, n, prop + (tv >= KEEP and KEEP or 0))
     if not put then logf("rq.dungeon.on_object %s: putting it back: %s", id, tostring(err)) end
@@ -1339,6 +1586,7 @@ hook("イベント処理", { before = function(h)
   if not int(xx) or not int(yy) then return end
   local tt, tz, tv = cell(xx, yy)
   if tt ~= CUSTOM_CODE or not is_custom(tz) then return end
+  play_touch(xx, yy, tv % KEEP) -- 2.73.0: a mod's look plays its touch first
   call("ＭＤ消し", xx, yy)
   h.skip, h.result = true, tz
   pending = { no = tz, result = run_object(tz, xx, yy, tv) }
@@ -1372,6 +1620,7 @@ hook("ＭＤ固定", { after = function(h)
   if a[3] ~= CUSTOM_CODE or not is_custom(a[4]) or h.result ~= 1 then return end
   local prop = (int(a[5]) and a[5] or 0) % KEEP
   if prop > 0 and prop ~= LOOKS.hidden then
+    need_row(prop) -- 2.73.0: a look whose mod is gone, drawn as the event
     local ok, err = pcall(call, "Ｒ８置物配置", a[1], a[2], prop, -1)
     if not ok then logf("rq.dungeon: a mod object's look: %s", tostring(err)) end
   end
