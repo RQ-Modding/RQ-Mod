@@ -171,7 +171,7 @@ static char *file_stem(const char *rel)
  * Reads and checks the file; every problem goes to the log, the first errors to the text. The file
  * waits for model_file_commit (a new stage drops one that waits). The table: animations (their
  * names in the file's order), frames (each one's count), defaults (moment -> the animation's place,
- * 1 on: idle, attack, big_attack, damage), notes (how many). */
+ * 1 on: idle, attack, big_attack, damage, and the figure's walk), notes (how many). */
 static int l_model_file_stage(lua_State *L)
 {
 	const char *rel = luaL_checkstring(L, 1);
@@ -281,11 +281,12 @@ static int l_model_file_stage(lua_State *L)
 	}
 	lua_setfield(L, -2, "frames");
 	{
-		static const char *const moments[4][2] = {
+		static const char *const moments[5][2] = {
 			{ "idle", "taiki" }, { "attack", "kougeki" }, { "big_attack", "daikougeki" }, { "damage", "damage" },
+			{ "walk", "aruki" },
 		};
-		lua_createtable(L, 0, 4);
-		for (int k = 0; k < 4; k++) {
+		lua_createtable(L, 0, 5);
+		for (int k = 0; k < 5; k++) {
 			int at = rq_glb_animation_for(glb, moments[k][1], NULL);
 			if (at < 0)
 				continue;
@@ -319,10 +320,11 @@ static void drop_model(int i)
 	g_models[i] = g_models[--g_nmodels];
 }
 
-/* model_file_commit(slot, base, scale, x, y, z, motions, who) -> the entry's index, or nil. The
- * staged file becomes the model: motions maps the motions 0, 1, 2 and 4 to its animations (1 on).
- * slot -1 adds an entry, else changes that one, as model_derive. The log names the animation each
- * moment plays. */
+/* model_file_commit(slot, base, scale, x, y, z, motions, who[, figure]) -> the entry's index, or
+ * nil. The staged file becomes the model: motions maps the motions 0, 1, 2 and 4 to its animations
+ * (1 on). slot -1 adds an entry, else changes that one, as model_derive. The log names the
+ * animation each moment plays: a monster's four, or with figure (rq.dungeon.figure, 2.73.0) the
+ * figure's idle (motion 0) and walk (1). */
 static int l_model_file_commit(lua_State *L)
 {
 	int slot = (int)luaL_checkinteger(L, 1);
@@ -330,6 +332,7 @@ static int l_model_file_commit(lua_State *L)
 	float scale = (float)luaL_checknumber(L, 3);
 	float x = (float)luaL_checknumber(L, 4), y = (float)luaL_checknumber(L, 5), z = (float)luaL_checknumber(L, 6);
 	const char *who = luaL_checkstring(L, 8);
+	bool figure = lua_toboolean(L, 9);
 	const char *motion[5] = { NULL };
 	int frames[5] = { 0 };
 	int index[5] = { -1, -1, -1, -1, -1 };
@@ -355,18 +358,25 @@ static int l_model_file_commit(lua_State *L)
 		return 0;
 	{
 		static const char *const moment[5] = { "idle", "attack", "big attack", NULL, "damage" };
+		static const char *const fig_moment[5] = { "idle", "walk", NULL, NULL, NULL };
+		const char *const *names = figure ? fig_moment : moment;
 		char plays[5][160];
 		for (int s = 0; s < 5; s++) {
-			if (!moment[s])
+			plays[s][0] = 0;
+			if (!names[s])
 				continue;
 			if (index[s] < 0)
-				snprintf(plays[s], sizeof plays[s], "%s: the attack's", moment[s]);
+				snprintf(plays[s], sizeof plays[s], "%s: the attack's", names[s]);
 			else
-				snprintf(plays[s], sizeof plays[s], "%s: \"%s\" (%d frames)", moment[s],
+				snprintf(plays[s], sizeof plays[s], "%s: \"%s\" (%d frames)", names[s],
 				         rq_glb_animation_name(g_staged.glb, index[s]), frames[s]);
 		}
-		rq_log("model: %s: %s is model %u on %u: %s, %s, %s, %s", who, g_staged.file, MODEL0 + (unsigned)at,
-		       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4]);
+		if (figure)
+			rq_log("model: %s: %s is model %u on %u: %s, %s", who, g_staged.file, MODEL0 + (unsigned)at,
+			       MODEL0 + (unsigned)base, plays[0], plays[1]);
+		else
+			rq_log("model: %s: %s is model %u on %u: %s, %s, %s, %s", who, g_staged.file, MODEL0 + (unsigned)at,
+			       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4]);
 	}
 	if ((i = find_model(MODEL0 + (unsigned)at)) >= 0)
 		drop_model(i);

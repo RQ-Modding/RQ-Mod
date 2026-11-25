@@ -10,7 +10,10 @@
 --   rq.monster.models(), model(def) the model table, and a game model at another scale (the table
 --                                   is C: hll/MonsterInfo.c, through the private table); since
 --                                   2.64.0 with textures of its own (modloader_texture.c), and the
---                                   game's attack effects and hit wait read for its base
+--                                   game's attack effects and hit wait read for its base; since
+--                                   2.73.0 from a mod's glTF file (modloader_model.c)
+--   rq.dungeon.figure(def), rq.chara.figure(chara, def)   the party's figure on a quest's map from a
+--                                   mod's file, everyone's or a character's (2.73.0)
 --
 -- Built only on public calls: rq.ain.call, global, set_global, hook and stack.
 --   Ｃ敵登録(iic, no)        the list: one if per monster, each calling Ｃ敵登録１, then ＣＬＶ and
@@ -1008,7 +1011,7 @@ function monster.models()
       local made = id and models_made[id]
       out[#out + 1] = { model = MODEL0 + i, name = name, poly = poly, scale = scale, x = x, y = y, z = z,
         motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil,
-        file = made and made.file or nil,
+        file = made and made.file or nil, figure = made and made.figure or nil,
         hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil }
     end
   end
@@ -1043,13 +1046,17 @@ local function check_hit(who, v)
     big_attack = v.big_attack ~= nil and pct(v.big_attack, "hit.big_attack") or nil }
 end
 
+local MONSTER_KIND = { moments = MOMENTS, motion = MOMENT_MOTION, name = MOMENT_NAME,
+  needed = { "idle", "attack", "damage" } }
+
 -- The file's animation for each moment (by the game's motion number), from motions or the default;
 -- nil and the error's text for a name the file lacks or a needed moment with none. got is
--- model_file_stage's table.
-local function pick_motions(who, file, got, motions)
+-- model_file_stage's table; kind a monster's moments, or the figure's (2.73.0).
+local function pick_motions(who, file, got, motions, kind)
+  kind = kind or MONSTER_KIND
   local has = #got.animations > 0 and table.concat(got.animations, ", ") or "none"
   local pick = {}
-  for _, m in ipairs(MOMENTS) do
+  for _, m in ipairs(kind.moments) do
     local want = motions and motions[m]
     local at
     if want ~= nil then
@@ -1063,12 +1070,12 @@ local function pick_motions(who, file, got, motions)
     else
       at = got.defaults[m]
     end
-    pick[MOMENT_MOTION[m]] = at
+    pick[kind.motion[m]] = at
   end
-  for _, m in ipairs({ "idle", "attack", "damage" }) do
-    if not pick[MOMENT_MOTION[m]] then
+  for _, m in ipairs(kind.needed) do
+    if not pick[kind.motion[m]] then
       return nil, string.format('%s: %s: no animation plays %s: name one "%s" (or ending in "_%s"), or give motions.%s'
-        .. " (the file has: %s)", who, file, m, MOMENT_NAME[m], MOMENT_NAME[m], m, has)
+        .. " (the file has: %s)", who, file, m, kind.name[m], kind.name[m], m, has)
     end
   end
   return pick
@@ -1114,6 +1121,7 @@ function monster.model(def)
   local mod = mod_id()
   local old = models_made[id]
   if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
+  if old and old.figure then error(who .. ": the id of a figure (rq.dungeon.figure, rq.chara.figure)", 2) end
   -- Every texture is checked before the model is made or changed: a refused table changes nothing.
   local staged, err = priv.textures_stage(base - MODEL0, tex, who, old and old.no or 0)
   if not staged then error(err, 2) end
@@ -1148,6 +1156,169 @@ function monster.model(def)
   hit_of[old.no] = hit
   priv.textures_commit(old.no, id)
   return old.no
+end
+
+-- ---- The party's figure on a quest's map (2.73.0) ----
+-- The game makes the figure as a map loads (キャラ_作成 calls ３Ｄキャラ_作成(200, ...)) and changes
+-- it with ３Ｄキャラ_変更(no), no from キャラ_ポリゴン番号: 200 (主人公, Rance) for marker 0, 216 and 215
+-- for the story's markers 1 and 2 (Kawanakajima). キャラ_マーカー answers 0 for any number but those
+-- three, so a suspend save keeps marker 0 under a mod's figure and its Resume asks for 200 again.
+-- A figure is a model of the table on 200 (the slots of rq.monster.model), motion 0 the file's idle
+-- and 1 its walk; 200 is answered with the figure of the party's leader (rq.chara.figure), else
+-- everyone's (rq.dungeon.figure). On a map a change shows at a pass of the map's loop where the
+-- figure stands still (T_Map@checkInput, outside the game's UPDATE, as the game's own marker change
+-- runs), the leader read four times a second there. The hooks are placed by the first call.
+local FIGURE = 200
+local FIGURE_FIELDS = { id = true, file = true, motions = true, scale = true }
+local FIGURE_KIND = { moments = { "idle", "walk" }, motion = { idle = 0, walk = 1 },
+  name = { idle = "taiki", walk = "aruki" }, needed = { "idle", "walk" } }
+local fig = {
+  all = nil,       -- everyone's figure: its id
+  by_chara = {},   -- a character number -> its figure's id
+  index = {},      -- the table's index of every figure made -> true
+  hooked = false,
+  dirty = false,   -- look at the shown figure at the next pass
+  reload = nil,    -- the index whose file changed: made again although it is shown
+  next_look = 0,   -- rq.time_ms() of the next look at the leader
+}
+
+-- The table's index the map should show, and the figure's id (nil for the game's).
+local function figure_wanted()
+  local id
+  if next(fig.by_chara) then
+    for _, iic in ipairs(rq.party.get()) do
+      if iic ~= 0 then
+        local no = rq.chara.number(iic)
+        id = no and fig.by_chara[no]
+        break
+      end
+    end
+  end
+  id = id or fig.all
+  local m = id and models_made[id]
+  if not m then return FIGURE end
+  return m.no - MODEL0, id
+end
+
+local function figure_look()
+  local now = rq.time_ms()
+  if not fig.dirty and now < fig.next_look then return end
+  fig.next_look = now + 250
+  local cur = call("３Ｄキャラ_番号")
+  -- none, a story marker, or a number a mod asked for itself: the game's to keep
+  if cur ~= FIGURE and not fig.index[cur] then fig.dirty = false return end
+  local want, id = figure_wanted()
+  if want == cur and fig.reload ~= cur then fig.dirty = false return end
+  if not call("３Ｄキャラ_停止中") then fig.dirty = true return end -- its step ends first
+  fig.dirty, fig.reload = false, nil
+  local t0 = rq.debug.stats().time_ms
+  local ok, err = pcall(call, "３Ｄキャラ_変更", want)
+  if not ok then
+    logf("rq.dungeon.figure: the map's figure: %s", tostring(err))
+    return
+  end
+  logf("figure: the map shows %s in %.1f ms", id and string.format("model %d (%s)", MODEL0 + want, id)
+    or "the game's figure", rq.debug.stats().time_ms - t0)
+end
+
+local function figure_hooks()
+  if fig.hooked then return end
+  fig.hooked = true
+  local function swap(h)
+    if h.args[1] ~= FIGURE then return end
+    local want = figure_wanted()
+    h.args[1] = want
+    if fig.reload == want then fig.reload = nil end -- made from its new file now
+  end
+  hook("３Ｄキャラ_作成", { before = swap })
+  hook("３Ｄキャラ_変更", { before = swap })
+  hook("T_Map@checkInput", { before = figure_look })
+end
+
+-- Sets the figure at a place ("all", or a character number) from def, or takes it away (nil).
+-- Errors point at the mod's call (level 3).
+local function set_figure(who, place, def)
+  local mod = mod_id()
+  local held = place == "all" and fig.all or fig.by_chara[place]
+  local owner = held and models_made[held] and models_made[held].mod
+  if owner and owner ~= mod then
+    error(string.format("%s: %s set by %s (%s)", who, place == "all" and "everyone's figure is"
+      or string.format("character %d's figure is", place), owner, held), 3)
+  end
+  if def == nil then
+    if not held then return nil end
+    if place == "all" then fig.all = nil else fig.by_chara[place] = nil end
+    fig.dirty = true
+    return nil
+  end
+  if type(def) ~= "table" then error(who .. ": expected a table or nil", 3) end
+  local id = def.id
+  if type(id) ~= "string" or id == "" then error(who .. ": id must be a text", 3) end
+  who = who .. ": " .. id
+  for k in pairs(def) do
+    if not FIGURE_FIELDS[k] then error(who .. ": no field " .. tostring(k), 3) end
+  end
+  local file = def.file
+  if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 3) end
+  local scale = def.scale
+  if scale ~= nil then
+    if type(scale) ~= "number" or scale ~= scale or scale == math.huge then error(who .. ": scale must be a number", 3) end
+    if scale <= 0 or scale > 50 then error(who .. ": scale must be above 0, at most 50", 3) end
+  end
+  local motions = def.motions
+  if motions ~= nil then
+    if type(motions) ~= "table" then error(who .. ": motions must be a table", 3) end
+    for k, v in pairs(motions) do
+      if not FIGURE_KIND.motion[k] then error(who .. ": motions: no moment " .. tostring(k), 3) end
+      if type(v) ~= "string" then error(who .. ": motions." .. k .. " must be a text", 3) end
+    end
+  end
+  local old = models_made[id]
+  if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 3) end
+  if old and not old.figure then error(who .. ": the id of a monster's model (rq.monster.model)", 3) end
+  local _, file_count = model_table()
+  if FIGURE >= file_count then error(who .. ": the game's figure is not in the model table", 3) end
+  local got, ferr = priv.model_file_stage(file, who)
+  if not got then error(ferr, 3) end
+  local pick, perr = pick_motions(who, file, got, motions, FIGURE_KIND)
+  if not pick then
+    priv.model_file_unstage()
+    error(perr, 3)
+  end
+  local _, _, base_scale = priv.model_info(FIGURE)
+  local at = priv.model_file_commit(old and old.slot or -1, FIGURE, scale or base_scale or 2, 0, 0, 0, pick, who, true)
+  if not at then error(who .. ": the model cannot be made", 3) end
+  if not old then
+    old = { slot = nmodels, mod = mod, figure = true }
+    nmodels = nmodels + 1
+    models_made[id] = old
+  end
+  old.no = MODEL0 + at
+  old.file = file
+  fig.index[at] = true
+  if place == "all" then fig.all = id else fig.by_chara[place] = id end
+  fig.reload, fig.dirty = at, true
+  figure_hooks()
+  return old.no
+end
+
+-- (not tail calls: set_figure's errors point two calls up, at the mod)
+rq.dungeon.figure = function(def)
+  local no = set_figure("rq.dungeon.figure", "all", def)
+  return no
+end
+
+rq.chara.figure = function(chara, def)
+  local who = "rq.chara.figure"
+  local no = chara
+  if type(chara) == "string" then
+    no = rq.chara.no(chara)
+    if not no then error(string.format("%s: no character with the id %s (define it first)", who, chara), 2) end
+  elseif not int(chara) or chara < 1 or chara > 9999 then
+    error(who .. ": the character must be a character number, 1 to 9999, or a defined character's id", 2)
+  end
+  local model = set_figure(who, no, def)
+  return model
 end
 
 -- The game's attack-effect table and hit wait know the game's model numbers only: a mod's model

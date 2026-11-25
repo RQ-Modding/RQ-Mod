@@ -740,6 +740,61 @@ function dungeon.looks() end
 ---@return integer number The look's number in the game's object table, 10000 to 19999.
 function dungeon.look(def) end
 
+---What `rq.dungeon.figure` and `rq.chara.figure` take.
+---@class rq.FigureDef
+---@field id string The figure's id, such as "mymod:hero". Not the id of a monster's model (`rq.monster.model`).
+---@field file string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/hero.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
+---@field motions? rq.FigureMotions The file's animations it plays, by their names in the file.
+---@field scale? number Its size: the file's times this, above 0 and at most 50. Default: 2, the game's figure's, so a model as tall as Rance's figure in Blender (1.78 m, as Rance Browser exports it) stands as tall as Rance.
+
+---The animations the party's figure plays on a quest's map (`rq.FigureDef`'s `motions`), each by its
+---name in the file, round and round at the game's 30 frames a second.
+---@class rq.FigureMotions
+---@field idle? string The animation while it stands. Default: the one named "taiki", or ending in "_taiki", as the game's figure's (`shujinkou_taiki`). Needed.
+---@field walk? string The animation while it walks from cell to cell. Default: the one named "aruki", or ending in "_aruki". Needed.
+
+---Draws the party's figure on a quest's map from a 3D model of the mod's own, whoever leads the
+---party.
+---
+---The game draws Rance's figure on the map. With this, the map draws the mod's file in its place:
+---a glTF 2.0 file made in Blender (or another program that writes glTF), read and checked when this
+---is called, as `rq.monster.model`'s `file` is. Its problems are worded for its maker: the error
+---names the first ones, and `logs\rqmod.log` lists every one, with the animations it plays. It is
+---drawn with the game's outline, lights and shadow, plays its idle while it stands and its walk
+---while it walks, and stands where the game's figure stands, facing where it faces.
+---
+---It shows from the next map that loads; on a map, as soon as the figure stands still (a step it is
+---taking ends first), and a call again with another file shows the new file the same way. A
+---character's own figure (`rq.chara.figure`) wins while that character leads the party. The figures
+---some story quests show in the game's place stay the game's, and the mod's comes back after them;
+---a suspend save resumes with it. Its model is an entry of the game's model table, which
+---`rq.monster.models` lists with its id, `file` and `figure`.
+---
+---One mod sets everyone's figure: the mod that set it may call again with another def (the same id
+---changes that figure, another id makes a new one) or with nil, which puts the game's figure back.
+---
+---Raises an error for a `def` that is neither a table nor nil, an id that is not a text, is a
+---monster model's id (`rq.monster.model`) or was made by another mod, an unknown field, a `scale`
+---that is not a number above 0 and at most 50, `motions` that is not a table, names a moment other
+---than `idle` and `walk` or an animation the file lacks, no animation for the idle or the walk, a
+---`file` that is not a text, outside the mod's folder, missing or larger than 64 MB, or that the
+---game cannot draw (with the file's problems), and when another mod set everyone's figure. A call
+---that raises an error changes nothing.
+---
+---Since: 2.73.0
+---
+---```lua
+---rq.dungeon.figure({ id = "mymod:hero", file = "models/hero.glb" })
+----- a file whose animations have other names, drawn a little smaller than Rance
+---rq.dungeon.figure({ id = "mymod:hero", file = "models/hero.glb", scale = 1.8,
+---  motions = { idle = "Idle", walk = "Walk" } })
+---rq.dungeon.figure(nil) -- the game's figure again
+---```
+---@param def rq.FigureDef|nil The figure's id and file, or nil for the game's figure.
+---@return integer|nil model The figure's model number (`rq.monster.models`), or nil for nil.
+---@see rq.chara.figure
+function dungeon.figure(def) end
+
 ---The weights of the trap kinds, from `rq.dungeon.traps()`: each 0 to 10.
 ---@class rq.TrapWeights
 ---@field shroom integer Sloth shrooms: a random member leaves the party (never with one member).
@@ -3686,6 +3741,38 @@ function chara.id_of(no) end
 ---@return integer|nil no The character number, or nil when no mod defined that id.
 ---@see rq.chara.id_of
 function chara.no(id) end
+
+---Draws the party's figure on a quest's map from a 3D model of the mod's own while this character
+---leads the party.
+---
+---The party's leader is its first character in rank order (`rq.party.get`). While this character
+---leads, the map draws this figure; otherwise the figure `rq.dungeon.figure` set, else the game's.
+---On a map the figure follows the leader: read four times a second, it changes as soon as the
+---figure stands still, such as after the party screen or a character sent home. The file, its
+---animations and its size are as `rq.dungeon.figure` takes them, and so are the story's figures and
+---a suspend save.
+---
+---One mod sets a character's figure: the mod that set it may call again with another def or with
+---nil, which takes it away. A figure's id may serve several characters and everyone's figure; each
+---call reads its file again.
+---
+---Raises an error for a character that is neither a number from 1 to 9999 nor the id of a character
+---defined before (`rq.chara.define`), when another mod set this character's figure, and for what
+---`rq.dungeon.figure` refuses. A call that raises an error changes nothing.
+---
+---Since: 2.73.0
+---
+---```lua
+---rq.chara.figure(rq.ids.chara.KENSHIN_UESUGI, { id = "mymod:kenshin", file = "models/kenshin.glb" })
+---rq.chara.figure("mymod:alice", { id = "mymod:alice", file = "models/alice.glb",
+---  motions = { walk = "run" } })
+---rq.chara.figure(rq.ids.chara.KENSHIN_UESUGI, nil) -- taken away: Kenshin leads with everyone's figure
+---```
+---@param chara integer|string The character number (`rq.ids.chara`, `rq.chara.number`), or a defined character's id.
+---@param def rq.FigureDef|nil The figure's id and file, or nil to take it away.
+---@return integer|nil model The figure's model number (`rq.monster.models`), or nil for nil.
+---@see rq.dungeon.figure
+function chara.figure(chara, def) end
 
 ---Patches a character, again at the end of every recalculation, so it covers old saves too.
 ---
@@ -10409,6 +10496,7 @@ function monster.no(id) end
 ---@field textures? table<string, string|string[]|rq.TextureColors> For a mod's model with textures of its own: a copy of the `textures` it was given. `poly` stays the folder it draws.
 ---@field file? string For a mod's model of its own file: the file, as `rq.monster.model` was given it. `poly` is then the file's name without its folder and extension. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} For a mod's model given a `hit`: a copy of it. Since 2.73.0.
+---@field figure? boolean True for the party's figure of a mod's own (`rq.dungeon.figure`, `rq.chara.figure`), whose motions 0 and 1 are its idle and walk. Since 2.73.0.
 
 ---Lists the game's model table, with the models mods made after it.
 ---
@@ -10416,7 +10504,7 @@ function monster.no(id) end
 ---
 ---Since: 2.40.0
 ---Changed: 2.64.0 `textures` on a mod's model with textures of its own.
----Changed: 2.73.0 `file` and `hit` on a mod's model.
+---Changed: 2.73.0 `file` and `hit` on a mod's model; the party's figures of the mods' own, with `figure`.
 ---
 ---```lua
 ---for _, m in ipairs(rq.monster.models()) do rq.log(m.model, m.name, m.scale) end

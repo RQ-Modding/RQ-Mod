@@ -335,9 +335,10 @@ static void copy_monster(struct monster *dst, const struct monster *src)
 
 /* A model of a mod's file plays its file's animations: each motion the moment's, from its first
  * frame to its last (the converter samples a file's animation from its first key; the game's own
- * table starts most at 1 and some at 0), named as the game names the moment, so the game's check
- * for a big attack (a motion with a name) finds the file's. The base's attack effects stay, a big
- * attack the base lacks taking its attack's, as the game plays the base. */
+ * table starts most at 1 and some at 0), named as the base names that motion, else as the game
+ * names a monster's moment, so the game's check for a big attack (a motion with a name) finds the
+ * file's and the party's figure (2.73.0, base 200) has its 待機 and 歩き. The base's attack effects
+ * stay, a big attack the base lacks taking its attack's, as the game plays the base. */
 static void rq_file_motions(struct monster *m, const struct rq_derived *d, const struct monster *base)
 {
 	static const char *const names[5] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ" };
@@ -349,7 +350,10 @@ static void rq_file_motions(struct monster *m, const struct rq_derived *d, const
 			continue;
 		if (s == 2 && !(base->nr_motions > 2 && base->motions[2].name && base->motions[2].name[0]))
 			from = 1;
-		mo[s].name = utf2sjis(names[s], 0);
+		if ((unsigned)s < base->nr_motions && base->motions[s].name && base->motions[s].name[0])
+			mo[s].name = strdup(base->motions[s].name);
+		else
+			mo[s].name = utf2sjis(names[s], 0);
 		mo[s].data_name = strdup(d->motion[s]);
 		mo[s].type = MOTION_LOOP;
 		mo[s].frame_begin = mo[s].loop_frame_begin = 0;
