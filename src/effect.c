@@ -134,8 +134,12 @@ static void render_effect_shader(struct effect_shader *shader, Texture *dst, Tex
 	mat4 world_transform = WORLD_TRANSFORM(new->w, new->h, 0, 0);
 	// A picture of the game's size in its space; HD mode's at the window's size in its own (the
 	// shaders' resolution stays the game's, their coordinates are the picture's 0 to 1).
+	// (The size is worked out first: WV_TRANSFORM writes 2.0 / w, so a conditional given as w
+	// made its divisor the condition and drew the transition a thousand times too large.)
 	bool hd = new->w != config.view_width || new->h != config.view_height;
-	mat4 wv_transform = WV_TRANSFORM(hd ? new->w : config.view_width, hd ? new->h : config.view_height);
+	int view_w = hd ? new->w : config.view_width;
+	int view_h = hd ? new->h : config.view_height;
+	mat4 wv_transform = WV_TRANSFORM(view_w, view_h);
 	struct gfx_render_job job = {
 		.shader = &shader->s,
 		.shape = GFX_RECTANGLE,

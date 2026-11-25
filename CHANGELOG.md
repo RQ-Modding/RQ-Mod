@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.72.1
+
+The game's fades between screens drawn again.
+- 2.72.0 drew the picture of every transition the game draws with a shader (its crossfade and the others) about a thousand times too large, at any window size and with any value of Drawn at the Window's Size: for the whole fade the window showed one flat colour, the two screens' corner pixels mixed, then the next screen at once. The fades from the AliceSoft logo to the notice, from the notice to the main menu and between the hub's screens showed it. The size of the transition's view is now worked out before its transform is built (a conditional passed to the transform's macro had become its divisor).
+- Cost: none; the same drawing, with the right size (2.71.0's at the game's size).
+- Lab: `fades` shoots the window on each fade's first frame, asked for from the game's fade functions, from the hub to the Party screen and back at the game's size, in HD mode and with the setting at 3D Only; each must look like the screen before it (`check-fades.py`). With 2.72.0's drawing every one was a flat colour.
+
 ## 2.72.0
 
 HD mode: on a window larger than the game's 1024 by 768, the whole frame drawn again at the window's size, the text from the game's font at twice its size, and a mod's pictures given at twice their size drawn from their own pixels.
