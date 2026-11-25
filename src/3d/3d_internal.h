@@ -268,6 +268,14 @@ struct archive_data *RE_get_aar_entry(struct archive *aar, const char *dir, cons
 struct cg;
 struct cg *RE_mod_texture(struct archive_data *game, const char *path, const char *name, int kind);
 
+/* RQ MOD: a model of a mod's own (rq_glb.h) for the model loaded from `path`, or NULL for one of
+ * the game's. A mod's model loads from a folder marked "\*g<number>\", which nothing in the archive
+ * has: model_load builds it from the file in the place of the .POL, .amt, .opr and .MOT files, its
+ * textures from the file's pictures. The pointer is borrowed, valid while the model loads; a model
+ * keeps nothing of it. Defined by the program that links the 3D code. */
+struct rq_glb;
+struct rq_glb *RE_mod_model(const char *path);
+
 // renderer.c
 
 struct RE_renderer *RE_renderer_new(void);

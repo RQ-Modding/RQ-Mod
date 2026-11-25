@@ -104,12 +104,14 @@ jobs:
           cp subprojects/rance-browser/third_party/cimgui/LICENSE $pkg/xsystem4/licenses/cimgui/
           cp subprojects/rance-browser/CREDITS.md subprojects/rance-browser/README.md $pkg/xsystem4/licenses/rance-browser/
           cp subprojects/rq-scene-editor/CREDITS.md subprojects/rq-scene-editor/README.md $pkg/xsystem4/licenses/rq-scene-editor/
-          # Lua, cJSON and PL_MPEG (MIT), built into the exes from source: each one's notice, from
-          # the comment in its own file (the browser's and the editor's cJSON and Lua have the same).
-          mkdir -p $pkg/xsystem4/licenses/lua $pkg/xsystem4/licenses/cJSON $pkg/xsystem4/licenses/pl_mpeg
+          # Lua, cJSON, PL_MPEG and cgltf (MIT), built into the exes from source: each one's notice,
+          # from the comment in its own file or its LICENSE (the browser's and the editor's cJSON and
+          # Lua, and the browser's cgltf, have the same).
+          mkdir -p $pkg/xsystem4/licenses/lua $pkg/xsystem4/licenses/cJSON $pkg/xsystem4/licenses/pl_mpeg $pkg/xsystem4/licenses/cgltf
           sed -n '/^\* Copyright (C) 1994/,/^\*\*\*\*/p' third_party/lua/lua.h > $pkg/xsystem4/licenses/lua/LICENSE
           sed -n '1,/\*\//p' src/cJSON.c > $pkg/xsystem4/licenses/cJSON/LICENSE
           sed -n '/^-- LICENSE/,/^SOFTWARE\./p' include/pl_mpeg.h > $pkg/xsystem4/licenses/pl_mpeg/LICENSE
+          cp third_party/cgltf/LICENSE $pkg/xsystem4/licenses/cgltf/
           # Symbol list for crash reports: "RVA name", with the exe size first.
           size=$(stat -c %s build/src/xsystem4.exe)
           { echo "# exe-size $size"

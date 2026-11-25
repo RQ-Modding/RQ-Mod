@@ -48,6 +48,12 @@ struct cg *RE_mod_texture(struct archive_data *game, const char *path, const cha
 	(void)kind;
 	return NULL;
 }
+// RQ MOD: nor brings a model of its own.
+struct rq_glb *RE_mod_model(const char *path)
+{
+	(void)path;
+	return NULL;
+}
 #define rq_pending_clear(handle) ((void)(handle))
 #define rq_drop_stale(handle, self, name) ((void)0)
 #else

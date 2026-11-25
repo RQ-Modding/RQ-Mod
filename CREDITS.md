@@ -9,6 +9,7 @@ RQ MOD is a fork. Most of this code was written by other people.
 | [Lua 5.4.7](https://www.lua.org/) | Lua.org, PUC-Rio | MIT | `third_party/lua` |
 | [cJSON](https://github.com/DaveGamble/cJSON) | Dave Gamble and contributors | MIT | `src/cJSON.c` |
 | [PL_MPEG](https://github.com/phoboslab/pl_mpeg) | Dominic Szablewski | MIT | `include/pl_mpeg.h`, the movie player (`src/movie_plmpeg.c`); Rance Quest plays no movie |
+| [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | Johannes Kuhlmann and contributors | MIT | `third_party/cgltf`, the glTF reader under the converter of a mod's own 3D models (`src/3d/rq_glb.c`) |
 | [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | Advanced Micro Devices, Inc. | MIT | ported to GLSL in `shaders/present_fsr_easu.f.glsl` and `shaders/present_fsr.f.glsl`, the filter "FSR 1 (AMD)" |
 | [Rance Browser](https://github.com/RQ-Modding/rance-browser) | RQ Modding, with code of xsystem4 and libsys4 | GPL-2.0-or-later | `subprojects/rance-browser` (`rance-browser.exe`), its own repository |
 | [RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) | RQ Modding, with code of xsystem4 | GPL-2.0-or-later | `subprojects/rq-scene-editor` (`rq-scene-editor.exe`), its own repository |
@@ -19,7 +20,7 @@ RQ MOD is a fork. Most of this code was written by other people.
 
 Copyright headers in source files belong to their authors and stay as they are.
 
-The release zip carries the MIT notices of Lua, cJSON and PL_MPEG, built into the exes from source, under `xsystem4/licenses/lua`, `cJSON` and `pl_mpeg`; FSR 1's is at the top of its two shaders, in `xsystem4/shaders`.
+The release zip carries the MIT notices of Lua, cJSON, PL_MPEG and cgltf, built into the exes from source, under `xsystem4/licenses/lua`, `cJSON`, `pl_mpeg` and `cgltf`; FSR 1's is at the top of its two shaders, in `xsystem4/shaders`.
 
 ## Libraries in the Windows build
 

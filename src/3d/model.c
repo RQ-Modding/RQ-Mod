@@ -26,6 +26,7 @@
 
 #include "3d_internal.h"
 #include "reign.h"
+#include "rq_glb.h"
 #include "rq_pixels.h"
 #include "rq_textures.h"
 
@@ -91,11 +92,35 @@ struct archive_data *RE_get_aar_entry(struct archive *aar, const char *dir, cons
 	return dfile;
 }
 
+static GLuint upload_texture(struct cg *cg, bool *has_alpha_out)
+{
+	GLuint texture;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cg->metrics.w, cg->metrics.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, cg->pixels);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	if (has_alpha_out)
+		*has_alpha_out = cg->metrics.has_alpha;
+	cg_free(cg);
+	return texture;
+}
+
 // RQ MOD: `kind` (enum pol_texture_type, or 0) is how the material uses the texture. A mod's
 // picture (RE_mod_texture) is drawn in the place of the game's with the game's alpha kind, and
 // has_alpha is the game's, so the material's alpha map and transparency stay as the game made them.
+// A mod's own model (RE_mod_model) has its pictures in its file, under the names it gave them.
 static GLuint load_texture(struct archive *aar, const char *path, const char *name, bool *has_alpha_out, int kind)
 {
+	struct rq_glb *glb = RE_mod_model(path);
+	if (glb) {
+		struct cg *cg = rq_glb_picture(glb, name);
+		return cg ? upload_texture(cg, has_alpha_out) : 0;
+	}
 	struct archive_data *dfile = RE_get_aar_entry(aar, path, name, "");
 	if (!dfile) {
 		return 0;
@@ -116,21 +141,7 @@ static GLuint load_texture(struct archive *aar, const char *path, const char *na
 		return 0;
 	}
 	archive_free_data(dfile);
-
-	GLuint texture;
-	glGenTextures(1, &texture);
-	glBindTexture(GL_TEXTURE_2D, texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cg->metrics.w, cg->metrics.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, cg->pixels);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	glGenerateMipmap(GL_TEXTURE_2D);
-	glBindTexture(GL_TEXTURE_2D, 0);
-	if (has_alpha_out)
-		*has_alpha_out = cg->metrics.has_alpha;
-	cg_free(cg);
-	return texture;
+	return upload_texture(cg, has_alpha_out);
 }
 
 static GLuint *load_texture_list(struct archive *aar, const char *path, const char *name, int *nr_textures_out, bool *has_alpha_out)
@@ -521,11 +532,8 @@ static void destroy_bone(struct bone *bone)
 	free(bone->name);
 }
 
-struct model *model_load(struct archive *aar, const char *path)
+static struct pol *load_pol(struct archive *aar, const char *path, const char *basename, struct amt **amt_out)
 {
-	const char *basename = strrchr(path, '\\');
-	basename = basename ? basename + 1 : path;
-
 	// Load .POL file
 	struct archive_data *pol_file = RE_get_aar_entry(aar, path, basename, ".POL");
 	if (!pol_file) {
@@ -549,12 +557,43 @@ struct model *model_load(struct archive *aar, const char *path)
 			WARNING("%s: parse error", amt_file->name);
 		archive_free_data(amt_file);
 	}
+	*amt_out = amt;
+	return pol;
+}
+
+// Reorder mot->motions so that motion for model->bones[i] can be
+// accessed by mot->motions[i]. MOT bones are applied to POL bones purely
+// by array index; bone name and bone id are never used for matching.
+static void mot_reorder(struct model *model, struct mot *mot)
+{
+	struct mot_bone **reordered = xmalloc(mot->nr_bones * sizeof(struct mot_bone *));
+	for (uint32_t i = 0; i < mot->nr_bones; i++) {
+		reordered[model->bones_by_pol_index[i]->index] = mot->motions[i];
+	}
+	memcpy(mot->motions, reordered, mot->nr_bones * sizeof(struct mot_bone *));
+	free(reordered);
+}
+
+struct model *model_load(struct archive *aar, const char *path)
+{
+	const char *basename = strrchr(path, '\\');
+	basename = basename ? basename + 1 : path;
+
+	// RQ MOD: a mod's own model (RE_mod_model) is built from its glTF file in the place of the
+	// game's .POL, .amt and .opr files.
+	struct rq_glb *glb = RE_mod_model(path);
+	struct amt *amt = NULL;
+	struct pol *pol = glb ? rq_glb_pol(glb) : load_pol(aar, path, basename, &amt);
+	if (!pol)
+		return NULL;
+	if (glb)
+		amt = rq_glb_amt(glb);
 
 	struct model *model = xcalloc(1, sizeof(struct model));
 	model->path = strdup(path);
 
 	// Load .opr file, if any
-	struct archive_data *opr_file = RE_get_aar_entry(aar, path, basename, ".opr");
+	struct archive_data *opr_file = glb ? NULL : RE_get_aar_entry(aar, path, basename, ".opr");
 	if (opr_file) {
 		opr_load(opr_file->data, opr_file->size, pol);
 		archive_free_data(opr_file);
@@ -639,6 +678,21 @@ struct model *model_load(struct archive *aar, const char *path)
 	if (!model->collider && nr_hd_meshes > 0)
 		model->collider = collider_create_raycast(hd_meshes, nr_hd_meshes);
 	free(hd_meshes);
+
+	// RQ MOD: a mod's model brings its animations, each in the cache under its name, where
+	// motion_load finds it as it finds a .MOT it loaded.
+	if (glb && model->mot_cache) {
+		for (int i = 0; i < rq_glb_animations(glb); i++) {
+			struct mot *mot = rq_glb_mot(glb, i);
+			if (!mot || ht_get(model->mot_cache, mot->name, NULL)) {
+				if (mot)
+					mot_free(mot);
+				continue;
+			}
+			mot_reorder(model, mot);
+			ht_put(model->mot_cache, mot->name, mot);
+		}
+	}
 
 	pol_compute_aabb(pol, model->aabb);
 
@@ -778,6 +832,11 @@ struct model *model_create_sphere(int r, int g, int b, int a)
 
 static struct mot *mot_load(const char *name, struct model *model, struct archive *aar)
 {
+	// RQ MOD: a mod's own model has its file's animations alone, which model_load put in the cache.
+	if (RE_mod_model(model->path)) {
+		WARNING("%s: the model's file has no animation \"%s\"", model->path, name);
+		return NULL;
+	}
 	struct archive_data *mot_file = RE_get_aar_entry(aar, model->path, name, ".MOT");
 	if (!mot_file) {
 		WARNING("%s\\%s.MOT: not found", model->path, name);
@@ -794,15 +853,7 @@ static struct mot *mot_load(const char *name, struct model *model, struct archiv
 	if (model->nr_bones != (int)mot->nr_bones)
 		ERROR("%s: wrong number of bones. Expected %d but got %d", name, model->nr_bones, mot->nr_bones);
 
-	// Reorder mot->motions so that motion for model->bones[i] can be
-	// accessed by mot->motions[i]. MOT bones are applied to POL bones purely
-	// by array index; bone name and bone id are never used for matching.
-	struct mot_bone **reordered = xmalloc(mot->nr_bones * sizeof(struct mot_bone *));
-	for (uint32_t i = 0; i < mot->nr_bones; i++) {
-		reordered[model->bones_by_pol_index[i]->index] = mot->motions[i];
-	}
-	memcpy(mot->motions, reordered, mot->nr_bones * sizeof(struct mot_bone *));
-	free(reordered);
+	mot_reorder(model, mot);
 
 	// Load optional sidecar file.
 	if (re_plugin_version <= RE_TAPIR_PLUGIN) {
