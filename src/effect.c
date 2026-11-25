@@ -98,6 +98,11 @@ static struct {
 	int type;
 	Texture old;
 	Texture view;
+	// RQ MOD (2.72.0): in HD mode the same transition at the window's size, from the HD frames
+	// before and after (the 1x one is drawn beside it, for the game's copies and a fallback).
+	bool hd;
+	Texture hd_old;
+	Texture hd_view;
 } effect = {0};
 
 static void prepare_effect_shader(struct gfx_render_job *job, void *data)
@@ -127,7 +132,10 @@ static void render_effect_shader(struct effect_shader *shader, Texture *dst, Tex
 {
 	struct effect_data data = { .old = old, .new = new, .progress = progress };
 	mat4 world_transform = WORLD_TRANSFORM(new->w, new->h, 0, 0);
-	mat4 wv_transform = WV_TRANSFORM(config.view_width, config.view_height);
+	// A picture of the game's size in its space; HD mode's at the window's size in its own (the
+	// shaders' resolution stays the game's, their coordinates are the picture's 0 to 1).
+	bool hd = new->w != config.view_width || new->h != config.view_height;
+	mat4 wv_transform = WV_TRANSFORM(hd ? new->w : config.view_width, hd ? new->h : config.view_height);
 	struct gfx_render_job job = {
 		.shader = &shader->s,
 		.shape = GFX_RECTANGLE,
@@ -335,7 +343,29 @@ int effect_init(enum effect type)
 	gfx_copy_main_surface(&effect.old);
 	gfx_copy_main_surface(&effect.view);
 	gfx_set_view(&effect.view);
+	gfx_delete_texture(&effect.hd_old);
+	gfx_delete_texture(&effect.hd_view);
+	effect.hd = gfx_hd_copy_frame(&effect.hd_old) && gfx_hd_copy_frame(&effect.hd_view);
+	gfx_hd_set_view(effect.hd ? &effect.hd_view : NULL);
 	return 1;
+}
+
+// The step at the window's size, from the HD frame of the new scene; the 1x view is shown from
+// here on when there is none (the window's size changed, or the scene was not drawn in it).
+static void effect_update_hd(float rate)
+{
+	if (!effect.hd)
+		return;
+	Texture *new = gfx_hd_frame();
+	if (!new || new->w != effect.hd_view.w || new->h != effect.hd_view.h) {
+		effect.hd = false;
+		gfx_hd_set_view(NULL);
+		return;
+	}
+	if (effect_functions[effect.type])
+		effect_functions[effect.type](&effect.hd_view, &effect.hd_old, new, rate);
+	else
+		render_effect_shader(effect_shaders[effect.type], &effect.hd_view, &effect.hd_old, new, rate);
 }
 
 int effect_update(float rate)
@@ -352,6 +382,7 @@ int effect_update(float rate)
 		render_effect_shader(effect_shaders[effect.type], &effect.view, &effect.old, &new, rate);
 		gfx_delete_texture(&new);
 	}
+	effect_update_hd(rate);
 
 	gfx_swap();
 	return 1;
@@ -361,7 +392,11 @@ int effect_fini(void)
 {
 	effect.on = false;
 	gfx_reset_view();
+	gfx_hd_set_view(NULL);
+	effect.hd = false;
 	gfx_delete_texture(&effect.old);
 	gfx_delete_texture(&effect.view);
+	gfx_delete_texture(&effect.hd_old);
+	gfx_delete_texture(&effect.hd_view);
 	return 1;
 }

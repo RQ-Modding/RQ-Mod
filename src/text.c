@@ -15,6 +15,7 @@
  */
 
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -27,6 +28,7 @@
 
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "modloader.h"
 #include "xsystem4.h"
 
 /*
@@ -223,7 +225,143 @@ float gfx_get_actual_font_size_round_down(unsigned face, float size)
 	return font->get_actual_size_round_down(font, size);
 }
 
+/*
+ * HD mode: the font sizes text is drawn at twice its size and their glyphs' memory. Past
+ * HD_GLYPH_CAP those glyphs are let go, between two texts, to be made again as they are drawn.
+ */
+#define HD_GLYPH_CAP ((size_t)16 << 20)
+#define HD_MAX_SIZES 128
+static struct font_size *hd_sizes[HD_MAX_SIZES];
+static unsigned hd_nsizes, hd_glyphs, hd_glyph_resets;
+static size_t hd_glyph_bytes;
+
+static void hd_glyph_free(void *v)
+{
+	struct glyph *g = v;
+	for (int w = 0; w < NR_FONT_WEIGHTS; w++) {
+		if (g->t[w].handle)
+			gfx_delete_texture(&g->t[w]);
+	}
+	free(g);
+}
+
+static void hd_glyphs_reset(void)
+{
+	for (unsigned i = 0; i < hd_nsizes; i++) {
+		struct font_size *fs = hd_sizes[i];
+		if (fs->glyph_table) {
+			ht_foreach_value(fs->glyph_table, hd_glyph_free);
+			ht_free_int(fs->glyph_table);
+			fs->glyph_table = NULL;
+		}
+	}
+	rq_log("HD mode: the text's %u glyphs at 2x (%.1f MB) let go, past %u MB", hd_glyphs,
+		hd_glyph_bytes / 1048576.0, (unsigned)(HD_GLYPH_CAP >> 20));
+	hd_glyphs = 0;
+	hd_glyph_bytes = 0;
+	hd_glyph_resets++;
+}
+
+// A size text is drawn at for HD mode, kept to be let go; false when the list is full.
+static bool hd_size_known(struct font_size *fs)
+{
+	for (unsigned i = 0; i < hd_nsizes; i++) {
+		if (hd_sizes[i] == fs)
+			return true;
+	}
+	if (hd_nsizes >= HD_MAX_SIZES)
+		return false;
+	hd_sizes[hd_nsizes++] = fs;
+	return true;
+}
+
+// font_get_glyph for HD mode's sizes, counting the glyphs it makes.
+static struct glyph *hd_font_get_glyph(struct font_size *fs, uint32_t code, enum font_weight weight)
+{
+	struct glyph *had = fs->glyph_table ? ht_get_int(fs->glyph_table, code, NULL) : NULL;
+	bool made = !had || !had->t[weight].handle;
+	struct glyph *g = font_get_glyph(fs, code, weight);
+	if (g && made && g->t[weight].handle) {
+		hd_glyphs++;
+		hd_glyph_bytes += (size_t)g->t[weight].w * g->t[weight].h;
+	}
+	return g;
+}
+
+void gfx_text_hd_stats(unsigned *glyphs, double *mb, unsigned *resets)
+{
+	*glyphs = hd_glyphs;
+	*mb = hd_glyph_bytes / 1048576.0;
+	*resets = hd_glyph_resets;
+}
+
+/*
+ * HD mode: the same text drawn into dst's companion at its scale k, each glyph from the font at k
+ * times the size, placed where the 1x layout puts it (its pen position and baseline times k), the
+ * edges k times as wide.
+ */
+static void render_text_hd(Texture *hd, int k, struct font_size *fs, char *msg, struct text_render_metrics *tm)
+{
+	float pos_x = tm->x;
+	int pos_y = tm->y + tm->font_size->y_offset;
+
+	while (*msg) {
+		pos_x += tm->edge_spacing;
+		float scale_x = *msg == ' ' ? tm->space_scale_x : tm->scale_x;
+		uint32_t code = char_to_code(msg, tm->font_size->font->charmap);
+		msg += SJIS_2BYTE(*msg) ? 2 : 1;
+		struct glyph *glyph = font_get_glyph(tm->font_size, code, tm->weight);
+		if (!glyph)
+			continue;
+		struct glyph *g = hd_font_get_glyph(fs, code, tm->weight);
+		if (g) {
+			Texture *t = &g->t[tm->weight];
+			float hx = pos_x * k;
+			int hy = pos_y * k;
+			if (tm->mode == RENDER_COPY || tm->mode == RENDER_BLENDED)
+				gfx_draw_glyph(hd, hx - g->rect.x, hy - g->rect.y, t, tm->color, config.text_x_scale,
+					tm->edge_width * k, tm->mode == RENDER_BLENDED);
+			else if (tm->mode == RENDER_PMAP)
+				gfx_draw_glyph_to_pmap(hd, hx, hy, t, g->rect, tm->color, config.text_x_scale);
+			else if (tm->mode == RENDER_AMAP)
+				gfx_draw_glyph_to_amap(hd, hx, hy, t, g->rect, config.text_x_scale);
+		}
+		pos_x += glyph->advance * scale_x * config.text_x_scale + tm->font_spacing;
+		pos_x += tm->edge_spacing;
+	}
+}
+
+static float render_text_1x(Texture *dst, char *msg, struct text_render_metrics *tm);
+
 float _gfx_render_text(Texture *dst, char *msg, struct text_render_metrics *tm)
+{
+	// HD mode: text at a scale, when the font has the size (a bitmap font may not; then a companion
+	// dst already has takes the 1x glyphs enlarged, as any other drawing).
+	struct texture *hd = NULL;
+	struct font_size *fs = NULL;
+	int k = 0;
+	if (tm->font_size && gfx_hd_text_on()) {
+		struct texture *probe = gfx_hd_text_begin(dst, &k);
+		if (probe) {
+			fs = tm->font_size->font->get_size(tm->font_size->font, tm->font_size->size * k);
+			if (fs && fs->size >= tm->font_size->size * (k - 0.5f) && hd_size_known(fs)) {
+				if (hd_glyph_bytes > HD_GLYPH_CAP)
+					hd_glyphs_reset();
+				hd = probe;
+			} else {
+				gfx_hd_text_end(probe);
+			}
+		}
+	}
+	float r = render_text_1x(dst, msg, tm);
+	if (hd) {
+		render_text_hd(hd, k, fs, msg, tm);
+		gfx_hd_text_end(hd);
+	}
+	return r;
+}
+
+static float render_text_1x(Texture *dst, char *msg, struct text_render_metrics *tm)
 {
 	float pos_x = tm->x;
 	int pos_y = tm->y + tm->font_size->y_offset;

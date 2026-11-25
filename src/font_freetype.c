@@ -33,7 +33,7 @@
 #include "gfx/font.h"
 #include "xsystem4.h"
 
-#define MAX_FONT_SIZES 64
+#define MAX_FONT_SIZES 128  // 64 before 2.72.0; HD mode adds a size at twice each one
 
 struct font_ft {
 	struct font super;

@@ -20,5 +20,5 @@ in vec2 tex_coord;
 out vec4 frag_color;
 
 void main() {
-        frag_color = texture(tex, tex_coord);
+        frag_color = hd_texture(tex, tex_coord);
 }

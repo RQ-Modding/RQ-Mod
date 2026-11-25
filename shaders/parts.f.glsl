@@ -45,7 +45,7 @@ void main() {
 	if (!inside_rect(tex_coord, bot_left / size, top_right / size))
 		discard;
 
-	vec4 tex_color = texture(tex, tex_coord);
+	vec4 tex_color = hd_texture(tex, tex_coord);
 	if (layer_mask != 0)
 		tex_color.rgb = vec3(float(layer_mask - 1));
 	vec3 mod_color = (tex_color.rgb + add_color) * multiply_color;

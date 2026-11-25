@@ -407,12 +407,15 @@ static void prepare_shader(struct gfx_render_job *job, void *data)
 	glUniform1f(sh->blend_rate, a);
 	glUniform3f(sh->multiply_color, r, g, b);
 	glUniform3f(sh->add_color, s->ar / 255.0f, s->ag / 255.0f, s->ab / 255.0f);
+	/* HD mode: a texture drawn from its companion (text or a picture at 2x) has its texels at
+	 * that scale. */
+	float k = gfx_hd_area_scale();
 	if (s->src && s->kind == SPR_CG) {
-		glUniform2f(sh->bot_left, (float)s->sx, (float)s->sy);
-		glUniform2f(sh->top_right, (float)(s->sx + s->sw), (float)(s->sy + s->sh));
+		glUniform2f(sh->bot_left, s->sx * k, s->sy * k);
+		glUniform2f(sh->top_right, (s->sx + s->sw) * k, (s->sy + s->sh) * k);
 	} else {
 		glUniform2f(sh->bot_left, 0, 0);
-		glUniform2f(sh->top_right, (float)t->w, (float)t->h);
+		glUniform2f(sh->top_right, t->w * k, t->h * k);
 	}
 }
 
@@ -825,23 +828,22 @@ static int opt_color(lua_State *L, int t, const char *key, int *r, int *g, int *
 
 static void make_text(lua_State *L, struct msprite *s)
 {
-	int w = 0, h = 0, tw = 0;
-	unsigned char *px;
+	int tw = 0;
 	if (s->own.handle)
 		gfx_delete_texture(&s->own);
 	memset(&s->own, 0, sizeof s->own);
 	s->nat_w = s->nat_h = 0;
 	if (!s->text[0])
 		return;
-	px = rq_hud_text_rgba(s->text, s->size, s->tr, s->tg, s->tb, s->edge, s->bold, &w, &h, &tw);
-	if (!px) {
+	/* Drawn into the sprite's own texture (2.72.0; before, read back and uploaded), so HD mode's
+	 * text at twice its size stays with it. */
+	if (!rq_hud_text_texture(&s->own, s->text, s->size, s->tr, s->tg, s->tb, s->edge, s->bold, &tw)) {
+		memset(&s->own, 0, sizeof s->own);
 		luaL_error(L, "rq.sprite: the text could not be drawn");
 		return;
 	}
-	gfx_init_texture_with_pixels(&s->own, w, h, px);
-	free(px);
-	s->nat_w = w;
-	s->nat_h = h;
+	s->nat_w = s->own.w;
+	s->nat_h = s->own.h;
 }
 
 static void current_screen(char *out, int n)

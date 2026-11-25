@@ -51,6 +51,9 @@ extern bool scene_is_dirty;
 void scene_register_sprite(struct sprite *sp);
 void scene_unregister_sprite(struct sprite *sp);
 void scene_render(void);
+// RQ MOD (2.72.0): in HD mode, the scene drawn again into the HD frame (key: the 3D view at the
+// window's size, or NULL); false when it was not.
+bool scene_render_hd(void *key);
 /* Draws the sprites under z, calls mid, then draws the rest (RQ MOD: the HUD under a game menu). */
 void scene_render_split(int z, void (*mid)(void));
 int scene_set_wp(int cg_no);

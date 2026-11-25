@@ -69,11 +69,14 @@ static void set_draw_filter_blend_func(int draw_filter)
 static void parts_render_texture(struct texture *texture, mat4 mw_transform, Rectangle *rect, float blend_rate, vec3 add_color, vec3 multiply_color, int draw_filter, int alpha_clipper)
 {
 	mat4 wv_transform = WV_TRANSFORM(config.view_width, config.view_height);
+	// HD mode: in the HD pass a texture's text at its scale, its texel rectangle scaled with it.
+	struct texture *hd = gfx_hd_companion(texture);
+	float as = hd ? (float)hd->w / texture->w : 1.f;
 
 	struct gfx_render_job job = {
 		.shader = &parts_shader.shader,
 		.shape = GFX_RECTANGLE,
-		.texture = texture->handle,
+		.texture = hd ? hd->handle : texture->handle,
 		.world_transform = mw_transform[0],
 		.view_transform = wv_transform[0],
 		.data = texture,
@@ -81,8 +84,8 @@ static void parts_render_texture(struct texture *texture, mat4 mw_transform, Rec
 
 	gfx_prepare_job(&job);
 	glUniform1f(parts_shader.blend_rate, blend_rate);
-	glUniform2f(parts_shader.bot_left, rect->x, rect->y);
-	glUniform2f(parts_shader.top_right, rect->x + rect->w, rect->y + rect->h);
+	glUniform2f(parts_shader.bot_left, rect->x * as, rect->y * as);
+	glUniform2f(parts_shader.top_right, (rect->x + rect->w) * as, (rect->y + rect->h) * as);
 	glUniform3fv(parts_shader.add_color, 1, add_color);
 	glUniform3fv(parts_shader.multiply_color, 1, multiply_color);
 	glUniform1i(parts_shader.draw_filter, draw_filter);

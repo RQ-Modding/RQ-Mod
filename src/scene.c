@@ -74,6 +74,15 @@ void scene_unregister_sprite(struct sprite *sp)
 	scene_dirty();
 }
 
+bool scene_render_hd(void *key)
+{
+	if (!gfx_hd_begin(key))
+		return false;
+	scene_render();
+	gfx_hd_end(true);
+	return true;
+}
+
 void scene_render_split(int z, void (*mid)(void))
 {
 	bool mid_done = !mid;

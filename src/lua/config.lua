@@ -265,7 +265,8 @@ end
 -- The 3D tab (T_Config3D) shows its settings in three boxes painted in its picture (CG 40004): the
 -- settings at the left, the values of the one picked at the top right and its comment under them,
 -- in the game's font 258 at size 20, a row every 20 pixels, red under the mouse and blue when
--- picked. Other 2 shows the engine's own settings the same way: the window's magnification filter
+-- picked; a setting is picked by a click, the mouse over it only marks it. Other 2 shows the
+-- engine's own settings the same way: the window's magnification filter
 -- (2.65.2, FSR 1 since 2.68.0), the 3D at the window's size (2.67.0) and Discord Rich Presence
 -- (before 2.68.0 rows of checkboxes under the game's own two, Discord's a third checkbox the engine
 -- wrote into the game's code). The boxes are copied from the 3D tab's picture into Other 2's (CG
@@ -294,14 +295,20 @@ local SETTINGS = {
     },
   },
   {
-    id = "sharp-3d", text = "3D at the Window's Size",
-    comment = "Fights and quest maps drawn at the window's own pixels when it is larger than the "
-      .. "game's 1024 by 768: sharper models. Also in the title bar's menu.",
-    get = function() return sharp() and "on" or "off" end,
-    set = function(v) sharp(v == "on") end,
+    id = "sharp-3d", text = "Drawn at the Window's Size",
+    comment = "What is drawn at the window's own pixels when it is larger than the game's 1024 by "
+      .. "768 (a larger window, the full screen, a monitor scaled above 100%). The rest is enlarged "
+      .. "by the Magnification. Also in the title bar's menu.",
+    get = function() return sharp() end,
+    set = function(v) sharp(v) end,
     values = {
-      { id = "off", text = "Disabled", about = "The 3D is enlarged with the rest of the picture." },
-      { id = "on", text = "Enabled", about = "The 3D is drawn at the window's own pixels." },
+      { id = "off", text = "Disabled",
+        about = "The whole picture is drawn at 1024 by 768, then enlarged." },
+      { id = "3d", text = "3D Only",
+        about = "Fights and quest maps are drawn at the window's pixels: sharper models." },
+      { id = "all", text = "Everything",
+        about = "The text, the menus, the pictures and the 3D are drawn at the window's pixels: "
+          .. "letters from the game's font at twice its size, each picture enlarged on its own." },
     },
   },
   {
@@ -331,7 +338,8 @@ local COMMENT_STYLE = { font = "game", face = 258, size = 20 }
 local mag_open = false   -- Other 2 shows as itself, not as the Mods page
 local mag_hidden = false -- the game's dialog, or a checkbox's own action, is over it
 local picked = 1         -- the setting whose values show (the 3D tab starts on its first too)
-local keys_on            -- the setting row the keys' cursor was on at the last frame
+local keys_on            -- the setting row the cursor (the mouse's or the keys') was on at the last frame
+local refocus            -- a value row for the keys' cursor at the next frame, once its list is drawn
 local block_theme
 
 local function mag_shown()
@@ -384,13 +392,26 @@ end
 local function draw_block()
   local names = {}
   for i, s in ipairs(SETTINGS) do names[i] = { text = s.text, id = s.id } end
-  -- The keys' cursor moved onto a setting picks it, so Right goes to its values; the mouse picks by a
-  -- click, which the cursor left resting on a row does not undo.
-  local k = focused_row(SET_LIST.id)
-  if k ~= keys_on then
-    keys_on = k
-    if k and SETTINGS[k] then picked = k end
+  -- As the 3D tab: the mouse over a setting marks it (red), a click picks it (blue) and shows its
+  -- values. The keys' cursor on a setting marks it too; Enter picks it, and Right picks it and goes
+  -- into its values, on the value in use. Right from a setting not picked lands in the values shown
+  -- (those of the picked one, the nearest box), so that setting is picked here and the cursor put on
+  -- its own values at the next frame, once they are drawn.
+  if refocus then
+    ui.focus(refocus)
+    refocus = nil
   end
+  local k = focused_row(SET_LIST.id)
+  if not k and keys_on and keys_on ~= picked and SETTINGS[keys_on] and focused_row(SETTINGS[picked].id) then
+    local mx, my = rq.input.mouse()
+    local over = mx and mx >= VALUE_LIST.x and mx < VALUE_LIST.x + VALUE_LIST.w
+      and my >= VALUE_LIST.y and my < VALUE_LIST.y + VALUE_LIST.h
+    if not over then
+      picked = keys_on
+      refocus = SETTINGS[picked].id .. "." .. (value_index(SETTINGS[picked]) or 1)
+    end
+  end
+  keys_on = k
   local p, changed = ui.list(names, picked, { id = SET_LIST.id, x = SET_LIST.x, y = SET_LIST.y,
     w = SET_LIST.w, h = SET_LIST.h, row_h = 20, block = false, bar = false, inset = 2 })
   if changed and p then picked = p end
@@ -458,7 +479,7 @@ local function mag_install()
   rq.image.compose(OTHER2, other2_cg())
   hook("T_ConfigEtc2@create", { after = function()
     mag_open, mag_hidden = not mods, false
-    if mag_open then picked, keys_on = 1, nil end
+    if mag_open then picked, keys_on, refocus = 1, nil, nil end
   end })
   hook("T_ConfigEtc2@delete", { before = function()
     mag_open = false

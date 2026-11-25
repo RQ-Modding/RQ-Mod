@@ -300,6 +300,9 @@ static Texture *find_or_make(const char *utf8, const struct rq_gametext *st, int
 	px = gfx_get_pixels(src);
 	gfx_init_texture_with_pixels(&e->t, src->w, src->h, px);
 	free(px);
+	// HD mode: the same copy on the GPU, so the text at a scale comes with it.
+	if (gfx_hd_text_on())
+		gfx_copy(&e->t, 0, 0, src, 0, 0, src->w, src->h);
 	sact_SP_Delete(no);
 	e->hash = h;
 	e->key = strdup(key);

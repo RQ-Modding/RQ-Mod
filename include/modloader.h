@@ -82,6 +82,11 @@ bool rq_image_has(int id);
 struct cg *rq_image_load(int id);
 bool rq_image_metrics(int id, struct cg_metrics *out);
 void rq_image_resolve_fields(struct lua_State *L, int t);
+/* HD mode (2.72.0): a mod picture given at twice its size (scale = 2) is served halved; these
+ * are the 2x pixels of the w by h pixels px being uploaded, when they are such a picture's, else
+ * NULL. has_big: some picture or Flash bitmap at 2x was served. */
+bool rq_image_has_big(void);
+const void *rq_image_big_for(const void *px, int w, int h);
 void rq_image_redirect(int game_id, int custom_id);
 int rq_lua_image_add(struct lua_State *L);
 int rq_lua_image_replace(struct lua_State *L);
@@ -127,6 +132,10 @@ int rq_hud_game_style(struct lua_State *L, int idx, struct rq_gametext *gt, int 
 		      int *dx, int *dy, int *sr, int *sg, int *sb, int *sa);
 unsigned char *rq_hud_text_rgba(const char *utf8, float size, int r, int g, int b, int edge,
 				int bold, int *w, int *h, int *text_w);
+/* The same text drawn into t, which keeps it (rq.sprite's text): HD mode's text at twice its size
+ * stays with the texture. false when the text cannot be converted. */
+int rq_hud_text_texture(struct texture *t, const char *utf8, float size, int r, int g, int b, int edge,
+			int bold, int *text_w);
 int rq_lua_image_add_gif(struct lua_State *L);
 int rq_lua_image_remove_gif(struct lua_State *L);
 int rq_lua_image_gif_info(struct lua_State *L);
@@ -531,6 +540,11 @@ struct rq_debug_view {
 	int refresh;
 	int copied;
 	int vsync;
+	/* 2.72.0: HD mode shown, its second pass's time, its textures with text at 2x. */
+	int hd;
+	double hd_ms;
+	int hd_texts;
+	double hd_text_mb;
 	char screen[24];
 	int nov;
 	char overlays[RQ_DEBUG_OV][24];
@@ -603,7 +617,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.71.0"
+#define RQ_VERSION "2.72.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -733,6 +747,8 @@ static inline int rq_chara_syscall(int code) { (void)code; return 0; }
 static inline int rq_roster_syscall(int code) { (void)code; return 0; }
 static inline bool rq_image_has(int id) { (void)id; return false; }
 static inline struct cg *rq_image_load(int id) { (void)id; return NULL; }
+static inline bool rq_image_has_big(void) { return false; }
+static inline const void *rq_image_big_for(const void *px, int w, int h) { (void)px; (void)w; (void)h; return NULL; }
 static inline bool rq_image_metrics(int id, struct cg_metrics *out) { (void)id; (void)out; return false; }
 static inline int rq_events_syscall(int code) { (void)code; return 0; }
 static inline int rq_scene_syscall(int code) { (void)code; return 0; }

@@ -278,8 +278,10 @@ static atomic_int g_paused;
 static int g_lua_shot_wanted;
 static int g_lua_shot_result;
 static char g_lua_shot_path[512];
-/* rq.ui.shot's window (2.67.0): the window as shown, taken before the swap. */
+/* rq.ui.shot's window (2.67.0): the window as shown, taken before the swap; its game (2.72.0): the
+ * game's picture of the same frame beside it, at this path ("" for none). */
 static int g_lua_shot_window;
+static char g_lua_shot_game[512];
 /* rq.ui.get or aim built the list during this update. */
 static int g_lua_built;
 /* A named screen was seen, so an empty screen is no longer the boot. */
@@ -6596,6 +6598,9 @@ void rq_ui_before_swap(void)
 	int ok;
 	if (g_lua_shot_wanted && g_lua_shot_window) {
 		ok = gfx_save_window(g_lua_shot_path);
+		if (ok && g_lua_shot_game[0])
+			ok = gfx_save_texture(gfx_main_surface(), g_lua_shot_game, ALCG_PNG);
+		g_lua_shot_game[0] = '\0';
 		g_lua_shot_result = ok ? 1 : -1;
 		g_lua_shot_wanted = 0;
 		g_lua_shot_window = 0;
@@ -7424,12 +7429,25 @@ int rq_lua_ui_shot(lua_State *L)
 	if (g_lua_shot_wanted)
 		return luaL_error(L, "rq.ui.shot: another shot is waiting for a frame");
 	int window = 0;
+	char game[1024] = "";
 	if (!lua_isnoneornil(L, 2)) {
 		luaL_checktype(L, 2, LUA_TTABLE);
 		lua_getfield(L, 2, "window");
 		window = lua_toboolean(L, -1);
 		lua_pop(L, 1);
+		lua_getfield(L, 2, "game");
+		if (!lua_isnil(L, -1)) {
+			const char *g = luaL_checkstring(L, -1);
+			if (!window)
+				return luaL_error(L, "rq.ui.shot: game goes with window = true");
+			if (!rq_sandbox_resolve(L, g, game, (int)sizeof game))
+				return luaL_error(L, "rq.ui.shot: %s is outside the mod folder", g);
+			if (strlen(game) >= sizeof g_lua_shot_game)
+				return luaL_error(L, "rq.ui.shot: path too long");
+		}
+		lua_pop(L, 1);
 	}
+	snprintf(g_lua_shot_game, sizeof g_lua_shot_game, "%s", game);
 	snprintf(g_lua_shot_path, sizeof g_lua_shot_path, "%s", full);
 	g_lua_shot_result = 0;
 	g_lua_shot_window = window;
@@ -7481,6 +7499,16 @@ int rq_lua_ui_window(lua_State *L)
 	lua_setfield(L, -2, "sharp_3d");
 	lua_pushboolean(L, info.sharp_3d_shown);
 	lua_setfield(L, -2, "sharp_3d_shown");
+	lua_pushboolean(L, info.hd);
+	lua_setfield(L, -2, "hd");
+	lua_pushboolean(L, info.hd_shown);
+	lua_setfield(L, -2, "hd_shown");
+	if (info.hd_shown) {
+		lua_pushinteger(L, info.hd_w);
+		lua_setfield(L, -2, "hd_w");
+		lua_pushinteger(L, info.hd_h);
+		lua_setfield(L, -2, "hd_h");
+	}
 	if (info.sharp_3d_shown) {
 		lua_pushinteger(L, info.sharp_3d_w);
 		lua_setfield(L, -2, "sharp_3d_w");

@@ -158,16 +158,20 @@ static int l_filter(lua_State *L)
 	return 1;
 }
 
-/* sharp([on]): the 3D drawn at the window's size, set first when a boolean is given, and saved
- * as the title bar's menu saves it. */
+/* sharp([value]): what is drawn at the window's size, "off", "3d" or "all" (HD mode), set first
+ * when a value is given, and saved as the title bar's menu saves it. */
 static int l_sharp(lua_State *L)
 {
+	static const char *const names[] = { "off", "3d", "all" };
 	if (!lua_isnoneornil(L, 1)) {
-		int on = lua_toboolean(L, 1);
-		if (on != rq_get_sharp_3d())
-			rq_set_sharp_3d(on);
+		const char *v = luaL_checkstring(L, 1);
+		for (int i = 0; i < 3; i++) {
+			if (!strcmp(v, names[i]) && i != rq_get_sharp_3d())
+				rq_set_sharp_3d(i);
+		}
 	}
-	lua_pushboolean(L, rq_get_sharp_3d());
+	int m = rq_get_sharp_3d();
+	lua_pushstring(L, names[m < 0 || m > 2 ? 0 : m]);
 	return 1;
 }
 

@@ -998,15 +998,17 @@ function ui.aim(id) end
 ---
 ---By default the shot is the game's picture, 1024 by 768, whatever the window's size. With
 ---`window = true` it is the window as shown, at its own pixels: the picture enlarged by the chosen
----filter, the 3D drawn at the window's size when that setting is on (`rq.ui.window`), without the
----bars around it in full screen. While the game is paused from the pipe the window shot is the frame
----on screen.
+---filter, or with the setting "Drawn at the Window's Size" the 3D or the whole frame drawn at the
+---window's size (`rq.ui.window`), without the bars around it in full screen. `game` saves the game's
+---picture of the same frame beside it, to compare the two. While the game is paused from the pipe the
+---window shot is the frame on screen.
 ---
----Raises an error before the game runs, when the path leaves the mod's folder, or while another shot
----is still waiting.
+---Raises an error before the game runs, when a path leaves the mod's folder, for `game` without
+---`window`, or while another shot is still waiting.
 ---
 ---Since: 0.21.0
 ---Changed: 2.67.0 `opts.window`.
+---Changed: 2.72.0 `opts.game`; the window as HD mode draws it.
 ---
 ---```lua
 ---rq.ui.shot("shots/camp.png")
@@ -1026,22 +1028,31 @@ function ui.shot(path, opts) end
 ---Since: 2.67.0
 ---@class rq.UiShotOpts
 ---@field window? boolean true for the window as shown, at its own pixels. Default false: the game's 1024 by 768 picture.
+---@field game? string With `window`: a path inside the mod's folder for the game's 1024 by 768 picture of the same frame, saved with the window's. Since 2.72.0.
 
----Returns the window's size, the game's picture in it, and how the 3D is drawn.
+---Returns the window's size, the game's picture in it, and what is drawn at the window's size.
 ---
 ---The game draws a 1024 by 768 picture, which the window shows enlarged by the filter chosen on
----Config's Other 2. The 3D (a fight's field, a quest's map) is drawn at the window's own pixels when
----the window is larger than the game's picture and the setting "3D at the window's size" is on
----(Config's Other 2 and the title bar's menu; on by default): `sharp_3d_shown` says whether the last
----frame showed it so. It is not when the window is no larger, two 3D views show at once, or a
----transition or a movie is drawn.
+---Config's Other 2. When the window is larger than the game's picture, the setting "Drawn at the
+---Window's Size" (Config's Other 2 and the title bar's menu) draws more at the window's own pixels:
+---
+---- Disabled: nothing; the whole picture is enlarged.
+---- 3D Only: the 3D (a fight's field, a quest's map). `sharp_3d_shown` says whether the last frame
+---  showed it so; it does not when two 3D views show at once, or a transition or a movie is drawn.
+---- Everything (HD mode, the default): the whole frame is drawn a second time at the window's size,
+---  each picture enlarged on its own place, the game's text from its font at twice its size, the 3D
+---  at the window's size. The game's own picture is still drawn at 1024 by 768 (its save
+---  thumbnails, `rq.ui.shot`). `hd_shown` says whether the last frame showed the HD frame; it does
+---  not while the window is no larger than the game's picture or right after its size changed.
 ---
 ---Since: 2.67.0
+---Changed: 2.72.0 The setting's three values; `hd`, `hd_shown`, `hd_w` and `hd_h`.
 ---
 ---```lua
 ---local w = rq.ui.window()
 ---rq.log(("window %dx%d, scale %.2f, sharp 3D %s"):format(w.pixels_w, w.pixels_h, w.scale,
 ---  tostring(w.sharp_3d_shown)))
+---if w.hd_shown then rq.log(("HD mode at %dx%d"):format(w.hd_w, w.hd_h)) end
 ---```
 ---@return rq.UiWindow window The window now.
 ---@see rq.ui.set_window_size
@@ -1058,10 +1069,14 @@ function ui.window() end
 ---@field view {x: integer, y: integer, w: integer, h: integer} Where the game's picture is drawn, in the window's pixels: all of it, or between bars when the window's shape is not 4 by 3.
 ---@field scale number The picture's enlargement: `view.w` over 1024.
 ---@field fullscreen boolean The window fills the screen.
----@field sharp_3d boolean The setting "3D at the window's size" is on (and works on this computer).
----@field sharp_3d_shown boolean The last frame showed the 3D at the window's size.
+---@field sharp_3d boolean The setting "Drawn at the Window's Size" is at 3D Only or Everything (and works on this computer).
+---@field sharp_3d_shown boolean The last frame showed the 3D at the window's size (in HD mode, in the HD frame).
 ---@field sharp_3d_w? integer The 3D's picture's width then, in pixels; nil when not shown.
 ---@field sharp_3d_h? integer Its height.
+---@field hd boolean The setting is at Everything: HD mode (and it works on this computer). Since 2.72.0.
+---@field hd_shown boolean The last frame showed the HD frame, the whole frame drawn at the window's size. Since 2.72.0.
+---@field hd_w? integer The HD frame's width then, in pixels (`view.w`); nil when not shown. Since 2.72.0.
+---@field hd_h? integer Its height (`view.h`). Since 2.72.0.
 
 ---Sets the window's inside size, in points, out of full screen.
 ---
@@ -3014,6 +3029,14 @@ function debug.action(action) end
 ---@field picture_mb number The pixels of the still and composed pictures read and kept, in MB: at most 128 once a picture is drawn (see `rq.image`). Since 2.71.0.
 ---@field picture_decodes integer The pictures read since the game started, again after being let go too. Since 2.71.0.
 ---@field picture_drops integer The pictures let go to keep within 128 MB since the game started. Since 2.71.0.
+---@field hd boolean The last frame showed HD mode's frame (`rq.ui.window`'s `hd_shown`). Since 2.72.0.
+---@field hd_ms number The time HD mode's second drawing of the frame takes the CPU, in ms, smoothed; 0 before the first. Since 2.72.0.
+---@field hd_frames integer Frames drawn at the window's size by HD mode since the game started. Since 2.72.0.
+---@field hd_fallbacks integer Frames shown as the game's picture enlarged while HD mode was wanted, since the game started: right after the window's size changed, or when the scene was drawn without the HD frame. Since 2.72.0.
+---@field hd_texts integer The game's pictures that hold their text at twice its size for HD mode. Since 2.72.0.
+---@field hd_text_mb number Their pixels, in MB: at most 64 (past that a new picture's text stays at 1x). Since 2.72.0.
+---@field hd_pictures integer The pictures on screen that HD mode draws from a mod's file at twice their size (`rq.image`'s `scale = 2`). Since 2.72.0.
+---@field hd_picture_mb number Their pixels at twice the size, in MB: at most 128 (past that a new one is drawn at 1x). Since 2.72.0.
 
 ---Returns the game's frame and CPU times, and the GPU and monitor it draws for.
 ---
@@ -3027,6 +3050,7 @@ function debug.action(action) end
 ---
 ---Since: 2.69.0
 ---Changed: 2.71.0 `pictures`, `picture_mb`, `picture_decodes` and `picture_drops`.
+---Changed: 2.72.0 `hd`, `hd_ms`, `hd_frames`, `hd_fallbacks`, `hd_texts`, `hd_text_mb`, `hd_pictures` and `hd_picture_mb`.
 ---
 ---```lua
 ---local a = rq.debug.stats()
@@ -3398,9 +3422,9 @@ function chara.max_uses(iic, skillId) end
 ---@class rq.CharaFields
 ---@field name? string The full name.
 ---@field short? string The short name.
----@field face? integer|string A game face CG number, or an image path inside the mod's folder (shown at 196×232, proportions kept). Default 2916. A GIF or an animated WebP moves wherever the game shows the face (2.25.0).
+---@field face? integer|string|rq.ImageFile A game face CG number, or an image path inside the mod's folder (shown at 196×232, proportions kept). Default 2916. A GIF or an animated WebP moves wherever the game shows the face (2.25.0). An `rq.ImageFile` with `scale = 2` takes a file at 392×464, drawn from its own pixels in HD mode (2.72.0).
 ---@field face_name? string The face CG text (`顔ＣＧ文字列`).
----@field portrait? integer|string A standing-picture CG number, or an image path inside the mod's folder (on a 1024×768 canvas, proportions kept). A GIF or an animated WebP moves in scenes (2.25.0).
+---@field portrait? integer|string|rq.ImageFile A standing-picture CG number, or an image path inside the mod's folder (on a 1024×768 canvas, proportions kept). A GIF or an animated WebP moves in scenes (2.25.0). An `rq.ImageFile` with `scale = 2` takes a file at 2048×1536 (2.72.0).
 ---@field class? integer 1 Fighter, 2 Guard, 3 Gunner, 4 Sorcerer, 5 Healer, 6 Ranger, 7 Brawler, 8 Civilian.
 ---@field sex? integer The sex, as the game numbers it.
 ---@field level? integer The level. `define` only.
@@ -3466,6 +3490,7 @@ function chara.max_uses(iic, skillId) end
 ---Since: 0.4.0
 ---Changed: 2.70.1 `lines` takes up to 5 and raises an error for more: a sixth closed the game when the character was made.
 ---Changed: 2.71.0 `no`; 1024 templates (96 before); the error names both mods.
+---Changed: 2.72.0 `face` and `portrait` take an `rq.ImageFile`.
 ---@param def rq.CharaDef The template.
 ---@return integer no The character number the id maps to, 1000 or more.
 ---@see rq.chara.recruit
@@ -3603,6 +3628,7 @@ function chara.no(id) end
 ---Since: 0.4.0
 ---Changed: 1.2.1 Edited characters are recalculated once after a save loads.
 ---Changed: 2.71.0 1024 patches (192 before).
+---Changed: 2.72.0 `face` and `portrait` take an `rq.ImageFile`.
 ---
 ---```lua
 ---rq.chara.edit("mymod:alice", { init = { spd = 10 }, weakness_known = true })
@@ -3696,12 +3722,14 @@ function chara.get(iic) end
 ---Writes character fields by the names `rq.chara.get` uses.
 ---
 ---`slots`, `name`, `short` and `face_name` work too, and `face` and `portrait` take an image path
----inside the mod's folder. A change to a derived stat (`hp_max`, `atk`, ...) lasts only until the
----next recalculation: use `init_*`, or `rq.chara.edit` to keep it.
+---inside the mod's folder, or since 2.72.0 an `rq.ImageFile` for a file at twice the size. A change
+---to a derived stat (`hp_max`, `atk`, ...) lasts only until the next recalculation: use `init_*`, or
+---`rq.chara.edit` to keep it.
 ---
 ---Raises an error for a slot with no character or an unknown field.
 ---
 ---Since: 0.4.0
+---Changed: 2.72.0 `face` and `portrait` take an `rq.ImageFile`.
 ---
 ---```lua
 ---rq.chara.set(iic, { hp = 1, weakness_known = true })
@@ -4306,6 +4334,16 @@ function chara.on_level_up(fn) end
 ---@field keep_size? boolean `replace` only: keep the file's size instead of the game CG's.
 ---@field fps? number A moving picture's frames a second, above 0 and up to 240. Default: the file's own delays. Since 2.25.0.
 ---@field clock? "game"|"real" A moving picture runs on the game's clock, which follows `rq.speed` (default), or on real time. Since 2.25.0.
+---@field scale? 1|2 2: the file is a still picture at twice the picture's size; the game's picture is its half, and HD mode draws the file's own pixels (see `rq.image`). `w`, `h` and a replaced CG's size stay the picture's, and the file is fitted to twice them. Default 1. Since 2.72.0.
+
+---A picture file at a scale, where a character's `face` and `portrait` or an item's `icon` take a
+---path: `{ path = "faces/alice@2x.png", scale = 2 }` is a file at twice the picture's size (see
+---`rq.image`). The same path and scale give the same CG number.
+---
+---Since: 2.72.0
+---@class rq.ImageFile
+---@field path string A still picture inside the mod's folder (with `scale = 2`; a moving picture takes scale 1).
+---@field scale? 1|2 2: the file is twice the picture's size. Default 1.
 
 ---What `rq.image.info` returns.
 ---@class rq.ImageInfo
@@ -4319,6 +4357,7 @@ function chara.on_level_up(fn) end
 ---@field frames? integer A moving picture's frames. Since 2.25.0.
 ---@field ms? integer A moving picture's loop, in ms. Since 2.25.0.
 ---@field drawn? boolean A moving picture is in the frame on the screen. Since 2.25.0; the frame on the screen since 2.69.0 (it was the last quarter second).
+---@field scale? 1|2 With `mod`: 2 for a picture given at twice its size (`rq.ImageOpts`' `scale`), else 1. Since 2.72.0.
 
 ---Images from a mod's folder, shown by the game as CGs.
 ---
@@ -4359,14 +4398,31 @@ function chara.on_level_up(fn) end
 ---the next time it is drawn, the same picture. A screen already showing a picture keeps it.
 ---`rq.debug.stats` counts them. Moving pictures are read when they are added and always kept.
 ---
+---**Pictures at twice their size** (2.72.0). With `scale = 2` (in `add`, `replace` and
+---`flash_bitmap`'s options, and an `rq.ImageFile` for a `face`, `portrait` or `icon`) the file is a
+---still picture at twice the size the picture has in the game: a face card's file is 392×464, a
+---standing picture's 2048×1536. The game's picture is its half, made when it is read (each pixel the
+---2 by 2 under it, its colour weighted by its alpha), so the game at 1024×768 shows it as before. In
+---HD mode (Config's Other 2, "Drawn at the Window's Size" at Everything, on a window larger than
+---1024×768) the picture is drawn from the file's own pixels wherever the game draws it, whole or a
+---part: sprites, parts, scenes, character cards, `rq.sprite` and a Flash bitmap; a copy the game
+---makes of it into another picture keeps them, and a picture the game draws on keeps them under what
+---it draws. A file with an odd side gets a see-through row or column first. A picture at 2x keeps the
+---file with its half, five times the half's memory, within the 128 MB above; in HD mode the 2x
+---pictures on screen take at most 128 MB more of the GPU's (`rq.debug.stats`' `hd_pictures` and
+---`hd_picture_mb`), and past it a new one is drawn at 1x and the log says so once. Moving pictures and
+---`compose` take no scale.
+---
 ---Since: 0.6.0
 ---Changed: 2.25.0 GIF and animated WebP are moving pictures; `flash_bitmap` and `flash_bitmaps`.
 ---Changed: 2.63.0 `add_flash`, `remove_flash`, `flash_info` and `play_flash`.
 ---Changed: 2.64.0 `texture` and `textures`; every kind of PNG.
 ---Changed: 2.71.0 No cap of 256 pictures; the kept pictures within 128 MB.
+---Changed: 2.72.0 Pictures at twice their size: `scale`, `rq.ImageFile`.
 ---
 ---```lua
 ---rq.chara.define({ id = "mymod:alice", name = "Alice", face = "faces/alice.png", class = 1 })
+---rq.chara.define({ id = "mymod:bea", name = "Bea", face = { path = "faces/bea@2x.png", scale = 2 }, class = 4 })
 ---rq.chara.edit(52, { face = "faces/kaoru.gif" })  -- a new, moving face for Kaoru
 ---rq.image.replace(2000, "faces/rance.webp", { fit = "cover" })
 ---```
@@ -4383,7 +4439,8 @@ local image = {}
 ---error here.
 ---
 ---Raises an error for a file not in the mod's folder, a path outside it, an unknown fit, a too long
----key, or all 90,000 numbers taken; for a moving picture also for a bad `fps` or `clock`, a file it
+---key, a `scale` that is not 1 or 2, a `scale` of 2 for a GIF or an animated WebP, or all 90,000
+---numbers taken; for a moving picture also for a bad `fps` or `clock`, a file it
 ---cannot read, a GIF over 1024 pixels a side or a WebP over 4096, and the limits in `rq.image`. A call
 ---that raises an error adds nothing, except that a moving picture that cannot be read takes away the
 ---image the key had.
@@ -4397,10 +4454,12 @@ local image = {}
 ---Changed: 2.25.0 A GIF or an animated WebP is a moving picture; `opts.fps` and `opts.clock`.
 ---Changed: 2.64.0 Every kind of PNG; a see-through colour; at most 16384 pixels a side.
 ---Changed: 2.71.0 No cap of 256; a key whose number is taken gets the next free one; kept within 128 MB.
+---Changed: 2.72.0 `opts.scale`.
 ---
 ---```lua
 ---local ICON = rq.image.add("mymod:icon", "icons/star.png", { fit = "contain", w = 56, h = 56 })
 ---local SEA = rq.image.add("mymod:sea", "bg/sea.webp", { fps = 12 })  -- a moving background
+---local CARD = rq.image.add("mymod:card", "cards/card@2x.png", { scale = 2 })  -- half the file's size, sharp in HD mode
 ---```
 ---@param key string A key unique to this image, such as "mymod:alice_face".
 ---@param path string A path inside the mod's folder.
@@ -4418,9 +4477,11 @@ function image.add(key, path, opts) end
 ---Since: 0.6.0
 ---Changed: 2.25.0 A GIF or an animated WebP is a moving picture.
 ---Changed: 2.64.0 Every kind of PNG; a see-through colour; at most 16384 pixels a side.
+---Changed: 2.72.0 `opts.scale`.
 ---
 ---```lua
 ---rq.image.replace(10011, "bg/castle_night.gif", { fit = "cover", clock = "real" })
+---rq.image.replace(2000, "faces/rance@2x.png", { scale = 2 })  -- 392x464 for the 196x232 face
 ---```
 ---@param cg integer The game's CG number.
 ---@param path string A path inside the mod's folder.
@@ -4437,11 +4498,12 @@ function image.restore(cg) end
 
 ---Returns what is on a CG number, and its size.
 ---
----Use it to read a game CG's size before drawing art for it. A moving picture also has `frames`, `ms`
----and `drawn`.
+---Use it to read a game CG's size before drawing art for it (a file at twice the size is twice
+---`w` by `h`). A moving picture also has `frames`, `ms` and `drawn`.
 ---
 ---Since: 0.6.0
 ---Changed: 2.25.0 `frames`, `ms` and `drawn` for a moving picture.
+---Changed: 2.72.0 `scale`.
 ---@param cg integer The CG number.
 ---@return rq.ImageInfo info What the number shows.
 function image.info(cg) end
@@ -4550,6 +4612,7 @@ function image.gif_info(key) end
 ---Options for `rq.image.flash_bitmap`.
 ---@class rq.FlashBitmapOpts
 ---@field fit? "stretch"|"contain"|"cover" How the picture fits the bitmap's size. Default "stretch".
+---@field scale? 1|2 2: the picture is fitted to twice the bitmap's size, the bitmap gets its half and HD mode draws its own pixels (see `rq.image`); it counts five times against the 32 million pixels. Default 1. Since 2.72.0.
 
 ---One bitmap of a game Flash file, as `rq.image.flash_bitmaps` lists it.
 ---@class rq.FlashBitmap
@@ -4571,13 +4634,14 @@ function image.gif_info(key) end
 ---bitmap is the file's own again.
 ---
 ---Raises an error for a file that is neither the game's nor added with `add_flash`, an id that is no
----bitmap in it, a GIF or an animated WebP, a fit of "none", a picture as `add` does, a picture that
----cannot be read (with the reason) or over 16384 pixels a side, or past 256 bitmaps or 32 million
----pixels in all.
+---bitmap in it, a GIF or an animated WebP, a fit of "none", a `scale` that is not 1 or 2, a picture
+---as `add` does, a picture that cannot be read (with the reason) or over 16384 pixels a side, or past
+---256 bitmaps or 32 million pixels in all.
 ---
 ---Since: 2.25.0
 ---Changed: 2.63.0 A mod's own file from `add_flash`.
 ---Changed: 2.64.0 Every kind of PNG; a picture that cannot be read is refused with its reason.
+---Changed: 2.72.0 `opts.scale`.
 ---
 ---```lua
 ----- A new look for Chiha in her cut-in: her picture and her white silhouette.
@@ -4587,7 +4651,7 @@ function image.gif_info(key) end
 ---@param file string The Flash file, as in `add_gif`.
 ---@param id integer The bitmap's id, from `flash_bitmaps`.
 ---@param path string|nil A still picture inside the mod's folder, or nil for the game's bitmap.
----@param opts? rq.FlashBitmapOpts The fit.
+---@param opts? rq.FlashBitmapOpts The fit and the scale.
 function image.flash_bitmap(file, id, path, opts) end
 
 ---Lists the bitmaps of a game Flash file, as the game has them.
@@ -4852,7 +4916,7 @@ function image.play_flash(key, opts) end
 ---@field type? "weapon"|"armor"|"item"|"special"|"quest"|"none" The slot: weapon (1), armor (11), item (17), special (21), quest (22), none (23, cannot be equipped). Default "item".
 ---@field subtype? integer The detailed kind (`種類詳細`, `rq.ids.item_kind`); a familiar is 20.
 ---@field rank? integer The kind rank (`種類ランク`). Default 10.
----@field icon? integer|string A game CG number or a file in the mod's folder (shown at 100×100, proportions kept). Default: a grey question mark (since 0.15.0).
+---@field icon? integer|string|rq.ImageFile A game CG number or a file in the mod's folder (shown at 100×100, proportions kept), or an `rq.ImageFile` with `scale = 2` for a file at 200×200 (2.72.0). Default: a grey question mark (since 0.15.0).
 ---@field price? integer The price.
 ---@field level? integer The level needed to equip it (`装備ＬＶ`).
 ---@field rarity? integer The rarity (`レアランク`).
@@ -4924,6 +4988,7 @@ local item = {}
 ---
 ---Since: 0.8.0
 ---Changed: 2.71.0 `no`; 1024 templates (128 before); the error names both mods.
+---Changed: 2.72.0 `icon` takes an `rq.ImageFile`.
 ---@param def rq.ItemDef The template.
 ---@return integer no The item number.
 function item.define(def) end
@@ -4972,12 +5037,14 @@ function item.appraise(ii, opts) end
 ---Writes an instance's fields.
 ---
 ---The fields are `name`, `info`, `effects`, `price`, `rarity`, `level`, `icon`, `rank`, `subtype`,
----`type`, `locked`, `vanishes` and `place`. After changing the effects of an equipped item, call
+---`type`, `locked`, `vanishes` and `place`; `icon` takes a CG number, a file in the mod's folder or
+---an `rq.ImageFile`, as in `rq.item.define`. After changing the effects of an equipped item, call
 ---`rq.chara.recalc` on its owner.
 ---
 ---Raises an error for an unknown field.
 ---
 ---Since: 0.8.0
+---Changed: 2.72.0 `icon` takes an `rq.ImageFile`.
 ---@param ii integer The instance.
 ---@param fields table The fields to write.
 function item.set(ii, fields) end
@@ -5007,6 +5074,7 @@ function item.transform(ii, who) end
 ---Changed: 0.15.0 Reaches instances already in the save.
 ---Changed: 2.65.1 A patch's `info` stays through the game's own description.
 ---Changed: 2.71.0 1024 patches (128 before).
+---Changed: 2.72.0 `icon` takes an `rq.ImageFile`.
 ---@param who string|integer An item number or text id.
 ---@param patch table The fields to set.
 function item.edit(who, patch) end
@@ -10549,7 +10617,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.71.0"
+rq.version = "2.72.0"
 
 rq.units = units
 rq.items = items

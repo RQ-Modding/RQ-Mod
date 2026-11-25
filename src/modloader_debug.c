@@ -445,6 +445,27 @@ int rq_lua_debug_stats(lua_State *L)
 		lua_pushinteger(L, (lua_Integer)drops);
 		lua_setfield(L, -2, "picture_drops");
 	}
+	{
+		/* 2.72.0: HD mode. */
+		struct gfx_hd_stats hs;
+		gfx_hd_stats(&hs);
+		lua_pushboolean(L, hs.shown);
+		lua_setfield(L, -2, "hd");
+		lua_pushnumber(L, hs.pass_ms);
+		lua_setfield(L, -2, "hd_ms");
+		lua_pushinteger(L, (lua_Integer)hs.frames);
+		lua_setfield(L, -2, "hd_frames");
+		lua_pushinteger(L, (lua_Integer)hs.swaps_1x);
+		lua_setfield(L, -2, "hd_fallbacks");
+		lua_pushinteger(L, (lua_Integer)hs.companions);
+		lua_setfield(L, -2, "hd_texts");
+		lua_pushnumber(L, hs.companion_mb);
+		lua_setfield(L, -2, "hd_text_mb");
+		lua_pushinteger(L, (lua_Integer)hs.pictures);
+		lua_setfield(L, -2, "hd_pictures");
+		lua_pushnumber(L, hs.picture_mb);
+		lua_setfield(L, -2, "hd_picture_mb");
+	}
 	return 1;
 }
 
@@ -586,6 +607,14 @@ int rq_debug_snapshot(struct rq_debug_view *out)
 		out->refresh = gi.refresh;
 		out->copied = gi.copied ? 1 : 0;
 		out->vsync = gi.vsync ? 1 : 0;
+	}
+	{
+		struct gfx_hd_stats hs;
+		gfx_hd_stats(&hs);
+		out->hd = hs.shown;
+		out->hd_ms = hs.pass_ms;
+		out->hd_texts = (int)hs.companions;
+		out->hd_text_mb = hs.companion_mb;
 	}
 	rq_ui_layers(out->screen, (int)sizeof out->screen, out->overlays,
 		RQ_DEBUG_OV, &out->nov);
@@ -732,7 +761,7 @@ void rq_debug_draw(void)
 	if (!v.stats)
 		return;
 	{
-		char lines[12][128];
+		char lines[14][128];
 		int nl = 0;
 		int x = sw - 372;
 		int yy = 8;
@@ -752,6 +781,9 @@ void rq_debug_draw(void)
 			snprintf(lines[nl++], sizeof lines[0], "%s", v.monitor);
 		if (v.copied)
 			snprintf(lines[nl++], sizeof lines[0], "Shown by %s, copied", v.shown_by);
+		if (v.hd)
+			snprintf(lines[nl++], sizeof lines[0], "HD %.2f ms, text %d (%.1f MB)", v.hd_ms,
+				 v.hd_texts, v.hd_text_mb);
 		snprintf(lines[nl++], sizeof lines[0], "%s", v.screen[0] ? v.screen : "other");
 		if (x < 8)
 			x = 8;

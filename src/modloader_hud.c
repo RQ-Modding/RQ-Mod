@@ -418,36 +418,48 @@ static void hud_make_ts(struct text_style *ts, float size, int r, int g, int b)
 }
 
 /* For rq.image.compose: the text as rq.hud.text draws it, read back from GL. */
-unsigned char *rq_hud_text_rgba(const char *utf8, float size, int r, int g, int b, int edge,
-				int bold, int *w, int *h, int *text_w)
+int rq_hud_text_texture(Texture *t, const char *utf8, float size, int r, int g, int b, int edge,
+			int bold, int *text_w)
 {
 	struct text_style ts;
-	Texture t;
 	char *sjis;
-	unsigned char *px;
 	GLboolean scissor;
+	int w, h;
 
 	sjis = utf2sjis(utf8 ? utf8 : "", 0);
 	if (!sjis)
-		return NULL;
+		return 0;
 	hud_make_ts(&ts, size, r, g, b);
 	if (!edge)
 		hud_no_edge(&ts);
 	if (bold)
 		hud_bold(&ts);
 	*text_w = (int)ceilf(gfx_size_text(&ts, sjis));
-	*w = *text_w + 8 < 32 ? 32 : *text_w + 8;
-	*h = (int)ts.size + 20;
+	w = *text_w + 8 < 32 ? 32 : *text_w + 8;
+	h = (int)ts.size + 20;
 	scissor = glIsEnabled(GL_SCISSOR_TEST);
 	if (scissor)
 		glDisable(GL_SCISSOR_TEST);
-	gfx_init_texture_rgba(&t, *w, *h, (SDL_Color){ 0, 0, 0, 0 });
-	gfx_render_text(&t, 0.0f, 0, sjis, &ts, false);
-	px = gfx_get_pixels(&t);
-	gfx_delete_texture(&t);
+	gfx_init_texture_rgba(t, w, h, (SDL_Color){ 0, 0, 0, 0 });
+	gfx_render_text(t, 0.0f, 0, sjis, &ts, false);
 	if (scissor)
 		glEnable(GL_SCISSOR_TEST);
 	free(sjis);
+	return 1;
+}
+
+unsigned char *rq_hud_text_rgba(const char *utf8, float size, int r, int g, int b, int edge,
+				int bold, int *w, int *h, int *text_w)
+{
+	Texture t;
+	unsigned char *px;
+
+	if (!rq_hud_text_texture(&t, utf8, size, r, g, b, edge, bold, text_w))
+		return NULL;
+	*w = t.w;
+	*h = t.h;
+	px = gfx_get_pixels(&t);
+	gfx_delete_texture(&t);
 	return px;
 }
 
@@ -2127,8 +2139,11 @@ void rq_hud_draw(void)
 			draw_part(white_tex(), 0, 0, 1, 1, c->x, c->y, c->w, c->h, c);
 		} else if (c->kind == HUD_CLIP) {
 			if (c->cg) {
+				int sx = c->x, sy = c->y, sw = c->w, sh = c->h;
+				/* HD mode: the clip in the HD frame's pixels. */
+				gfx_hd_rect(&sx, &sy, &sw, &sh);
 				glEnable(GL_SCISSOR_TEST);
-				glScissor(c->x, c->y, c->w, c->h);
+				glScissor(sx, sy, sw, sh);
 				clipped = 1;
 			} else if (clipped) {
 				glDisable(GL_SCISSOR_TEST);

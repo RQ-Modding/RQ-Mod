@@ -50,6 +50,8 @@ typedef struct shader {
 	GLuint vertex_pos;
 	GLuint vertex_uv;
 	void (*prepare)(struct gfx_render_job *, void *);
+	// HD mode: the location of hd_sample plus 1 (0: the program has none); see gfx_hd_*.
+	GLint hd_sample1;
 } Shader;
 
 enum gfx_shape {
@@ -153,9 +155,72 @@ struct gfx_window_info {
 	bool sharp_3d;                       // the setting
 	bool sharp_3d_shown;                 // the last frame showed the 3D at the window's size
 	int sharp_3d_w, sharp_3d_h;          // the 3D's picture then
+	bool hd;                             // HD mode's setting (with sharp_3d)
+	bool hd_shown;                       // the last frame showed the HD frame
+	int hd_w, hd_h;                      // the HD frame then
 };
 void gfx_window_info(struct gfx_window_info *info);
 bool gfx_set_window_size(int w, int h);
+
+/*
+ * RQ MOD (2.72.0): HD mode, the setting "Drawn at the Window's Size" at Everything (with the 3D at
+ * the window's size on). On a window larger than the game's picture the frame's scene is drawn a
+ * second time at the window's view size with the game's transform, each picture sampled at its
+ * place on the window (bicubic), the text from the font at twice its size; the game's picture
+ * (main_surface) is drawn first as before, for the game's copies, the shots and every rq.* call.
+ * The window shows the HD frame one pixel to one; while the view is not the game's picture (a
+ * transition) or the scene was drawn outside the frame (the screen's shake), the 1x frame.
+ */
+void gfx_set_hd(bool on);
+bool gfx_get_hd(void);
+// The setting on and the window larger than the game's picture: the HD pass is drawn.
+bool gfx_hd_active(void);
+// The setting on: text is drawn at 2x too (at any window size, so it is ready when the window grows).
+bool gfx_hd_text_on(void);
+struct gfx_hd_stats {
+	bool on, shown;
+	unsigned frames, swaps_hd, swaps_1x;  // HD frames drawn, swaps that showed it and the 1x frame
+	double pass_ms;                       // the second pass's CPU time, smoothed
+	unsigned companions;                  // textures with their text at 2x
+	double companion_mb;
+	unsigned pictures;                    // mods' pictures given at 2x, as companions
+	double picture_mb;
+	unsigned glyphs;                      // glyphs made at 2x, and their memory
+	double glyph_mb;
+	uint64_t texts, mirrors;              // texts drawn at 2x, drawings repeated into a companion
+};
+void gfx_hd_stats(struct gfx_hd_stats *st);
+// text.c: the glyphs made at 2x for HD mode, their memory, the times they were let go.
+void gfx_text_hd_stats(unsigned *glyphs, double *mb, unsigned *resets);
+// The HD frame's pass: begin binds it with its viewport, key the 3D view drawn at the window's size
+// this frame (or NULL).
+bool gfx_hd_begin(void *key);
+void gfx_hd_end(bool ok);
+bool gfx_hd_in_pass(void);
+// In the HD pass: the 3D view's picture at the window's scale for its sprite, or NULL.
+struct texture *gfx_hd_3d_texture(void *key);
+// In the HD pass: a rectangle of the game's pixels turned into the HD frame's (a scissor's); else
+// left as it is.
+void gfx_hd_rect(int *x, int *y, int *w, int *h);
+// HD mode wants the scene drawn again (its frame not at the window's size, or not the last scene).
+bool gfx_hd_wants_frame(void);
+// The HD frame when it holds the scene last drawn (else NULL), and a copy of it into dst.
+struct texture *gfx_hd_frame(void);
+bool gfx_hd_copy_frame(struct texture *dst);
+// A transition drawn at the window's size, shown while the view is not the game's picture (NULL:
+// none, the 1x view is shown).
+void gfx_hd_set_view(struct texture *t);
+// Text at a scale: the companion to draw a text into (NULL: none), its scale; a drawing from or into
+// a texture with one, drawn again into the destination's (draw.c); the companion the HD pass samples
+// in the place of t; the texel rectangles' scale while a companion is bound.
+struct texture *gfx_hd_text_begin(struct texture *dst, int *scale);
+void gfx_hd_text_end(struct texture *companion);
+bool gfx_hd_mirror_begin(struct texture *dst, struct texture *src, bool allowed,
+		struct texture **hd_dst, unsigned *hd_src, int *scale);
+void gfx_hd_mirror_end(bool mirrored);
+struct texture *gfx_hd_companion(struct texture *t);
+float gfx_hd_area_scale(void);
+void gfx_hd_set_area_scale(float s);
 
 void gfx_load_shader(struct shader *dst, const char *vertex_shader_path, const char *fragment_shader_path);
 GLuint gfx_load_shader_file(const char *path, GLenum type, const char *defines);

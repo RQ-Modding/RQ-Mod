@@ -105,6 +105,9 @@ static struct sprite_shader {
 static struct sact_sprite *mask_sprite;
 static int mask_value;
 static bool mask_drawing;
+// HD mode: the texture drawn is the sprite's at a larger scale (its 3D view at the window's size),
+// so the Chipmunk shader's area in texels is scaled too.
+static float area_sx = 1.f, area_sy = 1.f;
 
 void sprite_set_layer_mask(struct sact_sprite *sp, int value)
 {
@@ -148,8 +151,9 @@ static void prepare_chipmunk_shader(struct gfx_render_job *job, void *data)
 		r = (Rectangle) { 0, 0, sp->rect.w, sp->rect.h };
 	}
 
-	glUniform2f(s->bot_left, r.x, r.y);
-	glUniform2f(s->top_right, r.x + r.w, r.y + r.h);
+	float ax = area_sx * gfx_hd_area_scale(), ay = area_sy * gfx_hd_area_scale();
+	glUniform2f(s->bot_left, r.x * ax, r.y * ay);
+	glUniform2f(s->top_right, (r.x + r.w) * ax, (r.y + r.h) * ay);
 	set_layer_mask(s, sp);
 }
 
@@ -240,7 +244,20 @@ static void sprite_render(struct sprite *_sp)
 	}
 
 	mask_drawing = sp == mask_sprite;
-	_gfx_render_texture(&sprite_shader.s, &sp->texture, &r, sp);
+	/* HD mode: in the HD pass the 3D view's sprite shows its picture at the window's scale, drawn
+	 * over the sprite's own size. */
+	struct texture *hd3d = gfx_hd_in_pass() ? gfx_hd_3d_texture(sp) : NULL;
+	if (hd3d && sp->texture.w > 0 && sp->texture.h > 0) {
+		struct texture big = *hd3d;
+		big.w = sp->texture.w;
+		big.h = sp->texture.h;
+		area_sx = (float)hd3d->w / sp->texture.w;
+		area_sy = (float)hd3d->h / sp->texture.h;
+		_gfx_render_texture(&sprite_shader.s, &big, &r, sp);
+		area_sx = area_sy = 1.f;
+	} else {
+		_gfx_render_texture(&sprite_shader.s, &sp->texture, &r, sp);
+	}
 	mask_drawing = false;
 	if (sp->text.texture.handle) {
 		_gfx_render_texture(&sprite_shader.s, &sp->text.texture, &r, sp);

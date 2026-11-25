@@ -81,6 +81,11 @@ struct img {
 	int droppable;
 	size_t bytes;     /* of cg, counted in g_img_bytes while droppable */
 	unsigned long used;
+	/* 2.72.0: scale 2, a still picture given at twice its size: big is the file fitted to twice
+	 * the picture's size, cg its half; hash is cg's pixels' (see rq_image_big_for). */
+	int scale;
+	struct cg *big;
+	uint64_t hash;
 };
 
 enum layer_kind { LAYER_CG, LAYER_FILL, LAYER_TEXT };
@@ -158,6 +163,10 @@ static struct img *new_img(int id)
 /* Frees a kept copy and takes it off the budget. */
 static void drop_cg(struct img *m)
 {
+	if (m->big) {
+		cg_free(m->big);
+		m->big = NULL;
+	}
 	if (!m->cg)
 		return;
 	cg_free(m->cg);
@@ -355,6 +364,110 @@ static struct cg *new_cg(int w, int h)
 	c->metrics.alpha_pitch = 1;
 	c->pixels = xcalloc((size_t)w * h, 4);
 	return c;
+}
+
+/* ---- pictures at twice their size (2.72.0) ---- */
+
+/* A picture with an even width and height: c itself, or c on a canvas a pixel larger (see-through). */
+static struct cg *even_cg(struct cg *c)
+{
+	int w = c->metrics.w, h = c->metrics.h, y;
+	struct cg *d;
+	if (!(w & 1) && !(h & 1))
+		return c;
+	d = new_cg(w + (w & 1), h + (h & 1));
+	for (y = 0; y < h; y++)
+		memcpy((unsigned char *)d->pixels + (size_t)y * d->metrics.w * 4,
+		       (unsigned char *)c->pixels + (size_t)y * w * 4, (size_t)w * 4);
+	cg_free(c);
+	return d;
+}
+
+/* Half of an even picture: each pixel the 2 by 2 under it, its colour weighted by alpha (so no
+ * dark fringe where it is see-through). */
+static struct cg *halve(const struct cg *big)
+{
+	int w = big->metrics.w / 2, h = big->metrics.h / 2, x, y, c;
+	struct cg *d = new_cg(w, h);
+	const unsigned char *s = big->pixels;
+	unsigned char *o = d->pixels;
+	size_t pitch = (size_t)big->metrics.w * 4;
+
+	d->metrics.has_alpha = big->metrics.has_alpha;
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			const unsigned char *p[4] = { s + (size_t)y * 2 * pitch + (size_t)x * 8, NULL, NULL, NULL };
+			unsigned a = 0, sum[3] = { 0, 0, 0 };
+			int i;
+			p[1] = p[0] + 4;
+			p[2] = p[0] + pitch;
+			p[3] = p[2] + 4;
+			for (i = 0; i < 4; i++) {
+				a += p[i][3];
+				for (c = 0; c < 3; c++)
+					sum[c] += p[i][c] * p[i][3];
+			}
+			unsigned char *q = o + ((size_t)y * w + x) * 4;
+			for (c = 0; c < 3; c++)
+				q[c] = a ? (unsigned char)((sum[c] + a / 2) / a) : 0;
+			q[3] = (unsigned char)((a + 2) / 4);
+		}
+	}
+	return d;
+}
+
+static uint64_t px_hash(const void *p, size_t n)
+{
+	const unsigned char *b = p;
+	uint64_t h = 1469598103934665603ULL, v;
+	size_t i = 0;
+	for (; i + 8 <= n; i += 8) {
+		memcpy(&v, b + i, 8);
+		h ^= v;
+		h *= 1099511628211ULL;
+	}
+	for (; i < n; i++) {
+		h ^= b[i];
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
+/* The 1x pixels served for a picture at 2x, newest last: rq_image_big_for finds an upload's by
+ * its address and size, then makes sure by its hash (an address can be another's by then). */
+#define BIG_REG 256
+struct big_reg {
+	const void *px;
+	int w, h;
+	uint64_t hash;
+	int img;          /* a picture's number, or 0 */
+	int fbmp;         /* a Flash bitmap's g_fbmp index + 1, or 0 */
+};
+static struct big_reg g_big[BIG_REG];
+static unsigned g_big_next, g_big_n;
+
+/* Pixels at px served for a picture that has no 2x: an older entry of that address (freed and
+ * given again since) is no longer theirs. */
+static void big_forget(const void *px)
+{
+	unsigned i;
+	for (i = 0; i < g_big_n; i++) {
+		if (g_big[i].px == px)
+			g_big[i].px = NULL;
+	}
+}
+
+static void big_note(const void *px, int w, int h, uint64_t hash, int img, int fbmp)
+{
+	struct big_reg *e = &g_big[g_big_next++ % BIG_REG];
+	e->px = px;
+	e->w = w;
+	e->h = h;
+	e->hash = hash;
+	e->img = img;
+	e->fbmp = fbmp;
+	if (g_big_n < BIG_REG)
+		g_big_n++;
 }
 
 /* Straight alpha. a scales the source's alpha (0..255). */
@@ -1019,6 +1132,8 @@ static struct cg *decode(struct img *m)
 	    && (m->layers || file_kind(m->path) == KIND_STILL)) {
 		m->droppable = 1;
 		m->bytes = (size_t)cg->metrics.w * cg->metrics.h * 4;
+		if (m->big)
+			m->bytes += (size_t)m->big->metrics.w * m->big->metrics.h * 4;
 		g_img_bytes += m->bytes;
 	}
 	if (!g_decoding)
@@ -1070,6 +1185,13 @@ static struct cg *decode_now(struct img *m)
 			th = om.h;
 		}
 	}
+	if (m->scale == 2) {
+		/* The file at twice the picture's size, kept for HD mode; the picture is its half. */
+		m->big = even_cg(fit_cg(cg, tw > 0 ? tw * 2 : 0, th > 0 ? th * 2 : 0, m->fit));
+		m->cg = halve(m->big);
+		m->hash = px_hash(m->cg->pixels, (size_t)m->cg->metrics.w * m->cg->metrics.h * 4);
+		return m->cg;
+	}
 	m->cg = fit_cg(cg, tw, th, m->fit);
 	return m->cg;
 }
@@ -1101,6 +1223,10 @@ struct cg *rq_image_load(int id)
 	*cg = *src;
 	cg->pixels = xmalloc(bytes);
 	memcpy(cg->pixels, src->pixels, bytes);
+	if (m->big)
+		big_note(cg->pixels, cg->metrics.w, cg->metrics.h, m->hash, m->id, 0);
+	else if (g_big_n)
+		big_forget(cg->pixels);
 	return cg;
 }
 
@@ -1125,7 +1251,7 @@ void rq_image_redirect(int game_id, int custom_id)
 	if (!src || game_id <= 0 || game_id >= IMG_BASE)
 		return;
 	m = find_img(game_id);
-	if (m && m->replace && !strcmp(m->path, src->path) && m->fit == src->fit)
+	if (m && m->replace && !strcmp(m->path, src->path) && m->fit == src->fit && m->scale == src->scale)
 		return;
 	if (!m)
 		m = new_img(game_id);
@@ -1141,6 +1267,7 @@ void rq_image_redirect(int game_id, int custom_id)
 	m->err[0] = 0;
 	m->fps = src->fps;
 	m->real = src->real;
+	m->scale = src->scale;
 	snprintf(m->path, sizeof m->path, "%s", src->path);
 	if (file_kind(m->path) != KIND_STILL)
 		decode(m);
@@ -1173,6 +1300,7 @@ int rq_image_discord(void)
 #define FBMP_PIXELS (32u * 1024u * 1024u)
 
 static int parse_fit(lua_State *L, int opts, int def);
+static int opt_scale(lua_State *L, int opts);
 
 struct fbmp {
 	char base[256];  /* archive_basename of the file */
@@ -1180,6 +1308,8 @@ struct fbmp {
 	uint8_t *rgba;   /* fitted to w x h */
 	int used;        /* loads of the file that got it */
 	int mod_file;    /* for a mod's own file (add_flash, 2.63.0), not the game's */
+	uint8_t *big;    /* scale 2 (2.72.0): the picture fitted to 2w x 2h; rgba is its half */
+	uint64_t hash;   /* rgba's, with big */
 };
 
 static struct fbmp g_fbmp[FBMP_MAX];
@@ -1203,11 +1333,56 @@ static struct fbmp *fbmp_find(const char *base, int id)
 	return NULL;
 }
 
+/* A bitmap's pixels against FBMP_PIXELS: its 2x copy counts four times more. */
+static size_t fbmp_pixels(const struct fbmp *b)
+{
+	return (size_t)b->w * b->h * (b->big ? 5 : 1);
+}
+
 static void fbmp_remove(struct fbmp *b)
 {
-	g_fbmp_pixels -= (size_t)b->w * b->h;
+	g_fbmp_pixels -= fbmp_pixels(b);
 	free(b->rgba);
+	free(b->big);
 	*b = g_fbmp[--g_nfbmp];
+}
+
+bool rq_image_has_big(void)
+{
+	return g_big_n > 0;
+}
+
+/* See modloader.h: the 2x pixels are the picture's kept copy (read again if it was let go) or the
+ * Flash bitmap's, good until the next picture call. */
+const void *rq_image_big_for(const void *pxs, int w, int h)
+{
+	unsigned i;
+	int hashed = 0;
+	uint64_t hv = 0;
+
+	for (i = 0; i < g_big_n; i++) {
+		struct big_reg *e = &g_big[(g_big_next - 1 - i) % BIG_REG];
+		if (e->px != pxs || e->w != w || e->h != h)
+			continue;
+		if (!hashed) {
+			hv = px_hash(pxs, (size_t)w * h * 4);
+			hashed = 1;
+		}
+		if (hv != e->hash)
+			continue;
+		e->px = NULL;  /* one upload per copy */
+		if (e->img) {
+			struct img *m = find_img(e->img);
+			if (m && m->scale == 2 && decode(m) && m->big && m->hash == hv
+			    && m->big->metrics.w == w * 2 && m->big->metrics.h == h * 2)
+				return m->big->pixels;
+		} else if (e->fbmp > 0 && e->fbmp <= g_nfbmp) {
+			struct fbmp *b = &g_fbmp[e->fbmp - 1];
+			if (b->big && b->hash == hv && b->w == w && b->h == h)
+				return b->big;
+		}
+	}
+	return NULL;
 }
 
 /* The game's own file, read from the archive as parts_flash_load reads it; since 2.63.0, when
@@ -1269,6 +1444,10 @@ void rq_flash_swap(const char *name, struct swf *swf, int from_mod)
 			free(t->data);
 			t->data = xmalloc(bytes);
 			memcpy(t->data, b->rgba, bytes);
+			if (b->big)
+				big_note(t->data, b->w, b->h, b->hash, 0, (int)(b - g_fbmp) + 1);
+			else if (g_big_n)
+				big_forget(t->data);
 			b->used++;
 		}
 	}
@@ -1324,6 +1503,7 @@ int rq_lua_image_flash_bitmap(lua_State *L)
 
 	if (!lua_isnoneornil(L, 4) && !opts)
 		return luaL_error(L, "flash_bitmap opts must be a table");
+	int scale = opt_scale(L, opts);
 	if (strlen(file) > 200)
 		return luaL_error(L, "flash file name is too long");
 	rq_anim_full_name(file, full, sizeof full);
@@ -1361,24 +1541,33 @@ int rq_lua_image_flash_bitmap(lua_State *L)
 			cg_free(cg);
 		return luaL_error(L, "image '%s' cannot be decoded: %s", rel, why);
 	}
-	cg = fit_cg(cg, w, h, fit);
-	if (cg->metrics.w != w || cg->metrics.h != h) {
+	cg = fit_cg(cg, w * scale, h * scale, fit);
+	if (cg->metrics.w != w * scale || cg->metrics.h != h * scale) {
 		cg_free(cg);
-		return luaL_error(L, "image '%s' could not be fitted to %dx%d", rel, w, h);
+		return luaL_error(L, "image '%s' could not be fitted to %dx%d", rel, w * scale, h * scale);
+	}
+	struct cg *big = NULL;
+	if (scale == 2) {
+		big = cg;
+		cg = halve(big);
 	}
 
 	b = fbmp_find(base, id);
-	if (!b && g_nfbmp >= FBMP_MAX) {
+	if ((!b && g_nfbmp >= FBMP_MAX)
+	    || g_fbmp_pixels - (b ? fbmp_pixels(b) : 0) + (size_t)w * h * (big ? 5 : 1) > FBMP_PIXELS) {
+		int many = !b && g_nfbmp >= FBMP_MAX;
 		cg_free(cg);
-		return luaL_error(L, "too many Flash bitmaps replaced (max %d)", FBMP_MAX);
-	}
-	if (g_fbmp_pixels - (b ? (size_t)b->w * b->h : 0) + (size_t)w * h > FBMP_PIXELS) {
-		cg_free(cg);
+		if (big)
+			cg_free(big);
+		if (many)
+			return luaL_error(L, "too many Flash bitmaps replaced (max %d)", FBMP_MAX);
 		return luaL_error(L, "Flash bitmaps take too much memory (max %u pixels in all)", FBMP_PIXELS);
 	}
 	if (b) {
-		g_fbmp_pixels -= (size_t)b->w * b->h;
+		g_fbmp_pixels -= fbmp_pixels(b);
 		free(b->rgba);
+		free(b->big);
+		b->big = NULL;
 	} else {
 		b = &g_fbmp[g_nfbmp++];
 		memset(b, 0, sizeof *b);
@@ -1390,9 +1579,15 @@ int rq_lua_image_flash_bitmap(lua_State *L)
 	b->h = h;
 	b->rgba = xmalloc((size_t)w * h * 4);
 	memcpy(b->rgba, cg->pixels, (size_t)w * h * 4);
-	g_fbmp_pixels += (size_t)w * h;
+	if (big) {
+		b->big = xmalloc((size_t)w * h * 16);
+		memcpy(b->big, big->pixels, (size_t)w * h * 16);
+		b->hash = px_hash(b->rgba, (size_t)w * h * 4);
+		cg_free(big);
+	}
+	g_fbmp_pixels += fbmp_pixels(b);
 	cg_free(cg);
-	rq_log("image: %s bitmap %d (%dx%d) shows %s", file, id, w, h, rel);
+	rq_log("image: %s bitmap %d (%dx%d) shows %s%s", file, id, w, h, rel, b->big ? " at 2x" : "");
 	return 0;
 }
 
@@ -1475,6 +1670,22 @@ static int opt_int(lua_State *L, int opts, const char *key)
 	return v;
 }
 
+/* opts.scale: 1 (the default) or 2, a picture given at twice its size (2.72.0). */
+static int opt_scale(lua_State *L, int opts)
+{
+	int v = 1;
+	if (!opts || !lua_istable(L, opts))
+		return 1;
+	lua_getfield(L, opts, "scale");
+	if (!lua_isnil(L, -1)) {
+		if (!lua_isinteger(L, -1) || (lua_tointeger(L, -1) != 1 && lua_tointeger(L, -1) != 2))
+			luaL_error(L, "image scale must be 1 or 2");
+		v = (int)lua_tointeger(L, -1);
+	}
+	lua_pop(L, 1);
+	return v;
+}
+
 static struct img *slot_for(lua_State *L, int id)
 {
 	struct img *m = find_img(id);
@@ -1510,6 +1721,7 @@ static void set_path(struct img *m, const char *full)
  * call that raises an error leaves the slot as it was (2.25.0). */
 struct img_args {
 	int fit, w, h, keep_size;
+	int scale;        /* 2.72.0: 1, or 2 for a still picture given at twice its size */
 	double fps;       /* opts.fps and opts.clock, for a moving picture */
 	int real;
 	char path[RQ_PATH_MAX];
@@ -1545,7 +1757,10 @@ static void parse_args(lua_State *L, int opts, const char *rel, int def_fit, int
 		}
 		lua_pop(L, 1);
 	}
+	a->scale = opt_scale(L, opts);
 	resolve_file(L, rel, a->path, (int)sizeof a->path);
+	if (a->scale == 2 && file_kind(a->path) != KIND_STILL)
+		luaL_error(L, "image '%s': scale 2 takes a still picture, not a GIF or an animated WebP", rel);
 }
 
 static void apply_args(struct img *m, const struct img_args *a)
@@ -1556,6 +1771,7 @@ static void apply_args(struct img *m, const struct img_args *a)
 	m->keep_size = a->keep_size;
 	m->fps = a->fps;
 	m->real = a->real;
+	m->scale = a->scale;
 	set_path(m, a->path);
 }
 
@@ -1903,6 +2119,8 @@ int rq_lua_image_info(lua_State *L)
 	if (im) {
 		lua_pushboolean(L, im->replace);
 		lua_setfield(L, -2, "replaced");
+		lua_pushinteger(L, im->scale == 2 ? 2 : 1);
+		lua_setfield(L, -2, "scale");
 	}
 	if (asset_cg_get_metrics(id, &m)) {
 		lua_pushinteger(L, m.w);
@@ -1930,8 +2148,9 @@ int rq_lua_image_info(lua_State *L)
 	return 1;
 }
 
-/* Character fields: a number is a game CG, a string is a file in the mod folder.
- * Rewrites string values of face and portrait in the table at t into CG numbers. */
+/* Character fields: a number is a game CG, a string is a file in the mod folder, and since 2.72.0
+ * a table { path = file, scale = 2 } a file at twice the picture's size. Rewrites the strings and
+ * tables of face, portrait and icon in the table at t into CG numbers. */
 void rq_image_resolve_fields(lua_State *L, int t)
 {
 	/* Game sizes: face cards 196x232, standing pictures 1024x768, item icons 100x100. */
@@ -1948,6 +2167,21 @@ void rq_image_resolve_fields(lua_State *L, int t)
 			snprintf(key, sizeof key, "%.60s|%.60s", rq_lua_caller_mod(L) ? rq_lua_caller_mod(L) : "_", lua_tostring(L, -1));
 			id = add_image(L, key, lua_tostring(L, -1), 0, FIT_CONTAIN, dw[i], dh[i]);
 			lua_pop(L, 1);
+			lua_pushinteger(L, id);
+			lua_setfield(L, t, keys[i]);
+		} else if (lua_type(L, -1) == LUA_TTABLE) {
+			char key[140];
+			const char *path;
+			int id, opts = lua_gettop(L), scale;
+			lua_getfield(L, opts, "path");
+			if (lua_type(L, -1) != LUA_TSTRING)
+				luaL_error(L, "%s: a table needs path, a file in the mod's folder", keys[i]);
+			path = lua_tostring(L, -1);
+			scale = opt_scale(L, opts);
+			snprintf(key, sizeof key, "%.60s|%.60s%s", rq_lua_caller_mod(L) ? rq_lua_caller_mod(L) : "_",
+				 path, scale == 2 ? "|2x" : "");
+			id = add_image(L, key, path, opts, FIT_CONTAIN, dw[i], dh[i]);
+			lua_pop(L, 2);
 			lua_pushinteger(L, id);
 			lua_setfield(L, t, keys[i]);
 		} else {

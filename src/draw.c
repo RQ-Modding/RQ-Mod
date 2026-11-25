@@ -163,6 +163,15 @@ void gfx_draw_init(void)
 
 static void run_draw_shader(Shader *s, Texture *dst, Texture *src, mat4 mw_transform, mat4 wv_transform, struct copy_data *data)
 {
+	// HD mode: a drawing from or into a texture with text at a scale is drawn again into the
+	// destination's companion, its viewport at that scale (the transforms map into the viewport and
+	// the texture coordinates are normalized, so they stay). Hit tests only read.
+	Texture *hd_dst = NULL;
+	unsigned hd_src = 0;
+	int k = 1;
+	bool mirror = gfx_hd_mirror_begin(dst, src, s != &hitbox_shader.s && s != &hitbox_noblend_shader.s,
+		&hd_dst, &hd_src, &k);
+
 	GLuint fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, dst, data->vpx, data->vpy, data->vpw, data->vph);
 
 	struct gfx_render_job job = {
@@ -176,6 +185,15 @@ static void run_draw_shader(Shader *s, Texture *dst, Texture *src, mat4 mw_trans
 	gfx_render(&job);
 
 	gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+
+	if (mirror) {
+		fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, hd_dst, data->vpx * k, data->vpy * k,
+			data->vpw * k, data->vph * k);
+		job.texture = hd_src;
+		gfx_render(&job);
+		gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+	}
+	gfx_hd_mirror_end(mirror);
 }
 
 static void _run_copy_shader(Shader *s, Texture *dst, Texture *src, GLfloat src_w, GLfloat src_h, struct copy_data *data)

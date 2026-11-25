@@ -26,7 +26,7 @@ in vec2 tex_coord;
 out vec4 frag_color;
 
 void main() {
-	frag_color = texture(tex, tex_coord);
+	frag_color = hd_texture(tex, tex_coord);
 	if (layer_mask != 0)
 		frag_color.rgb = vec3(float(layer_mask - 1));
 	frag_color.rgb *= multiply_color;

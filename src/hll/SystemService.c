@@ -175,12 +175,20 @@ static void apply_scaling(void)
 	win32_ui_mark_scaling(window_settings.scaling_type);
 }
 
-/* RQ MOD (2.67.0): the 3D drawn at the window's size, on until the player turns it off. Kept in
- * WindowSetting.json only; the game's own .sav has no place for it. */
-static void apply_sharp_3d(int on)
+/* RQ MOD: what is drawn at the window's size: 0 nothing (the game's picture through the filter),
+ * 1 the 3D (2.67.0), 2 everything (HD mode, 2.72.0; the default). Kept in WindowSetting.json only,
+ * as "sharp_3d" and "hd" (a file without "hd" takes the default); the game's own .sav has no place
+ * for it. */
+static int sharp_mode(void)
 {
-	gfx_set_sharp_3d(on);
-	win32_ui_mark_sharp_3d(on);
+	return gfx_get_sharp_3d() ? (gfx_get_hd() ? 2 : 1) : 0;
+}
+
+static void apply_sharp_3d(int mode)
+{
+	gfx_set_sharp_3d(mode >= 1);
+	gfx_set_hd(mode >= 2);
+	win32_ui_mark_sharp_3d(mode);
 }
 
 static void save_window_settings_sav(void)
@@ -223,6 +231,7 @@ static void save_window_settings(void)
 	cJSON_AddItemToArray(opts, cJSON_CreateString("fsr"));
 	cJSON_AddItemToObject(root, "scaling_options", opts);
 	cJSON_AddBoolToObject(root, "sharp_3d", gfx_get_sharp_3d());
+	cJSON_AddBoolToObject(root, "hd", gfx_get_hd());
 	save_json("WindowSetting.json", root);
 	cJSON_Delete(root);
 	save_window_settings_sav();
@@ -266,10 +275,12 @@ static void load_window_settings(void)
 		}
 		if ((v = cJSON_GetObjectItem(root, "sharp_3d")) && cJSON_IsBool(v))
 			gfx_set_sharp_3d(cJSON_IsTrue(v));
+		if ((v = cJSON_GetObjectItem(root, "hd")) && cJSON_IsBool(v))
+			gfx_set_hd(cJSON_IsTrue(v));
 		cJSON_Delete(root);
 	}
 	apply_scaling();
-	apply_sharp_3d(gfx_get_sharp_3d());
+	apply_sharp_3d(sharp_mode());
 }
 
 static bool SystemService_SetWindowSetting(int type, int value)
@@ -529,16 +540,17 @@ int rq_get_scaling(void)
 	return window_settings.scaling_type;
 }
 
-/* The 3D at the window's size from the title bar's menu and Config's Other 2. */
-void rq_set_sharp_3d(int on)
+/* What is drawn at the window's size (0, 1 or 2, as apply_sharp_3d) from the title bar's menu and
+ * Config's Other 2. */
+void rq_set_sharp_3d(int mode)
 {
-	apply_sharp_3d(on != 0);
+	apply_sharp_3d(mode < 0 ? 0 : mode > 2 ? 2 : mode);
 	save_window_settings();
 }
 
 int rq_get_sharp_3d(void)
 {
-	return gfx_get_sharp_3d();
+	return sharp_mode();
 }
 
 static void SystemService_ModuleInit(void)

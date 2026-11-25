@@ -173,6 +173,59 @@ static struct {
 	int logged_w, logged_h;
 } sharp = { .on = true, .logged_scale = -1.f };
 
+/*
+ * HD mode (2.72.0; the setting "Drawn at the Window's Size" at Everything; see gfx_hd_* in gfx.h).
+ * On a window larger than the game's picture, the frame's scene is drawn a second time into
+ * hd.target at the window's view size: main_surface_fb holds it while hd.in_pass, as it holds the
+ * 2.67.0 layers, so a drawing into a texture in the middle of the scene comes back to it
+ * (gfx_reset_framebuffer). The fragment shaders loaded by gfx_load_shader take
+ * shaders/hd_sample.glsl, whose hd_texture samples a picture enlarged at its place: in the HD pass
+ * bicubic (Catmull-Rom) on colours weighted by their alpha, else as before.
+ */
+#define HD_TEXT_SCALE 2
+#define HD_PIC_CAP ((uint64_t)128 << 20)
+#define HD_COMP_CAP ((uint64_t)64 << 20)
+static struct {
+	bool on;                  // the setting (with sharp.on)
+	bool broken;
+	bool in_pass;
+	bool armed;               // hd.target holds the frame to show
+	bool shown;               // the last swap showed it
+	bool drew_3d;             // the pass drew the 3D view's picture at the window's scale
+	bool shown_3d;            // the last swap showed it so
+	struct texture target;    // GL_RGB8 as main_surface, so a blend reads a destination alpha of 1
+	struct texture *view;     // a transition drawn at the window's size, shown in the place of view
+	void *key;                // the 3D view drawn at the window's size this frame
+	// Counts: frames drawn, swaps of each, the current stretch of the 1x frame and the pass's time.
+	unsigned frames, swaps_hd, swaps_1x, stretch_swaps, stretches_logged;
+	uint64_t stretch_start, pass_start;
+	const char *stretch_reason;
+	double pass_ms;           // the second pass's CPU time, smoothed
+	char *snippet;
+	/*
+	 * Text at a scale: a texture text is drawn into gets a companion HD_TEXT_SCALE times its size,
+	 * the same text drawn into it from the font at that size, placed where the 1x layout puts each
+	 * glyph. A drawing from or into a texture with a companion (draw.c's copies, fills and blends)
+	 * is drawn again into the destination's companion; any other write drops it. The HD pass
+	 * samples the companion in the place of the texture.
+	 */
+	int depth;                // writes whose caller draws the companion itself
+	int force_sample;         // hd_sample for a companion's first enlargement, else -1
+	float area_scale;         // the bound companion's scale, for the shaders' texel rectangles
+	struct texture **comp;    // by GL handle
+	unsigned comp_n;
+	unsigned comp_live, comp_made, comp_refused, comp_full, drop_write, drop_upload, drop_delete, drop_off;
+	uint64_t comp_px, mirrors, text_runs;
+	/*
+	 * A mod's picture given at twice its size (rq.image's scale = 2): its texture's companion is
+	 * made from those pixels as it is uploaded, by their own count and cap.
+	 */
+	unsigned char *comp_pic;  // by GL handle: the companion is such a picture's
+	unsigned pic_live, pic_made, pic_full;
+	uint64_t pic_px;
+	uint64_t logged_sum, last_log;
+} hd = { .on = true, .force_sample = -1, .area_scale = 1.f };
+
 static GLchar *read_shader_file(const char *path)
 {
 	GLchar *source = SDL_LoadFile(path, NULL);
@@ -210,11 +263,28 @@ GLuint gfx_load_shader_file(const char *path, GLenum type, const char *defines)
 	return shader;
 }
 
+// HD mode: shaders/hd_sample.glsl, put before every fragment shader gfx_load_shader loads.
+static const char *hd_snippet(void)
+{
+	if (!hd.snippet) {
+		GLchar *s = SDL_LoadFile("shaders/hd_sample.glsl", NULL);
+		if (!s) {
+			char full_path[PATH_MAX];
+			snprintf(full_path, PATH_MAX, XSYS4_DATA_DIR "/%s", "shaders/hd_sample.glsl");
+			s = SDL_LoadFile(full_path, NULL);
+		}
+		if (!s)
+			ERROR("shaders/hd_sample.glsl not found");
+		hd.snippet = s;
+	}
+	return hd.snippet;
+}
+
 void gfx_load_shader(struct shader *dst, const char *vertex_shader_path, const char *fragment_shader_path)
 {
 	GLuint program = glCreateProgram();
 	GLuint vertex_shader = gfx_load_shader_file(vertex_shader_path, GL_VERTEX_SHADER, NULL);
-	GLuint fragment_shader = gfx_load_shader_file(fragment_shader_path, GL_FRAGMENT_SHADER, NULL);
+	GLuint fragment_shader = gfx_load_shader_file(fragment_shader_path, GL_FRAGMENT_SHADER, hd_snippet());
 
 	glAttachShader(program, vertex_shader);
 	glAttachShader(program, fragment_shader);
@@ -232,6 +302,7 @@ void gfx_load_shader(struct shader *dst, const char *vertex_shader_path, const c
 	dst->vertex_pos = glGetAttribLocation(program, "vertex_pos");
 	dst->vertex_uv = glGetAttribLocation(program, "vertex_uv");
 	dst->prepare = NULL;
+	dst->hd_sample1 = glGetUniformLocation(program, "hd_sample") + 1;
 }
 
 static void present_prepare_bicubic(struct gfx_render_job *job, void *data)
@@ -1093,6 +1164,7 @@ static void attach_main_surface(void)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, main_surface.handle, 0);
 	glViewport(0, 0, sdl.w, sdl.h);
 	sharp.in_pass = false;
+	hd.in_pass = false;
 }
 
 bool gfx_layer_pass(int pass)
@@ -1139,8 +1211,12 @@ void gfx_layer_cancel(void)
 
 void gfx_layer_scene_drawn(void)
 {
-	if (!sharp.in_pass)
+	if (!sharp.in_pass && !hd.in_pass)
 		sharp.armed = false;
+	// HD mode: a scene drawn outside the HD pass (the frame's own first one, which the HD pass
+	// follows, or the screen's shake) is shown as the 1x frame.
+	if (!hd.in_pass)
+		hd.armed = false;
 }
 
 void gfx_layer_finish(struct texture *x, Rectangle *rect)
@@ -1171,6 +1247,390 @@ void gfx_layer_finish(struct texture *x, Rectangle *rect)
 	}
 }
 
+/* HD mode; see `hd` at the top and gfx_hd_* in gfx.h. */
+
+static void hd_comp_drop(GLuint handle, unsigned *why);
+
+// On a window larger than the game's picture: nothing to gain at its size or below.
+static bool hd_wanted(void)
+{
+	return hd.on && sharp.on && !hd.broken && !sharp.broken && sdl.w > 0 && sdl.h > 0
+		&& (sdl.viewport.w > sdl.w || sdl.viewport.h > sdl.h);
+}
+
+bool gfx_hd_active(void)
+{
+	return hd_wanted();
+}
+
+// The text at 2x is drawn whenever the setting is on, at the game's size too: a text drawn before the
+// window grows is then sharp at once (a picture's text is drawn once and shown for long).
+static bool hd_text_wanted(void)
+{
+	return hd.on && sharp.on && !hd.broken && !sharp.broken;
+}
+
+bool gfx_hd_text_on(void)
+{
+	return hd_text_wanted();
+}
+
+void gfx_set_hd(bool on)
+{
+	if (hd.on != on)
+		rq_log("HD mode (everything at the window's size): %s", on ? "on" : "off");
+	hd.on = on;
+	if (!on) {
+		hd.armed = false;
+		// The companions are kept for nothing else: their memory back.
+		for (unsigned i = 0; i < hd.comp_n && hd.comp_live; i++)
+			hd_comp_drop(i, &hd.drop_off);
+	}
+}
+
+bool gfx_get_hd(void)
+{
+	return hd.on;
+}
+
+/* Text at a scale; see HD_TEXT_SCALE in `hd`. */
+
+static struct texture *hd_comp_get(GLuint handle)
+{
+	return handle < hd.comp_n ? hd.comp[handle] : NULL;
+}
+
+static void hd_comp_drop(GLuint handle, unsigned *why)
+{
+	struct texture *c = hd_comp_get(handle);
+	if (!c)
+		return;
+	hd.comp[handle] = NULL;
+	hd.comp_live--;
+	hd.comp_px -= (uint64_t)c->w * c->h;
+	if (hd.comp_pic[handle]) {
+		hd.comp_pic[handle] = 0;
+		hd.pic_live--;
+		hd.pic_px -= (uint64_t)c->w * c->h;
+	}
+	if (why)
+		(*why)++;
+	gfx_delete_texture(c);
+	free(c);
+}
+
+// Room in hd.comp and hd.comp_pic for a texture's handle.
+static void hd_comp_room(GLuint handle)
+{
+	if (handle < hd.comp_n)
+		return;
+	unsigned n = hd.comp_n ? hd.comp_n : 1024;
+	while (n <= handle)
+		n *= 2;
+	hd.comp = xrealloc(hd.comp, n * sizeof *hd.comp);
+	memset(hd.comp + hd.comp_n, 0, (n - hd.comp_n) * sizeof *hd.comp);
+	hd.comp_pic = xrealloc(hd.comp_pic, n);
+	memset(hd.comp_pic + hd.comp_n, 0, n - hd.comp_n);
+	hd.comp_n = n;
+}
+
+// The companion of t, its pixels t's enlarged; NULL for one too large or the main surface.
+static struct texture *hd_comp_make(struct texture *t)
+{
+	int k = HD_TEXT_SCALE;
+	if (!t->handle || t->handle == main_surface.handle || t->w <= 0 || t->h <= 0
+			|| t->w * k > max_texture_size || t->h * k > max_texture_size) {
+		hd.comp_refused++;
+		return NULL;
+	}
+	// Past HD_COMP_CAP the text of a new picture stays at 1x (the trial's screens held about 10 MB).
+	if ((hd.comp_px - hd.pic_px + (uint64_t)t->w * t->h * k * k) * 4 > HD_COMP_CAP) {
+		hd.comp_refused++;
+		if (!hd.comp_full++)
+			rq_log("HD mode: the text at 2x reached %u MB; a new picture's text stays at 1x",
+				(unsigned)(HD_COMP_CAP >> 20));
+		return NULL;
+	}
+	hd_comp_room(t->handle);
+	struct texture *c = xcalloc(1, sizeof *c);
+	hd.depth++;
+	gfx_init_texture_blank(c, t->w * k, t->h * k);
+	GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+	if (scissor)
+		glDisable(GL_SCISSOR_TEST);
+	GLuint fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, c, 0, 0, c->w, c->h);
+	mat4 wt = WORLD_TRANSFORM(t->w, t->h, 0, 0);
+	mat4 vt = WV_TRANSFORM(t->w, t->h);
+	struct gfx_render_job job = {
+		.shader = &default_shader,
+		.shape = GFX_RECTANGLE,
+		.texture = t->handle,
+		.world_transform = wt[0],
+		.view_transform = vt[0],
+		.data = t
+	};
+	// Bilinear by alpha: the pixels under the text, which a later blend reads, stay smooth.
+	hd.force_sample = 1;
+	glDisable(GL_BLEND);
+	gfx_render(&job);
+	glEnable(GL_BLEND);
+	hd.force_sample = -1;
+	gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+	if (scissor)
+		glEnable(GL_SCISSOR_TEST);
+	hd.depth--;
+	hd.comp[t->handle] = c;
+	hd.comp_live++;
+	hd.comp_made++;
+	hd.comp_px += (uint64_t)c->w * c->h;
+	return c;
+}
+
+// A mod's picture at 2x being uploaded into t (rq_image_big_for): t's companion from its pixels.
+// Past HD_PIC_CAP, or on a texture too large, the picture is drawn at 1x only.
+static void hd_attach_big(struct texture *t, const void *pixels)
+{
+	int k = HD_TEXT_SCALE;
+	if (!pixels || hd.depth || !hd_text_wanted() || !rq_image_has_big() || !t->handle)
+		return;
+	const void *big = rq_image_big_for(pixels, t->w, t->h);
+	if (!big || t->w * k > max_texture_size || t->h * k > max_texture_size)
+		return;
+	uint64_t px = (uint64_t)t->w * t->h * k * k;
+	hd_comp_drop(t->handle, NULL);
+	if ((hd.pic_px + px) * 4 > HD_PIC_CAP) {
+		if (!hd.pic_full++)
+			rq_log("HD mode: the pictures at 2x reached %u MB; a new one is drawn at 1x",
+				(unsigned)(HD_PIC_CAP >> 20));
+		return;
+	}
+	hd_comp_room(t->handle);
+	struct texture *c = xcalloc(1, sizeof *c);
+	hd.depth++;
+	gfx_init_texture_with_pixels(c, t->w * k, t->h * k, (void *)big);
+	hd.depth--;
+	glBindTexture(GL_TEXTURE_2D, t->handle);
+	hd.comp[t->handle] = c;
+	hd.comp_pic[t->handle] = 1;
+	hd.comp_live++;
+	hd.comp_px += px;
+	hd.pic_live++;
+	hd.pic_made++;
+	hd.pic_px += px;
+}
+
+struct texture *gfx_hd_text_begin(struct texture *dst, int *scale)
+{
+	if (!hd_text_wanted() || hd.depth || !dst)
+		return NULL;
+	struct texture *c = hd_comp_get(dst->handle);
+	if (!c && !(c = hd_comp_make(dst)))
+		return NULL;
+	hd.depth++;
+	hd.text_runs++;
+	*scale = HD_TEXT_SCALE;
+	return c;
+}
+
+void gfx_hd_text_end(struct texture *c)
+{
+	if (c)
+		hd.depth--;
+}
+
+bool gfx_hd_mirror_begin(struct texture *dst, struct texture *src, bool allowed,
+		struct texture **hd_dst, unsigned *hd_src, int *scale)
+{
+	if (!dst || !hd.comp_live || hd.depth || !hd_text_wanted())
+		return false;
+	struct texture *cd = hd_comp_get(dst->handle);
+	struct texture *cs = src ? hd_comp_get(src->handle) : NULL;
+	if ((!cd && !cs) || !allowed)
+		return false;
+	if (!cd && !(cd = hd_comp_make(dst)))
+		return false;
+	if (src && src->handle == dst->handle)
+		cs = cd;
+	*hd_dst = cd;
+	*hd_src = cs ? cs->handle : src ? src->handle : 0;
+	*scale = HD_TEXT_SCALE;
+	hd.depth++;
+	hd.mirrors++;
+	return true;
+}
+
+void gfx_hd_mirror_end(bool mirrored)
+{
+	if (mirrored)
+		hd.depth--;
+}
+
+struct texture *gfx_hd_companion(struct texture *t)
+{
+	return hd.in_pass && t ? hd_comp_get(t->handle) : NULL;
+}
+
+float gfx_hd_area_scale(void)
+{
+	return hd.area_scale;
+}
+
+void gfx_hd_set_area_scale(float s)
+{
+	hd.area_scale = s;
+}
+
+// Every ten seconds, when they changed.
+static void hd_comp_log(void)
+{
+	uint64_t now = SDL_GetTicks64();
+	if (now - hd.last_log < 10000)
+		return;
+	hd.last_log = now;
+	uint64_t sum = hd.comp_made + hd.comp_refused + hd.drop_write + hd.drop_upload + hd.drop_delete
+		+ hd.drop_off + hd.mirrors + hd.text_runs + hd.pic_made + hd.pic_full;
+	if (sum == hd.logged_sum)
+		return;
+	hd.logged_sum = sum;
+	unsigned glyphs, resets;
+	double glyph_mb;
+	gfx_text_hd_stats(&glyphs, &glyph_mb, &resets);
+	rq_log("HD mode: text at %dx: %u pictures (%.1f MB), %u made, %u refused (%u by memory); dropped "
+		"%u by a write, %u by an upload, %u deleted, %u by the setting; %llu drawings mirrored, %llu "
+		"texts drawn; %u glyphs (%.1f MB, let go %u times); mods' pictures at 2x: %u (%.1f MB), %u "
+		"made, %u at 1x by memory", HD_TEXT_SCALE, hd.comp_live - hd.pic_live,
+		(hd.comp_px - hd.pic_px) * 4 / 1048576.0, hd.comp_made, hd.comp_refused, hd.comp_full,
+		hd.drop_write, hd.drop_upload, hd.drop_delete, hd.drop_off, (unsigned long long)hd.mirrors,
+		(unsigned long long)hd.text_runs, glyphs, glyph_mb, resets, hd.pic_live,
+		hd.pic_px * 4 / 1048576.0, hd.pic_made, hd.pic_full);
+}
+
+void gfx_hd_stats(struct gfx_hd_stats *st)
+{
+	memset(st, 0, sizeof *st);
+	st->on = hd.on && sharp.on && !hd.broken && !sharp.broken;
+	st->shown = hd.shown;
+	st->frames = hd.frames;
+	st->swaps_hd = hd.swaps_hd;
+	st->swaps_1x = hd.swaps_1x;
+	st->pass_ms = hd.pass_ms;
+	st->companions = hd.comp_live - hd.pic_live;
+	st->companion_mb = (hd.comp_px - hd.pic_px) * 4 / 1048576.0;
+	st->pictures = hd.pic_live;
+	st->picture_mb = hd.pic_px * 4 / 1048576.0;
+	unsigned resets;
+	gfx_text_hd_stats(&st->glyphs, &st->glyph_mb, &resets);
+	st->texts = hd.text_runs;
+	st->mirrors = hd.mirrors;
+}
+
+bool gfx_hd_in_pass(void)
+{
+	return hd.in_pass;
+}
+
+static void hd_fail(const char *what)
+{
+	WARNING("HD mode: %s; the 1x frame is shown", what);
+	rq_log("HD mode: %s; the 1x frame is shown", what);
+	hd.broken = true;
+	hd.armed = false;
+}
+
+bool gfx_hd_begin(void *key)
+{
+	if (!hd_wanted())
+		return false;
+	int w = sdl.viewport.w, h = sdl.viewport.h;
+	if (w <= 0 || h <= 0 || w > max_texture_size || h > max_texture_size)
+		return false;
+	if (!hd.target.handle || hd.target.w != w || hd.target.h != h) {
+		if (!make_texture(&hd.target, w, h, GL_RGB8, GL_UNSIGNED_BYTE)) {
+			hd_fail("no picture at the window's size");
+			return false;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, main_surface_fb);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hd.target.handle, 0);
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		attach_main_surface();
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			hd_fail("its picture cannot be drawn into");
+			return false;
+		}
+		rq_log("HD mode: the frame at %dx%d (scale %.3f)", w, h, (float)w / sdl.w);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, main_surface_fb);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hd.target.handle, 0);
+	glViewport(0, 0, w, h);
+	hd.in_pass = true;
+	hd.key = key;
+	hd.drew_3d = false;
+	hd.pass_start = SDL_GetPerformanceCounter();
+	return true;
+}
+
+void gfx_hd_end(bool ok)
+{
+	attach_main_surface();
+	hd.armed = ok;
+	if (ok) {
+		double ms = (double)(SDL_GetPerformanceCounter() - hd.pass_start) * 1000.0
+			/ (double)SDL_GetPerformanceFrequency();
+		hd.pass_ms = hd.frames ? hd.pass_ms * 0.9 + ms * 0.1 : ms;
+		hd.frames++;
+	}
+}
+
+struct texture *gfx_hd_3d_texture(void *key)
+{
+	if (!hd.in_pass || !key || key != hd.key || !sharp.on || sharp.broken || !sharp.target.handle)
+		return NULL;
+	hd.drew_3d = true;
+	return &sharp.target;
+}
+
+// HD mode wants the scene drawn again: its frame is not the scene last drawn at the window's size.
+bool gfx_hd_wants_frame(void)
+{
+	return hd_wanted() && (!hd.armed || hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h);
+}
+
+// The HD frame when it holds the scene last drawn, at the window's view size; else NULL.
+struct texture *gfx_hd_frame(void)
+{
+	if (!hd_wanted() || !hd.armed || hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h)
+		return NULL;
+	return &hd.target;
+}
+
+bool gfx_hd_copy_frame(struct texture *dst)
+{
+	struct texture *f = gfx_hd_frame();
+	if (!f)
+		return false;
+	gfx_init_texture_blank(dst, f->w, f->h);
+	gfx_copy(dst, 0, 0, f, 0, 0, f->w, f->h);
+	return true;
+}
+
+void gfx_hd_set_view(struct texture *t)
+{
+	hd.view = t;
+}
+
+void gfx_hd_rect(int *x, int *y, int *w, int *h)
+{
+	if (!hd.in_pass || sdl.w <= 0 || sdl.h <= 0)
+		return;
+	float sx = (float)hd.target.w / sdl.w, sy = (float)hd.target.h / sdl.h;
+	int x0 = (int)floorf(*x * sx), y0 = (int)floorf(*y * sy);
+	int x1 = (int)ceilf((*x + *w) * sx), y1 = (int)ceilf((*y + *h) * sy);
+	*x = x0;
+	*y = y0;
+	*w = x1 - x0;
+	*h = y1 - y0;
+}
+
 void gfx_window_info(struct gfx_window_info *info)
 {
 	memset(info, 0, sizeof *info);
@@ -1184,10 +1644,17 @@ void gfx_window_info(struct gfx_window_info *info)
 	info->view_h = sdl.viewport.h;
 	info->fullscreen = gfx_is_fullscreen();
 	info->sharp_3d = sharp.on && !sharp.broken;
-	info->sharp_3d_shown = sharp.shown;
-	if (sharp.shown) {
+	// HD mode shows the 3D at the window's size inside its frame, not by 2.67.0's layers.
+	info->sharp_3d_shown = hd.shown ? hd.shown_3d : sharp.shown;
+	if (info->sharp_3d_shown) {
 		info->sharp_3d_w = sharp.target.w;
 		info->sharp_3d_h = sharp.target.h;
+	}
+	info->hd = info->sharp_3d && hd.on && !hd.broken;
+	info->hd_shown = hd.shown;
+	if (hd.shown) {
+		info->hd_w = hd.target.w;
+		info->hd_h = hd.target.h;
 	}
 }
 
@@ -1251,20 +1718,16 @@ int gfx_save_window(const char *path)
 	return r;
 }
 
-void gfx_swap(void)
-{
-	// A move to a monitor of another scale changes the drawable's pixels while the window keeps
-	// its size in points, which may send no size event.
-	int dw, dh;
-	SDL_GL_GetDrawableSize(sdl.window, &dw, &dh);
-	if (dw != drawable_w || dh != drawable_h)
-		gfx_update_screen_scale();
+static mat4 present_wv = MAT4(
+	2,  0, 0, -1,
+	0, -2, 0,  1,
+	0,  0, 1,  0,
+	0,  0, 0,  1);
 
-	static mat4 wv_transform = MAT4(
-		2,  0, 0, -1,
-		0, -2, 0,  1,
-		0,  0, 1,  0,
-		0,  0, 0,  1);
+// The 1x frame in the window: the game's picture, or the view set, through the filter chosen; the 3D
+// at the window's size when its layers are armed.
+static void present_1x(void)
+{
 	int type = scaling_type;
 	// FSR 1 (2.68.0) only enlarges; a smaller window, or FSR failing, is drawn with Lanczos.
 	if (type == GFX_SCALE_FSR && !fsr_usable(view->w, view->h))
@@ -1323,10 +1786,10 @@ void gfx_swap(void)
 	sharp.shown = ls != NULL;
 	if (ls && type == GFX_SCALE_FSR) {
 		draw_layered(ls, &fsr.up[0], &fsr.up[1], sharp.target.handle, GL_NEAREST, mw_transform[0],
-			wv_transform[0]);
+			present_wv[0]);
 	} else if (ls) {
 		draw_layered(ls, &sharp.layer[0], &sharp.layer[1], sharp.target.handle, mag, mw_transform[0],
-			wv_transform[0]);
+			present_wv[0]);
 	} else {
 		struct texture *shown = type == GFX_SCALE_FSR ? &fsr.up[0] : view;
 		struct gfx_render_job job = {
@@ -1334,10 +1797,107 @@ void gfx_swap(void)
 			.shape = GFX_RECTANGLE,
 			.texture = shown->handle,
 			.world_transform = mw_transform[0],
-			.view_transform = wv_transform[0],
+			.view_transform = present_wv[0],
 			.data = shown
 		};
 		gfx_render(&job);
+	}
+}
+
+// HD mode: why this swap does not show the HD frame, or NULL when it does.
+static const char *hd_not_shown_reason(void)
+{
+	if (view != &main_surface) {
+		if (hd.view && hd.view->handle && hd.view->w == sdl.viewport.w && hd.view->h == sdl.viewport.h)
+			return NULL;
+		return "a transition";
+	}
+	if (!hd.armed)
+		return hd.frames ? "the scene drawn outside the frame" : "no HD frame yet";
+	if (hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h)
+		return "the window's size changed";
+	return NULL;
+}
+
+// HD mode: the HD frame (or a transition drawn at the window's size) one pixel to one in the
+// window's view.
+static void present_hd(void)
+{
+	struct texture *t = view != &main_surface ? hd.view : &hd.target;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(sdl.viewport.x, sdl.viewport.y, sdl.viewport.w, sdl.viewport.h);
+	gfx_clear();
+	glBindTexture(GL_TEXTURE_2D, t->handle);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	struct gfx_render_job job = {
+		.shader = &default_shader,
+		.shape = GFX_RECTANGLE,
+		.texture = t->handle,
+		.world_transform = mw_transform[0],
+		.view_transform = present_wv[0],
+		.data = t
+	};
+	glDisable(GL_BLEND);
+	gfx_render(&job);
+	glEnable(GL_BLEND);
+}
+
+// HD mode: a stretch of the 1x frame is logged when it ends, with its reason, swaps and length (the
+// first 100; the counts go on in rq.debug.stats).
+static void hd_note_swap(bool shown, const char *reason)
+{
+	uint64_t now = SDL_GetTicks64();
+	if (shown) {
+		hd.swaps_hd++;
+		if (hd.stretch_swaps) {
+			if (hd.stretches_logged < 100) {
+				hd.stretches_logged++;
+				rq_log("HD mode: the 1x frame for %u swaps, %llu ms (%s); the HD frame again",
+					hd.stretch_swaps, (unsigned long long)(now - hd.stretch_start),
+					hd.stretch_reason);
+			}
+			hd.stretch_swaps = 0;
+		}
+	} else {
+		hd.swaps_1x++;
+		if (!hd.stretch_swaps || hd.stretch_reason != reason) {
+			if (hd.stretch_swaps && hd.stretches_logged < 100) {
+				hd.stretches_logged++;
+				rq_log("HD mode: the 1x frame for %u swaps, %llu ms (%s)", hd.stretch_swaps,
+					(unsigned long long)(now - hd.stretch_start), hd.stretch_reason);
+			}
+			hd.stretch_start = now;
+			hd.stretch_reason = reason;
+			hd.stretch_swaps = 0;
+		}
+		hd.stretch_swaps++;
+	}
+	hd.shown = shown;
+	hd.shown_3d = shown && hd.drew_3d;
+}
+
+void gfx_swap(void)
+{
+	// A move to a monitor of another scale changes the drawable's pixels while the window keeps
+	// its size in points, which may send no size event.
+	int dw, dh;
+	SDL_GL_GetDrawableSize(sdl.window, &dw, &dh);
+	if (dw != drawable_w || dh != drawable_h)
+		gfx_update_screen_scale();
+
+	// HD mode: its frame when it holds this update's scene, else the 1x frame (one test when off).
+	if (hd_wanted()) {
+		const char *not_hd = hd_not_shown_reason();
+		if (!not_hd)
+			present_hd();
+		else
+			present_1x();
+		hd_note_swap(!not_hd, not_hd);
+		hd_comp_log();
+	} else {
+		present_1x();
+		hd.shown = hd.shown_3d = false;
 	}
 #ifdef RQ_MODLOADER
 	rq_ui_before_swap();
@@ -1383,6 +1943,11 @@ void gfx_prepare_job(struct gfx_render_job *job)
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, job->texture);
 	glUniform1i(job->shader->texture, 0);
+	// HD mode: the pictures enlarged with bicubic in the HD pass only; everything else samples as
+	// before.
+	if (job->shader->hd_sample1)
+		glUniform1i(job->shader->hd_sample1 - 1, hd.force_sample >= 0 ? hd.force_sample
+			: hd.in_pass ? 2 : 0);
 
 	if (job->shader->prepare)
 		job->shader->prepare(job, job->data);
@@ -1447,15 +2012,20 @@ void _gfx_render_texture(struct shader *s, struct texture *t, Rectangle *r, void
 
 	mat4 world_transform = WORLD_TRANSFORM(t->w, t->h, r ? r->x : 0, r ? r->y : 0);
 
+	// HD mode: in the HD pass a texture's text at its scale, over the texture's own size.
+	struct texture *c = gfx_hd_companion(t);
 	struct gfx_render_job job = {
 		.shader = s,
 		.shape = GFX_RECTANGLE,
-		.texture = t->handle,
+		.texture = c ? c->handle : t->handle,
 		.world_transform = world_transform[0],
 		.view_transform = world_view_transform[0],
 		.data = data
 	};
+	if (c)
+		hd.area_scale = (float)c->w / t->w;
 	gfx_render(&job);
+	hd.area_scale = 1.f;
 }
 
 void gfx_render_texture(struct texture *t, Rectangle *r)
@@ -1487,15 +2057,21 @@ void gfx_render_quadrilateral_with(struct shader *s, struct texture *t, struct g
 	glBufferData(GL_ARRAY_BUFFER, sizeof(buf), buf, GL_DYNAMIC_DRAW);
 
 	mat4 world_transform = GLM_MAT4_IDENTITY_INIT;
+	// HD mode: the coordinates are normalized, so a companion takes them as they are; a shader's
+	// texel rectangle takes its scale (rq.sprite's).
+	struct texture *c = gfx_hd_companion(t);
 	struct gfx_render_job job = {
 		.shader = s,
 		.shape = GFX_QUADRILATERAL,
-		.texture = t->handle,
+		.texture = c ? c->handle : t->handle,
 		.world_transform = world_transform[0],
 		.view_transform = world_view_transform[0],
 		.data = data
 	};
+	if (c)
+		hd.area_scale = (float)c->w / t->w;
 	gfx_render(&job);
+	hd.area_scale = 1.f;
 }
 
 /*
@@ -1553,6 +2129,7 @@ static uint8_t tex_flags_get(GLuint handle)
 
 static void tex_destroy(GLuint handle)
 {
+	hd_comp_drop(handle, &hd.drop_delete);
 	if (blit_attached_tex == handle)
 		blit_attached_tex = 0;
 	tex_flags_set(handle, 0);
@@ -1606,6 +2183,7 @@ static bool tex_pool_put(struct texture *t)
 static void init_texture(struct texture *t, int w, int h)
 {
 	glGenTextures(1, &t->handle);
+	hd_comp_drop(t->handle, &hd.drop_upload);
 	tex_flags_set(t->handle, 0);
 	glBindTexture(GL_TEXTURE_2D, t->handle);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1627,6 +2205,7 @@ void gfx_init_texture_with_pixels(struct texture *t, int w, int h, void *pixels)
 		glBindTexture(GL_TEXTURE_2D, recycled);
 		if (pixels) {
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+			hd_attach_big(t, pixels);
 		} else {
 			// a new blank texture must not show the previous owner's pixels
 			GLuint fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, t, 0, 0, w, h);
@@ -1639,12 +2218,15 @@ void gfx_init_texture_with_pixels(struct texture *t, int w, int h, void *pixels)
 	init_texture(t, w, h);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 	tex_flags_set(t->handle, TEXF_RGBA);
+	hd_attach_big(t, pixels);
 }
 
 void gfx_update_texture_with_pixels(struct texture *t, void *pixels)
 {
+	hd_comp_drop(t->handle, &hd.drop_upload);
 	glBindTexture(GL_TEXTURE_2D, t->handle);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t->w, t->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	hd_attach_big(t, pixels);
 }
 
 void gfx_init_texture_with_cg(struct texture *t, struct cg *cg)
@@ -1722,6 +2304,7 @@ void gfx_copy_main_surface(struct texture *dst)
 
 void gfx_delete_texture(struct texture *t)
 {
+	hd_comp_drop(t->handle, &hd.drop_delete);
 	if (t->handle && !tex_pool_put(t))
 		tex_destroy(t->handle);
 	t->handle = 0;
@@ -1732,6 +2315,9 @@ GLuint gfx_set_framebuffer(GLenum target, Texture *t, int x, int y, int w, int h
 	if (!blit_fbo)
 		glGenFramebuffers(1, &blit_fbo);
 
+	// HD mode: a write the caller does not draw again into the companion drops it.
+	if (target == GL_DRAW_FRAMEBUFFER && !hd.depth && hd.comp_live)
+		hd_comp_drop(t->handle, &hd.drop_write);
 	glBindFramebuffer(target, blit_fbo);
 	if (blit_attached_tex != t->handle) {
 		glFramebufferTexture2D(target, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->handle, 0);
@@ -1751,7 +2337,11 @@ GLuint gfx_set_framebuffer(GLenum target, Texture *t, int x, int y, int w, int h
 void gfx_reset_framebuffer(GLenum target, possibly_unused GLuint fbo)
 {
 	glBindFramebuffer(target, main_surface_fb);
-	glViewport(0, 0, sdl.w, sdl.h);
+	// HD mode: back to the HD frame at its size, in the middle of its pass.
+	if (hd.in_pass)
+		glViewport(0, 0, hd.target.w, hd.target.h);
+	else
+		glViewport(0, 0, sdl.w, sdl.h);
 }
 
 SDL_Color gfx_get_pixel(Texture *t, int x, int y)

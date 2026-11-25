@@ -269,6 +269,20 @@ static void sact_draw_frame_sharp(void *key)
 	gfx_layer_finish(t, &r);
 }
 
+/* HD mode (2.72.0): the game's picture as before, then the same frame drawn again at the window's
+ * view size, the 3D view (key) shown at the window's scale there. */
+static void sact_draw_frame_hd(void *key)
+{
+	struct sact_sprite *sp = key;
+	if (sp && (!sp->sp.in_scene || !sp->plugin))
+		key = NULL;
+	sact_draw_frame();
+	if (gfx_hd_begin(key)) {
+		sact_draw_frame();
+		gfx_hd_end(true);
+	}
+}
+
 int sact_Update(void)
 {
 #ifdef RQ_PROFILE
@@ -302,6 +316,10 @@ int sact_Update(void)
 		rq_debug_tick();
 		if (rq_debug_wants_frame())
 			scene_is_dirty = true;
+		/* 2.72.0: HD mode draws again when its frame is not the window's (its size changed on a
+		 * still screen, or the scene was drawn without it). */
+		if (gfx_hd_wants_frame())
+			scene_is_dirty = true;
 	}
 #endif
 	void *sharp = gfx_sharp_3d_take();
@@ -309,7 +327,9 @@ int sact_Update(void)
 #ifdef RQ_MODLOADER
 		rq_sprite_frame_begin();
 #endif
-		if (sharp)
+		if (gfx_hd_active())
+			sact_draw_frame_hd(sharp);
+		else if (sharp)
 			sact_draw_frame_sharp(sharp);
 		else
 			sact_draw_frame();
@@ -340,6 +360,7 @@ int sact_Effect(int type, int time, possibly_unused int key)
 	if (!effect_init(type))
 		return 0;
 	scene_render();
+	scene_render_hd(NULL);
 
 	uint32_t t = SDL_GetTicks() - start;
 	while (t < time) {
@@ -1178,8 +1199,10 @@ int sact_TRANS_Begin(int type)
 int sact_TRANS_Update(float rate)
 {
 	sprite_call_plugins();
-	if (scene_is_dirty)
+	if (scene_is_dirty) {
 		scene_render();
+		scene_render_hd(NULL);
+	}
 	return effect_update(rate);
 }
 

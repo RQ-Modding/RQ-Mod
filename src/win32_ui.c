@@ -15,7 +15,7 @@
 
 #define RQ_FILTER_MENU_BASE 0xE100
 #define RQ_FILTER_COUNT 6
-#define RQ_SHARP_3D_MENU 0xE110
+#define RQ_SHARP_3D_MENU 0xE110  /* + 0 nothing, 1 the 3D, 2 everything at the window's size */
 
 /* A laptop with two GPUs runs a program on its faster one when the program asks (NVIDIA Optimus,
  * AMD switchable graphics); without these, such a laptop may draw the game on its slower GPU. */
@@ -35,10 +35,11 @@ void win32_ui_mark_scaling(int type)
 			   RQ_FILTER_MENU_BASE + type, MF_BYCOMMAND);
 }
 
-void win32_ui_mark_sharp_3d(int on)
+void win32_ui_mark_sharp_3d(int mode)
 {
-	if (filter_menu)
-		CheckMenuItem(filter_menu, RQ_SHARP_3D_MENU, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
+	if (filter_menu && mode >= 0 && mode <= 2)
+		CheckMenuRadioItem(filter_menu, RQ_SHARP_3D_MENU, RQ_SHARP_3D_MENU + 2, RQ_SHARP_3D_MENU + mode,
+				   MF_BYCOMMAND);
 }
 
 static void SDLCALL win_msg_hook(void *userdata, void *hWnd, unsigned int message,
@@ -52,8 +53,8 @@ static void SDLCALL win_msg_hook(void *userdata, void *hWnd, unsigned int messag
 	unsigned cmd = (unsigned)wParam;
 	if (cmd >= RQ_FILTER_MENU_BASE && cmd < RQ_FILTER_MENU_BASE + RQ_FILTER_COUNT)
 		rq_set_scaling((int)(cmd - RQ_FILTER_MENU_BASE));
-	else if (cmd == RQ_SHARP_3D_MENU)
-		rq_set_sharp_3d(!rq_get_sharp_3d());
+	else if (cmd >= RQ_SHARP_3D_MENU && cmd <= RQ_SHARP_3D_MENU + 2)
+		rq_set_sharp_3d((int)(cmd - RQ_SHARP_3D_MENU));
 }
 
 void win32_ui_init(SDL_Window *window)
@@ -78,8 +79,13 @@ void win32_ui_init(SDL_Window *window)
 				    L"Filter: xBRZ");
 			AppendMenuW(sys, MF_STRING, RQ_FILTER_MENU_BASE + 5,
 				    L"Filter: FSR 1 (AMD)");
-			AppendMenuW(sys, MF_STRING, RQ_SHARP_3D_MENU,
-				    L"3D at the window's size");
+			AppendMenuW(sys, MF_SEPARATOR, 0, NULL);
+			AppendMenuW(sys, MF_STRING, RQ_SHARP_3D_MENU + 0,
+				    L"Drawn at the window's size: nothing");
+			AppendMenuW(sys, MF_STRING, RQ_SHARP_3D_MENU + 1,
+				    L"Drawn at the window's size: 3D only");
+			AppendMenuW(sys, MF_STRING, RQ_SHARP_3D_MENU + 2,
+				    L"Drawn at the window's size: everything");
 			filter_menu = sys;
 			win32_ui_mark_scaling(rq_get_scaling());
 			win32_ui_mark_sharp_3d(rq_get_sharp_3d());
@@ -166,9 +172,9 @@ void win32_ui_mark_scaling(int type)
 	(void)type;
 }
 
-void win32_ui_mark_sharp_3d(int on)
+void win32_ui_mark_sharp_3d(int mode)
 {
-	(void)on;
+	(void)mode;
 }
 
 void win32_ui_monitor_adapter(SDL_Window *window, char *out, int n, int *main)
