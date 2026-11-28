@@ -577,13 +577,14 @@ function dungeon.place(kind, x, z, opts) end
 ---@class rq.MapObject
 ---@field x integer The cell, east, as in `rq.dungeon.grid`.
 ---@field z integer The cell, north.
----@field kind "chest"|"red-chest"|"warp"|"achievement"|"trap"|"event"|"spring"|"escape"|"enemy"|"gold"|"exp"|"custom"|"other" What it is.
+---@field kind "chest"|"red-chest"|"warp"|"achievement"|"trap"|"event"|"spring"|"escape"|"enemy"|"gold"|"exp"|"custom"|"stairs"|"other" What it is. `"stairs"` since 2.74.0.
 ---@field code integer The game's object code (`maptt`).
 ---@field number integer The game's number on it (`maptz`): a chest's fixed item (with `rq.loot.install` in place, as Loot Preview puts it, 10000 + the item instance rolled for the chest when it was placed), a map event's number, a warp's direction.
 ---@field rank? integer The game's third number (`maptv`): a chest's rank. nil on a `custom` object.
 ---@field id? string A `custom` object's id; nil when no loaded mod placed it or registered its id.
----@field look? string A `custom` object's look: a game look's name or a mod's look's id; "event" for a mod's look whose mod is not loaded, which is drawn so.
+---@field look? string A `custom` object's or stairs' look: a game look's name or a mod's look's id; "event" for a mod's look whose mod is not loaded, which is drawn so.
 ---@field keep? boolean A `custom` object comes back after each step.
+---@field to? rq.QuestStairsTo Stairs' way, for kind `"stairs"` (a quest map's `rq.QuestObject`): the area and where the party arrives there. A copy. Since 2.74.0.
 
 ---Lists the objects on the current map.
 ---
@@ -864,6 +865,46 @@ function dungeon.room(def) end
 ---Since: 2.74.0
 ---@return rq.RoomInfo[] rooms Copies, sorted by id.
 function dungeon.rooms() end
+
+---Where the party arrives in an area of a quest's map, for `rq.dungeon.go` and stairs: `"start"`,
+---the room's start; `"N"`, `"S"`, `"E"` or `"W"`, the cell beside that exit's warp, facing into the
+---room, as when the party comes in by it (the area must have the exit); or a cell
+---`{ x, z, face }` as `rq.dungeon.grid` counts cells (`{ 19, 25 }` works too), `face` "north",
+---"east", "south" or "west" (default "south"). The cell is taken once the area is loaded, when it
+---is free floor there (on the room's walk mesh, with no object on it); otherwise the party stays on
+---the start and the log says why.
+---@alias rq.QuestArrival "start"|"N"|"S"|"E"|"W"|{x: integer, z: integer, face?: "north"|"east"|"south"|"west"}
+
+---Moves the party to an area of the quest's map, as an exit does.
+---
+---The game's own steps of a warp: its jingle, the area registered (set up as at any entry, its
+---`setup` and `rq.dungeon.on_area` run), the party on its arrival, the map shown, then the party's
+---lines after new areas. It is for a door, a lever, a trapdoor or a portal of the mod's own: the
+---area may be anywhere on the map, also one no exit leads to (`rq.QuestArea.go`).
+---
+---Called from an object's function (`rq.dungeon.on_object`, a quest object's `run`), the party moves
+---once the function returns and its object is put back, unless the function's result ends the
+---quest. Called while the party walks the map (from a job: `rq.after`, `rq.spawn`), the map hands
+---over at its next frame with no input, as for a touch or a fight, and the party moves then. One
+---move waits at a time. Another area entered first (a warp, stairs) drops it, with a line in the
+---log. A warp closed by `rq.quests.set_run`'s `no_warp` does not stop it.
+---
+---Raises an error outside the map of a quest `rq.quests.define` made, or when the party neither walks
+---the map nor is in an object's function (a fight, a scene, a menu); for an area the map does not
+---have, an arrival by an exit the area lacks, an arrival that is not one, an unknown field, or when
+---a move waits already.
+---
+---Since: 2.74.0
+---
+---```lua
+---rq.dungeon.on_object("mymod:trapdoor", function(ctx)
+---  rq.ui.notice("The floor gives way!")
+---  rq.dungeon.go(12, { at = { x = 24, z = 30, face = "north" } })
+---end)
+---```
+---@param area integer The area, 1 to 16, of the quest's map.
+---@param opts? {at?: rq.QuestArrival} `at`: where the party arrives. Default "start".
+function dungeon.go(area, opts) end
 
 ---What `rq.dungeon.figure` and `rq.chara.figure` take.
 ---@class rq.FigureDef
@@ -8507,7 +8548,7 @@ function quests.on_take(fn) end
 ---@class rq.QuestMapShape
 ---@field start integer The area the party enters first.
 ---@field tileset? integer The map's tileset (`rq.ids.map_kind`); nil when each area gives its own.
----@field areas table<integer, {exits: string, room?: integer, fixed?: integer, tileset: integer}> The areas by number, 1 to 16: the exits as letters in the order N, S, E, W; the stock room or the fixed map asked for (both nil for the game's draw); the area's tileset.
+---@field areas table<integer, {exits: string, room?: integer|string, fixed?: integer, tileset: integer, links?: table<"N"|"S"|"E"|"W", rq.QuestLink>, go?: boolean}> The areas by number, 1 to 16: the exits as letters in the order N, S, E, W; the stock room, the mod's room or the fixed map asked for (all nil for the game's draw); the area's tileset; its links, each with its `at` (since 2.74.0); `go` true for an area only `rq.dungeon.go` reaches (since 2.74.0).
 
 ---Returns a quest's data, as the quest list shows it.
 ---
@@ -8609,6 +8650,10 @@ function quests.edit(no, patch) end
 ---south 4 above, east 1 above, west 1 below. Each area is a room of the tileset: drawn by the game from
 ---the area's exits (`room` left out), one of the tileset's stock rooms by number, or one of the game's
 ---fixed maps. The settings from `tileset` to `groups` are the map's, and an area may give its own.
+---Since 2.74.0 an exit may lead to any area of the map instead (`rq.QuestArea.links`, also off the
+---grid's edge), and stairs (`rq.QuestObject`'s kind `"stairs"`) and `rq.dungeon.go` move the party to
+---any area. The area map shows each area found; it draws a passage only between neighbours on the
+---grid joined by plain exits, so a link, stairs and a move draw none.
 ---@class rq.QuestMap
 ---@field tileset? integer The tileset, a map kind (`rq.ids.map_kind`): the rooms' look, the fight background and the map music. The game's stock rooms are in 13 of them: Cave 1, Forest 2, Building 3, Snow 4, Castle 5, Field 6, Mountain 7, Water Cave 9, Burning Forest 10, Waterside 13, Malgrid 14, Malgrid X 20 and Malgrid X Deep 21; the others serve an area on a fixed map. Needed here or in each area.
 ---@field name? string The name on the map panel, up to 40 characters (about 15 fit). Default "".
@@ -8621,7 +8666,7 @@ function quests.edit(no, patch) end
 ---@field bonuses? {feats?: integer, enemies?: integer, level_ups?: integer} The quest bonuses' goals, 0 to 99 (0 or left out: no such bonus): the achievements found, the placed enemies beaten, the levels gained (`rq.QuestBonus`).
 ---@field start? integer The area the party enters first, at the room's start. Default: the lowest area.
 ---@field chatter? boolean false holds back the game's party lines after new areas (a member's remark, a special event). Default true: they come as in the game's quests, but never on the Building, Snow, Water Cave, Burning Forest, Tower and Waterside tilesets.
----@field areas table<integer, rq.QuestArea> The areas by number, 1 to 16. Each exit leads to an area of the map that has the way back, and every area can be reached from `start`.
+---@field areas table<integer, rq.QuestArea> The areas by number, 1 to 16. Each exit leads to an area of the map that has the way back (a plain exit to the neighbour's plain exit, a link to a link back unless it arrives at the start), stairs to an area of the map, and every area can be reached from `start` through exits, links and stairs, or is one only `rq.dungeon.go` reaches (`go`).
 
 ---An area of a mod's quest's map, in `rq.QuestMap.areas`.
 ---
@@ -8631,6 +8676,8 @@ function quests.edit(no, patch) end
 ---204 and 302 have 20, 301 has 18, and 401 to 409 have 24 or 25; each other one wide spot.
 ---@class rq.QuestArea
 ---@field exits? string The exits, as letters among N, S, E and W, such as "ES". Default none.
+---@field links? table<"N"|"S"|"E"|"W", rq.QuestLink> Exits that lead to another area than the grid's neighbour, by the exit's letter: `{ E = { area = 11, at = "N" } }`. Each is one of `exits`, also one on the grid's edge (area 4's east exit), where a plain exit has no neighbour. A link that arrives by an exit needs the link back on that exit (area 11's `{ N = { area = 6, at = "E" } }`), as a plain exit needs the neighbour's plain exit; one that arrives on the start needs none. The area map draws no passage for a link. Since 2.74.0.
+---@field go? boolean true for an area no exit, link or stairs reach from `start`, which only `rq.dungeon.go` reaches: the map's check takes it, and the areas reached from it. Default false. Since 2.74.0.
 ---@field room? integer|string A stock room of the tileset: 1 and 2 (east-west corridors), 101 and 102 (north-south rooms), 201 to 204, 301 and 302, or 401 to 409 (the Malgrid tilesets only); or the id of a mod's room (`rq.dungeon.room`), whose exits must hold the area's and whose spots and wide spots hold its objects, the tileset giving the rest (the music, the fight background, the groups). Left out, the game draws one from the exits, as for its own quests. Every stock room has the cells of the four exits, so any exits fit any room. An area whose save holds a mod's room no mod makes now is loaded anew, as at its first entry (`rq.dungeon.room`).
 ---@field fixed? integer One of the game's fixed maps, by the number its quests load it with (11 to 328), in place of a stock room: its own look and layout. The area's exits must be among the fixed map's. Not with `room`.
 ---@field enemies? integer Placed enemies, 0 to 25, on spots the game draws: each a fight of the area's groups.
@@ -8649,13 +8696,24 @@ function quests.edit(no, patch) end
 
 ---An object of a mod's quest's area, in `rq.QuestArea.objects`.
 ---@class rq.QuestObject
----@field kind "chest"|"red-chest"|"enemy"|"trap"|"achievement"|"spring"|"escape"|"gold"|"exp"|"custom" One of the game's objects, as `rq.dungeon.place` places it, or `"custom"`, an object of the mod's own with a function.
+---@field kind "chest"|"red-chest"|"enemy"|"trap"|"achievement"|"spring"|"escape"|"gold"|"exp"|"custom"|"stairs" One of the game's objects, as `rq.dungeon.place` places it; `"custom"`, an object of the mod's own with a function; or `"stairs"` (since 2.74.0), a way to an area of the map (`to`), touched as an exit is: the party moves there as `rq.dungeon.go` moves it. Stairs stay on their cell, and `rq.dungeon.objects` lists them with their `to`.
 ---@field spot? "any"|"wide"|{x: integer, z: integer} Where: a free spot of the room (the default); its wide spot, in the open middle of a large room, for a boss or a treasure; or a cell, as `rq.dungeon.grid` counts them (`{ 25, 25 }` or `{ x = 25, z = 25 }`), on the room's walk mesh. A cell that is not free floor in the room drawn (off the walk mesh, or with an object on it) gives a free spot, with a line in the log.
 ---@field item? integer|string A chest's item: a number, or a mod's item id (`rq.item.define`). Default: the map's `loot`. It may come out unidentified, as any chest's item (the game identifies a set item 1 time in 3, more with a member's skill), and then the appraisal at the end keeps it only when the player pays for it.
 ---@field id? string A custom object's id, 1 to 64 bytes.
----@field look? string A custom object's look, one of `rq.dungeon.looks()` (a mod's own look made before the quest is defined, `rq.dungeon.look`). Default "event".
+---@field look? string A custom object's or stairs' look, one of `rq.dungeon.looks()` (a mod's own look made before the quest is defined, `rq.dungeon.look`). Default "event", for stairs "warp".
+---@field to? rq.QuestStairsTo Stairs' way: the area and where the party arrives there. Needed for stairs, only for them. Since 2.74.0.
 ---@field keep? boolean A custom object stays on its cell after each step, as `rq.dungeon.place`'s `keep`.
 ---@field run? fun(ctx: rq.ObjectCtx): ("clear"|"fail"|"abandon"|"escape"|integer|nil) A custom object's function, registered as `rq.dungeon.on_object` registers one: nil goes on, a result ends the quest.
+
+---A link on an exit of a mod's quest's area (`rq.QuestArea.links`). Since 2.74.0.
+---@class rq.QuestLink
+---@field area integer The area the exit leads to, 1 to 16, one of the map's.
+---@field at? "start"|"N"|"S"|"E"|"W" Where the party arrives: by one of that area's exits (on the cell beside it, facing in, as through the game's exits) or on its start. Default: the exit opposite the one taken (an `E` link arrives by `"W"`).
+
+---Where stairs lead (`rq.QuestObject.to`, `rq.MapObject.to`). Since 2.74.0.
+---@class rq.QuestStairsTo
+---@field area integer The area, 1 to 16, one of the map's.
+---@field at? rq.QuestArrival Where the party arrives there. Default "start".
 
 ---What an area's `setup` gets (`rq.QuestArea.setup`).
 ---@class rq.QuestAreaCtx

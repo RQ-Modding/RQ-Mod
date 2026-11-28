@@ -942,7 +942,10 @@ function quests.define(def)
   local mod = mod_id()
   local old = defs[id]
   if old and old.mod ~= mod then error("rq.quests.define: " .. id .. " is defined by " .. old.mod, 2) end
-  if map then map_objects(map, mod) end
+  if map then
+    why = map_objects(map, mod, id)
+    if why then error("rq.quests.define: " .. id .. ": map" .. why, 2) end
+  end
   local raw = { name = def.name, place = def.place or "", special = "", difficulty = def.difficulty or 0,
     desc = {}, conds = {} }
   local text = lines_of(def.text)
@@ -1199,6 +1202,10 @@ end
 
 local known = {}   -- number -> id
 local on_obj = {}  -- id -> { fn, mod }
+-- A quest map's links, stairs and rq.dungeon.go (2.74.0), filled in the map's section at the end
+-- of the file: object is true while a mod's object's function runs, want the move asked for,
+-- stairs each stairs' id to its target.
+local ways = { stairs = {} }
 
 local function check_id(id, name)
   if type(id) ~= "string" or id == "" or #id > 64 then
@@ -1724,6 +1731,8 @@ function dungeon.objects()
       if tt == CUSTOM_CODE and is_custom(tz) then
         o.kind, o.id, o.rank = "custom", known[tz], nil
         o.look, o.keep = look_name(tv % KEEP), tv >= KEEP
+        local to = o.id and ways.stairs[o.id]
+        if to then o.kind, o.id, o.keep, o.to = "stairs", nil, nil, ways.copy_to(to) end
       end
       out[#out + 1] = o
     end
@@ -1813,7 +1822,9 @@ local function run_object(n, xx, yy, tv)
   local ctx = { id = id, x = xx - 1, z = MAP - yy, quest = quest_now(), area = gint("◆ＢＭＡＰ"),
     look = look, keep = tv >= KEEP }
   function ctx.remove() ctx.keep = false end
+  ways.object = true
   local ok, r = pcall(h.fn, ctx)
+  ways.object = false
   if not ok then
     logf("rq.dungeon.on_object (%s) %s: %s", h.mod, id, tostring(r))
     r = nil
@@ -1843,6 +1854,8 @@ hook("イベント処理", { before = function(h)
   call("ＭＤ消し", xx, yy)
   h.skip, h.result = true, tz
   pending = { no = tz, result = run_object(tz, xx, yy, tv) }
+  -- 2.74.0: stairs, or rq.dungeon.go from the function, after the object is put back
+  if ways.want then pending.result = ways.after_object(pending.result) end
 end })
 
 hook("クエスト処理", { before = function(h)
@@ -2062,8 +2075,9 @@ local MAP_FIELD = { tileset = true, name = true, gold = true, loot = true, music
   traps = true, groups = true, bonuses = true, start = true, chatter = true, areas = true }
 local AREA_FIELD = { exits = true, room = true, fixed = true, enemies = true, chests = true, traps = true,
   feats = true, objects = true, setup = true, tileset = true, name = true, gold = true, loot = true,
-  music = true, background = true, groups = true }
-local OBJ_FIELD = { kind = true, spot = true, item = true, id = true, look = true, keep = true, run = true }
+  music = true, background = true, groups = true, links = true, go = true }
+local OBJ_FIELD = { kind = true, spot = true, item = true, id = true, look = true, keep = true, run = true,
+  to = true }
 local BONUS_NAME = { feats = true, enemies = true, level_ups = true }
 local SAVE_MOD, SAVE_KEY = "rq:loader", "quest_maps"
 
@@ -2105,10 +2119,11 @@ local function check_object(o, at)
   for k in pairs(o) do
     if not OBJ_FIELD[k] then return at .. " has no field " .. tostring(k) end
   end
-  local custom = o.kind == "custom"
-  if not custom and not PLACE[o.kind] then
-    return at .. ".kind must be chest, red-chest, enemy, trap, achievement, spring, escape, gold, exp or custom"
+  local custom, stairs = o.kind == "custom", o.kind == "stairs"
+  if not custom and not stairs and not PLACE[o.kind] then
+    return at .. ".kind must be chest, red-chest, enemy, trap, achievement, spring, escape, gold, exp, custom or stairs"
   end
+  if o.to ~= nil and not stairs then return at .. ".to is for stairs" end
   local s = o.spot
   if s ~= nil and s ~= "any" and s ~= "wide" then
     local x, z = type(s) == "table" and (s.x or s[1]), type(s) == "table" and (s.z or s[2])
@@ -2122,7 +2137,15 @@ local function check_object(o, at)
       return at .. ".item must be an item number or a mod's item id"
     end
   end
-  if custom then
+  if stairs then
+    -- 2.74.0: a way to another area of the map, touched as an exit is
+    if o.look ~= nil and not LOOKS[o.look] then return at .. ".look: no look " .. tostring(o.look) .. " (rq.dungeon.looks())" end
+    for _, k in ipairs({ "id", "keep", "run" }) do
+      if o[k] ~= nil then return at .. "." .. k .. " is for a custom object (stairs always stay)" end
+    end
+    local _, why = ways.check_to(o.to, at .. ".to")
+    if why then return why end
+  elseif custom then
     if type(o.id) ~= "string" or o.id == "" or #o.id > 64 then return at .. ".id must be a text of 1 to 64 bytes" end
     if o.look ~= nil and not LOOKS[o.look] then return at .. ".look: no look " .. tostring(o.look) .. " (rq.dungeon.looks())" end
     if o.keep ~= nil and type(o.keep) ~= "boolean" then return at .. ".keep must be true or false" end
@@ -2166,8 +2189,14 @@ local function area_objects(ar, at, spots, wide)
       local s = o.spot
       local cell = type(s) == "table" and { x = s.x or s[1], z = s.z or s[2] } or nil
       if s == "wide" then at_wide = at_wide + 1 elseif not cell then at_any = at_any + 1 end
-      objs[i] = { kind = o.kind, spot = cell or s or "any", item = o.item, id = o.id, look = o.look or "event",
-        keep = o.keep == true, run = o.run }
+      if o.kind == "stairs" then
+        -- its id comes from the quest's (map_objects); it always stays
+        objs[i] = { kind = "stairs", spot = cell or s or "any", look = o.look or "warp", keep = true,
+          to = ways.check_to(o.to, "") }
+      else
+        objs[i] = { kind = o.kind, spot = cell or s or "any", item = o.item, id = o.id, look = o.look or "event",
+          keep = o.keep == true, run = o.run }
+      end
     end
   end
   if counted + at_any > spots then
@@ -2247,13 +2276,17 @@ local function norm_area(m, a, ar)
   objs, why = area_objects(ar, at, spots, wide)
   if not objs then return nil, why end
   if ar.setup ~= nil and type(ar.setup) ~= "function" then return nil, at .. ".setup must be a function" end
+  local links
+  links, why = ways.norm_links(ar.links, e, at)
+  if why then return nil, why end
+  if ar.go ~= nil and type(ar.go) ~= "boolean" then return nil, at .. ".go must be true or false" end
   local groups = ar.groups or m.groups
   if not groups then return nil, at .. ": no groups (the map's groups, or the area's)" end
   local copy_groups = {}
   for i, v in ipairs(groups) do copy_groups[i] = v end
   local loot = ar.loot or m.loot
   return {
-    exits = exits_of(e), room = ar.room, fixed = ar.fixed,
+    exits = exits_of(e), room = ar.room, fixed = ar.fixed, links = links, go = ar.go == true,
     enemies = ar.enemies or 0, chests = ar.chests or 0, traps = ar.traps or 0, feats = ar.feats or 0,
     objects = objs, setup = ar.setup,
     tileset = tileset, name = ar.name or m.name or "", gold = ar.gold or m.gold or GOLD_DEFAULT,
@@ -2263,39 +2296,70 @@ local function norm_area(m, a, ar)
   }
 end
 
--- Each exit leads to an area of the map that has the way back, and every area can be reached from
--- the start; nil or why not.
+-- Each exit leads to an area of the map that has the way back (a plain exit to its neighbour's
+-- plain exit, a link to a link back, 2.74.0), stairs to an area of the map, and every area can be
+-- reached from the start (or from an area rq.dungeon.go reaches, go = true); nil or why not.
 local function check_ways(areas, start)
   for a, ar in pairs(areas) do
     for l in ar.exits:gmatch(".") do
-      local col = (a - 1) % 4 + 1
-      local to = a + STEP[l]
-      if to < 1 or to > GRID or (l == "E" and col == 4) or (l == "W" and col == 1) then
-        return string.format(".areas[%d].exits: %s leads off the 4 by 4 grid", a, l)
+      local link = ar.links and ar.links[l]
+      if link then
+        local why = ways.check_link(areas, a, l, link)
+        if why then return why end
+      else
+        local col = (a - 1) % 4 + 1
+        local to = a + STEP[l]
+        if to < 1 or to > GRID or (l == "E" and col == 4) or (l == "W" and col == 1) then
+          return string.format(".areas[%d].exits: %s leads off the 4 by 4 grid (an exit there takes a link: links.%s)", a, l, l)
+        end
+        local other = areas[to]
+        if not other then return string.format(".areas[%d].exits: %s leads to area %d, which the map does not have", a, l, to) end
+        if not other.exits:find(BACK[l], 1, true) then
+          return string.format(".areas[%d].exits: %s leads to area %d, which has no %s exit back", a, l, to, BACK[l])
+        end
+        local back = other.links and other.links[BACK[l]]
+        if back then
+          return string.format(".areas[%d].exits: %s leads to area %d, whose %s exit is a link (to area %d): give %s a link too, or make that exit plain",
+            a, l, to, BACK[l], back.area, l)
+        end
       end
-      local other = areas[to]
-      if not other then return string.format(".areas[%d].exits: %s leads to area %d, which the map does not have", a, l, to) end
-      if not other.exits:find(BACK[l], 1, true) then
-        return string.format(".areas[%d].exits: %s leads to area %d, which has no %s exit back", a, l, to, BACK[l])
+    end
+    for i, o in ipairs(ar.objects) do
+      if o.kind == "stairs" then
+        local why = ways.check_arrival(areas, o.to.area, o.to.at, string.format(".areas[%d].objects[%d].to", a, i))
+        if why then return why end
       end
     end
   end
-  local seen, queue = { [start] = true }, { start }
+  local seen, queue = {}, {}
+  local function reach(to)
+    if not seen[to] then
+      seen[to] = true
+      queue[#queue + 1] = to
+    end
+  end
+  reach(start)
+  for a, ar in pairs(areas) do
+    if ar.go then reach(a) end
+  end
   while #queue > 0 do
     local a = table.remove(queue)
-    for l in areas[a].exits:gmatch(".") do
-      local to = a + STEP[l]
-      if not seen[to] then
-        seen[to] = true
-        queue[#queue + 1] = to
-      end
+    local ar = areas[a]
+    for l in ar.exits:gmatch(".") do
+      local link = ar.links and ar.links[l]
+      reach(link and link.area or a + STEP[l])
+    end
+    for _, o in ipairs(ar.objects) do
+      if o.kind == "stairs" then reach(o.to.area) end
     end
   end
   local list = {}
   for a in pairs(areas) do list[#list + 1] = a end
   table.sort(list)
   for _, a in ipairs(list) do
-    if not seen[a] then return string.format(".areas[%d]: no way to it from the start, area %d", a, start) end
+    if not seen[a] then
+      return string.format(".areas[%d]: no way to it from the start, area %d (an area only rq.dungeon.go reaches takes go = true)", a, start)
+    end
   end
   return nil
 end
@@ -2361,23 +2425,51 @@ norm_map = function(m)
   }
 end
 
--- The custom objects' functions, registered as rq.dungeon.on_object registers one.
-map_objects = function(m, mod)
+-- The custom objects' functions, registered as rq.dungeon.on_object registers one, and the stairs'
+-- (2.74.0: each an object of the loader's, its id from the quest's id, the area and its place in
+-- the list); nil, or why not (after "map", as define's error writes it).
+map_objects = function(m, mod, id)
+  local hooks = false
+  for a, ar in pairs(m.areas) do
+    for i, o in ipairs(ar.objects) do
+      if o.kind == "stairs" then
+        local sid = "stairs:" .. id .. ":" .. a .. ":" .. i
+        local n = number_of(sid)
+        if known[n] and known[n] ~= sid then
+          return string.format(".areas[%d].objects[%d]: the stairs' number is the object %q's; give the quest another id", a, i, known[n])
+        end
+        o.id = sid
+      end
+    end
+    if ar.links then hooks = true end
+  end
   for _, ar in pairs(m.areas) do
     for _, o in ipairs(ar.objects) do
       if o.kind == "custom" then
         known[number_of(o.id)] = o.id
         on_obj[o.id] = { fn = o.run, mod = mod }
+      elseif o.kind == "stairs" then
+        known[number_of(o.id)] = o.id
+        on_obj[o.id] = { fn = ways.stairs_step(o.to, mod), mod = mod }
+        ways.stairs[o.id] = o.to
       end
     end
   end
+  if hooks then ways.hook_links() end
+  return nil
 end
 
 -- What get's map shows: the map's shape.
 map_view = function(m)
   local areas = {}
   for a, ar in pairs(m.areas) do
-    areas[a] = { exits = ar.exits, room = ar.room, fixed = ar.fixed, tileset = ar.tileset }
+    local links
+    if ar.links then
+      links = {}
+      for side, l in pairs(ar.links) do links[side] = { area = l.area, at = l.at } end
+    end
+    areas[a] = { exits = ar.exits, room = ar.room, fixed = ar.fixed, tileset = ar.tileset, links = links,
+      go = ar.go or nil }
   end
   return { start = m.start, tileset = m.tileset, areas = areas }
 end
@@ -2422,7 +2514,8 @@ end
 
 local function place_object(o, a, what)
   local code, tz, tv = PLACE[o.kind], 0, 0
-  if o.kind == "custom" then
+  local own = o.kind == "custom" or o.kind == "stairs"
+  if own then
     code, tz, tv = CUSTOM_CODE, number_of(o.id), LOOKS[o.look] + (o.keep and KEEP or 0)
   elseif o.item ~= nil then
     tz = item_no(o.item)
@@ -2439,7 +2532,7 @@ local function place_object(o, a, what)
     spot = "any"
   end
   local wide = spot == "wide"
-  if o.kind ~= "custom" then
+  if not own then
     if call("ＭＤランダム", wide and 1 or 0, code, tz, tv, 1) == 1 then return true end
   else
     -- ＭＤランダム has no prop for the loader's code: its way to a spot, then ＭＤ固定.
@@ -2517,7 +2610,10 @@ function mod_rooms.forget(no, a)
 end
 
 hook("ＱＭ登録", { before = function(h)
-  local a, no = h.args[1], gint("◆iiq")
+  local no = gint("◆iiq")
+  -- 2.74.0: a link's exit sends the party to its area; another entry drops a move that waits
+  if ways.taken then ways.redirect(h, no) elseif ways.want and not ways.moving then ways.drop("the party entered an area first") end
+  local a = h.args[1]
   if int(a) and a >= 1 and a <= GRID and mod_no(no) then mod_rooms.forget(no, a) end
 end })
 
@@ -2607,6 +2703,282 @@ map_moment = function(def, id, no, moment, area, fg, run_quest)
   if fg == 4 then return 0 end
   if not def.map.chatter and fg == 5 then set("◆ＢＭＡＰ新規読み込み回数", 0) end
   return call("割り込み２", fg)
+end
+
+-- ---- Links, stairs and rq.dungeon.go (2.74.0) ----
+
+-- The party's arrival by each exit (◆キャラ位置 as 転移処理 sets it and ＭＡＰ読み込み reads it: the
+-- cell beside the exit, facing in; 0 is the room's start), the exits by the game's warp number
+-- (ＭＤ情報番号), and the faces.
+ways.ARRIVE = { N = 10, S = 11, E = 12, W = 13 }
+ways.SIDE = { [1] = "N", [2] = "E", [3] = "S", [4] = "W" }
+ways.FACE = { north = 1, east = 2, south = 3, west = 4 }
+
+-- Where the party arrives in an area: "start" (the default), an exit's letter, or a cell
+-- { x, z, face } (face "south" by default), checked and copied; nil and why not.
+function ways.check_at(v, at)
+  if v == nil or v == "start" then return "start" end
+  if type(v) == "string" and STEP[v] then return v end
+  if type(v) == "table" then
+    for k in pairs(v) do
+      if k ~= "x" and k ~= "z" and k ~= "face" and k ~= 1 and k ~= 2 then return nil, at .. " has no field " .. tostring(k) end
+    end
+    local x, z, face = v.x or v[1], v.z or v[2], v.face or "south"
+    if not ways.FACE[face] then return nil, at .. '.face must be "north", "east", "south" or "west"' end
+    if whole(x, 0, MAP - 1) and whole(z, 0, MAP - 1) then return { x = x, z = z, face = face } end
+  end
+  return nil, at .. ' must be "start", an exit ("N", "S", "E" or "W") or a cell { x, z, face } of 0 to ' .. (MAP - 1)
+end
+
+-- Stairs' to, { area, at }, checked and copied; nil and why not.
+function ways.check_to(t, at)
+  if type(t) ~= "table" then return nil, at .. " must be a table { area, at }" end
+  for k in pairs(t) do
+    if k ~= "area" and k ~= "at" then return nil, at .. " has no field " .. tostring(k) end
+  end
+  if not whole(t.area, 1, GRID) then return nil, at .. ".area must be an area, 1 to 16" end
+  local arrive, why = ways.check_at(t.at, at .. ".at")
+  if not arrive then return nil, why end
+  return { area = t.area, at = arrive }
+end
+
+function ways.copy_to(to)
+  local at = to.at
+  if type(at) == "table" then at = { x = at.x, z = at.z, face = at.face } end
+  return { area = to.area, at = at }
+end
+
+-- An area's links checked and copied: each on one of its exits (exits, as the area gives them), to
+-- an area, arriving by an exit (by default the one opposite, as the game's warps arrive) or on its
+-- start; nil for none, or nil and why not.
+function ways.norm_links(t, exits, at)
+  if t == nil then return nil end
+  if type(t) ~= "table" then return nil, at .. '.links must be a table of exits, such as { E = { area = 11, at = "N" } }' end
+  local out = {}
+  for side, l in pairs(t) do
+    local where = at .. ".links." .. tostring(side)
+    if not STEP[side] then return nil, at .. ".links: " .. tostring(side) .. " is not an exit (N, S, E or W)" end
+    if not exits:find(side, 1, true) then return nil, where .. ": the area has no " .. side .. " exit (its exits)" end
+    if type(l) ~= "table" then return nil, where .. " must be a table { area, at }" end
+    for k in pairs(l) do
+      if k ~= "area" and k ~= "at" then return nil, where .. " has no field " .. tostring(k) end
+    end
+    if not whole(l.area, 1, GRID) then return nil, where .. ".area must be an area, 1 to 16" end
+    local arrive = l.at
+    if arrive == nil then arrive = BACK[side] end
+    if arrive ~= "start" and not STEP[arrive] then
+      return nil, where .. '.at must be "start" or an exit ("N", "S", "E" or "W")'
+    end
+    out[side] = { area = l.area, at = arrive }
+  end
+  return next(out) and out or nil
+end
+
+-- A way into area to: the area on the map, and an exit to arrive by among its exits; nil or why not.
+function ways.check_arrival(areas, to, arrive, at)
+  local other = areas[to]
+  if not other then return string.format("%s: area %d is not on the map", at, to) end
+  if STEP[arrive] and not other.exits:find(arrive, 1, true) then
+    return string.format("%s: area %d has no %s exit to arrive by", at, to, arrive)
+  end
+  return nil
+end
+
+-- The link on area a's exit side: its area on the map, and when it arrives by an exit, that exit a
+-- link back (each link named from both sides, as a plain exit has the way back).
+function ways.check_link(areas, a, side, link)
+  local at = string.format(".areas[%d].links.%s", a, side)
+  local why = ways.check_arrival(areas, link.area, link.at, at)
+  if why then return why end
+  if link.at == "start" then return nil end
+  local links = areas[link.area].links
+  local back = links and links[link.at]
+  if not back or back.area ~= a or back.at ~= side then
+    return string.format('%s: area %d\'s %s exit must be the link back, { area = %d, at = "%s" } (or arrive at "start")',
+      at, link.area, link.at, a, side)
+  end
+  return nil
+end
+
+function ways.arrival_text(at)
+  if at == "start" then return "on its start" end
+  if type(at) == "table" then return string.format("on cell %d,%d facing %s", at.x, at.z, at.face) end
+  return "by its " .. at .. " exit"
+end
+
+-- A move asked for: the one waiting gives way to stairs (a second rq.dungeon.go is refused).
+function ways.ask(w)
+  local old = ways.want
+  if old then logf("rq.dungeon.go (%s): the move to area %d gives way to %s's, to area %d", old.mod, old.area, w.by, w.area) end
+  ways.want = w
+end
+
+function ways.drop(why)
+  local w = ways.want
+  ways.want = nil
+  logf("rq.dungeon.go (%s): the move to area %d dropped: %s", w.mod, w.area, why)
+end
+
+-- A stairs' function: the move, after its object is put back (イベント処理's hook).
+function ways.stairs_step(to, mod)
+  return function()
+    ways.ask({ area = to.area, at = to.at, by = "stairs", mod = mod, no = gint("◆iiq") })
+  end
+end
+
+-- A link's exit: a before hook on 転移処理 notes the exit the party touched on an area with links
+-- (ＭＤ情報番号: 1 north, 2 east, 3 south, 4 west) for the hook on ＱＭ登録, which sends the party to
+-- the link's area; the note goes after the warp (a closed warp, ◆転移禁止, registers no area).
+-- Placed by the first map with a link: 転移処理 runs once a warp.
+function ways.hook_links()
+  if ways.links_hooked then return end
+  ways.links_hooked = true
+  hook("転移処理", {
+    before = function(h)
+      ways.taken = nil
+      local no = gint("◆iiq")
+      local id = mod_no(no) and id_at(no)
+      local def = id and defs[id]
+      local a = gint("◆ＢＭＡＰ")
+      local ar = def and def.map and def.map.areas[a]
+      if not ar or not ar.links then return end
+      local ok, dir = pcall(call, "ＭＤ情報番号", h.args[1], h.args[2])
+      local side = ok and ways.SIDE[dir]
+      local link = side and ar.links[side]
+      if link then ways.taken = { from = a, dir = dir, side = side, link = link, mod = def.mod, id = id, t0 = rq.time_ms() } end
+    end,
+    after = function() ways.taken = nil end,
+  })
+end
+
+-- In ＱＭ登録, before it runs: the link's area in place of the grid's neighbour with its arrival,
+-- and the passage the game marked on the area map cleared (it draws passages between neighbours
+-- only, so a link draws none).
+function ways.redirect(h, no)
+  local t = ways.taken
+  ways.taken = nil
+  local l = t.link
+  h.args[1] = l.area
+  set("◆キャラ位置", ways.ARRIVE[l.at] or 0)
+  local ok, err = pcall(call, "Ｑエリア表示", no, t.from, t.dir, 0)
+  if not ok then logf("rq.quests.define (%s) %s: the area map's passage: %s", t.mod, t.id, tostring(err)) end
+  logf("rq.quests.define (%s) %s: area %d's %s exit is a link: to area %d, %s", t.mod, t.id, t.from, t.side,
+    l.area, ways.arrival_text(l.at))
+end
+
+-- The move, as the game's 転移処理 moves the party through an exit, with its arrival: the jingle,
+-- the area registered (an exit's cell or the start; a cell once the area is loaded, on its floor),
+-- the map shown, then the map's moment after a warp (the party's lines after new areas). What that
+-- moment returns.
+function ways.move(w)
+  local t0 = rq.time_ms()
+  local from, at = gint("◆ＢＭＡＰ"), w.at
+  set("◆キャラ位置", ways.ARRIVE[at] or 0)
+  call("Ｒ８ジングル", 458, false)
+  ways.moving = true
+  local ok, err = pcall(call, "ＱＭ登録", w.area)
+  ways.moving = false
+  if not ok then
+    rethrow_title(err)
+    logf("rq.dungeon.go (%s): entering area %d: %s", w.mod, w.area, tostring(err))
+  end
+  local where = ways.arrival_text(at)
+  if type(at) == "table" then
+    local free, why = mod_rooms.cell_free(at.x, at.z, w.area)
+    if free then
+      call("Ｒ８キャラ配置", at.x + 1, MAP - at.z, ways.FACE[at.face])
+    else
+      where = string.format("on its start (cell %d,%d is not free floor: %s)", at.x, at.z, why)
+    end
+  end
+  call("Ｒ８マップ表示", -1, -1, -1, -1)
+  logf("rq.dungeon.go (%s): %s, from area %d to area %d, %s, in %d ms", w.mod, w.by, from, w.area, where,
+    rq.time_ms() - t0)
+  local r = call("クエスト処理", 9, 0, 5)
+  return int(r) and r or 0
+end
+
+-- In イベント処理's hook, after the object's function and its put-back: the move asked for there,
+-- unless the function's result ends the quest. The result for クエスト処理(9, number, 4).
+function ways.after_object(r)
+  local w = ways.want
+  if w.no ~= gint("◆iiq") then
+    ways.drop("the quest is not the one it was asked on")
+    return r
+  end
+  ways.want = nil
+  if r ~= 0 then
+    logf("rq.dungeon.go (%s): the move to area %d dropped: the object's function ended the quest", w.mod, w.area)
+    return r
+  end
+  return ways.move(w)
+end
+
+-- rq.dungeon.go from a job: the map hands over at its next look at the input with none, as for a
+-- fight or a touch (T_Map@checkInput answers 2, T_Map@exec 13, which マップ制御_実行 passes on), and
+-- the move runs in place of the game's Ｔマップ割り込み, the quest ended as there when the moment
+-- after it says so. Placed by the first call from a job: each look at the input then costs a test.
+function ways.hook_hand_over()
+  if ways.hand_hooked then return end
+  ways.hand_hooked = true
+  hook("T_Map@checkInput", { after = function(h)
+    local w = ways.want
+    if not w or ways.object or h.result ~= 0 then return end
+    if w.no ~= gint("◆iiq") then
+      ways.drop("the quest is not the one it was asked on")
+      return
+    end
+    w.handed = true
+    h.result = 2
+  end })
+  hook("T_Map@exec", { after = function(h)
+    local w = ways.want
+    if w and w.handed then h.result = 13 end
+  end })
+  hook("Ｔマップ割り込み", { before = function(h)
+    local w = ways.want
+    if not w or not w.handed then return end
+    ways.want = nil
+    local r = ways.move(w)
+    if r ~= 0 then
+      call("クエスト終了処理", r)
+      call("Ｒ８リザルト画面", r)
+      set("◆iiq", 0)
+      h.skip, h.result = true, 1
+      return
+    end
+    h.skip, h.result = true, 0
+  end })
+end
+
+function dungeon.go(area, opts)
+  local name = "rq.dungeon.go"
+  if not int(area) then error(name .. ": area must be a whole number, 1 to 16", 2) end
+  if opts ~= nil and type(opts) ~= "table" then error(name .. ": opts must be a table", 2) end
+  opts = opts or {}
+  for k in pairs(opts) do
+    if k ~= "at" then error(name .. ": opts has no field " .. tostring(k), 2) end
+  end
+  local no = gint("◆iiq")
+  local id = mod_no(no) and id_at(no)
+  local def = id and defs[id]
+  if not def or not def.map or gint("◆ＭＡＰ実装") ~= 1 then
+    error(name .. ": only on the map of a quest rq.quests.define made", 2)
+  end
+  local at, why = ways.check_at(opts.at, name .. ": at")
+  if not at then error(why, 2) end
+  why = ways.check_arrival(def.map.areas, area, at, name)
+  if why then error(why, 2) end
+  if ways.want then error(string.format("%s: a move to area %d waits already", name, ways.want.area), 2) end
+  local w = { area = area, at = at, by = "rq.dungeon.go", mod = mod_id(), no = no }
+  if ways.object then
+    ways.want = w
+  elseif dungeon.exploring() then
+    ways.hook_hand_over()
+    ways.want = w
+  else
+    error(name .. ": only from a map object's function, or while the party explores the map", 2)
+  end
 end
 
 -- ---- A save on a mod's map whose mod is gone ----
