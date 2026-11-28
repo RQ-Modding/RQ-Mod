@@ -386,6 +386,7 @@ function dungeon.exploring() end
 ---
 ---Since: 0.2.0
 ---Changed: 2.24.0 Added `quest`, `area`, `row`, `col`, `kind` and `stratum`.
+---Changed: 2.74.0 Added `room`.
 ---@return rq.DungeonInfo info The room, the cell and the party.
 function dungeon.info() end
 
@@ -402,6 +403,7 @@ function dungeon.info() end
 ---@field kind integer The map kind (`◆ＭＡＰ基礎型`), as in `rq.ids.map_kind`. Since 2.24.0.
 ---@field first boolean The party had not been in this area yet in this run of the quest. Since 2.24.0.
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest. Since 2.24.0.
+---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
 
 ---Calls `fn` when the dungeon map screen is built.
 ---
@@ -416,6 +418,7 @@ function dungeon.info() end
 ---Since: 0.9.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.24.0 `ctx` has `area`, `row`, `col`, `name`, `kind`, `first` and `stratum`.
+---Changed: 2.74.0 `ctx` has `room`.
 ---
 ---```lua
 ---rq.dungeon.on_map(function(ctx)
@@ -438,8 +441,9 @@ function dungeon.on_map(fn) end
 ---@field name string The area's name, as the map screen shows it; "" when the game gives none (all of the Malgrid Dungeon's areas).
 ---@field kind integer The map kind (`◆ＭＡＰ基礎型`), as in `rq.ids.map_kind`. The kind belongs to the area: one quest can use several.
 ---@field map integer The map layout number (`◆ＭＡＰ番号`). A random layout keeps its number for that quest and area.
----@field first boolean The party had not been in this area yet in this run of the quest.
+---@field first boolean The party had not been in this area yet in this run of the quest. Also true for an area loaded anew because the room its save holds is made by no mod now (`rq.dungeon.room`).
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest.
+---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
 
 ---Calls `fn` each time the party enters an area of a quest.
 ---
@@ -457,6 +461,7 @@ function dungeon.on_map(fn) end
 ---Raises an error when `fn` is not a function.
 ---
 ---Since: 2.24.0
+---Changed: 2.74.0 `ctx` has `room`; `first` is also true for an area loaded anew because the room its save holds is made by no mod now.
 ---
 ---```lua
 ---rq.dungeon.on_area(function(ctx)
@@ -786,6 +791,16 @@ function dungeon.look(def) end
 ---Call it at the mod's top level, before a quest whose map uses it is defined (`rq.quests.define`
 ---checks an area's `room`). The mod that made an id may call again, which changes the room (its file
 ---and its cells) from the next area loaded on it.
+---
+---A save keeps the number of the room each area of a quest was drawn on, as the game keeps its own.
+---When no mod makes that room any more (its mod removed, or its id renamed), the area is loaded anew
+---as at its first entry, on the room the quest's map names now: its warps, counted objects and
+---objects placed again, `first` true in its `setup` and in `rq.dungeon.on_area`, and a line in
+---`logs\rqmod.log`. A suspend save on such a room resumes so, the party on the area's start. With no
+---quest map for it any more (the room's mod gone, so the quest's `rq.quests.define` raised an error),
+---the Resume puts the Cave's stock room 201 in its place, the party on its start and none of the
+---area's objects (they lay on the gone room's floor), and the quest ends at the map's first hand-over
+---(a fight, a touch, the menu), as on any map whose mod is gone.
 ---
 ---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes, has the
 ---number of another room or was made by another mod, an unknown field, a `facing` that is not "N",
@@ -8166,6 +8181,7 @@ function battle.snapshot() end
 ---@field col integer The area's column on the area map, 1 to 4 from the left; 0 with no area. Since 2.24.0.
 ---@field kind integer The map kind (`◆ＭＡＰ基礎型`), as in `rq.ids.map_kind`; 0 outside a quest. Since 2.24.0.
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest. Since 2.24.0.
+---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
 ---@field mapX integer The player's cell, x.
 ---@field mapZ integer The player's cell, z.
 ---@field cell {x: integer, z: integer} The same cell as `mapX` and `mapZ`.
@@ -8615,7 +8631,7 @@ function quests.edit(no, patch) end
 ---204 and 302 have 20, 301 has 18, and 401 to 409 have 24 or 25; each other one wide spot.
 ---@class rq.QuestArea
 ---@field exits? string The exits, as letters among N, S, E and W, such as "ES". Default none.
----@field room? integer|string A stock room of the tileset: 1 and 2 (east-west corridors), 101 and 102 (north-south rooms), 201 to 204, 301 and 302, or 401 to 409 (the Malgrid tilesets only); or the id of a mod's room (`rq.dungeon.room`), whose exits must hold the area's and whose spots and wide spots hold its objects, the tileset giving the rest (the music, the fight background, the groups). Left out, the game draws one from the exits, as for its own quests. Every stock room has the cells of the four exits, so any exits fit any room.
+---@field room? integer|string A stock room of the tileset: 1 and 2 (east-west corridors), 101 and 102 (north-south rooms), 201 to 204, 301 and 302, or 401 to 409 (the Malgrid tilesets only); or the id of a mod's room (`rq.dungeon.room`), whose exits must hold the area's and whose spots and wide spots hold its objects, the tileset giving the rest (the music, the fight background, the groups). Left out, the game draws one from the exits, as for its own quests. Every stock room has the cells of the four exits, so any exits fit any room. An area whose save holds a mod's room no mod makes now is loaded anew, as at its first entry (`rq.dungeon.room`).
 ---@field fixed? integer One of the game's fixed maps, by the number its quests load it with (11 to 328), in place of a stock room: its own look and layout. The area's exits must be among the fixed map's. Not with `room`.
 ---@field enemies? integer Placed enemies, 0 to 25, on spots the game draws: each a fight of the area's groups.
 ---@field chests? integer Chest draws, 0 to 25, as the game draws them for its own rooms: each one a red chest or nothing, half and half (one more draw with Tomato in the party; all green, and no traps, when Biscutta cleans the area). They hold the map's `loot`. For a set number of chests, use `objects`.
@@ -8648,7 +8664,8 @@ function quests.edit(no, patch) end
 ---@field area integer The area, 1 to 16.
 ---@field row integer The area's row, 1 (north) to 4.
 ---@field col integer The area's column, 1 (west) to 4.
----@field first boolean The party enters the area for the first time in this run.
+---@field first boolean The party enters the area for the first time in this run. Also true for an area loaded anew because the room its save holds is made by no mod now (`rq.dungeon.room`).
+---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on a stock room or a fixed map. Since 2.74.0.
 
 ---What a quest's `run` gets (`rq.QuestDef.run`).
 ---@class rq.QuestRunCtx

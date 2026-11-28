@@ -10,7 +10,9 @@
 --   ◆ＢＭＡＰ        the area, 1 to 16, a cell of the quest's 4 by 4 area map (T_MapArea)
 --   ◆ＭＡＰ基礎型    the map kind (ＭＡＰ基礎型登録), ◆ＭＡＰ名前 the name, ◆ＭＡＰ番号 the layout
 --   FA[224]          the Malgrid Dungeon Xth Stratum's stratum
-local rq = ...
+--   room             the id of the mod's room the area plays on (2.74.0, priv.room_of from
+--                    quests.lua's rooms, by ◆ＭＡＰ番号)
+local rq, priv = ...
 local call, hook, g = rq.ain.call, rq.ain.hook, rq.ain.global
 local dungeon = rq.dungeon
 
@@ -77,13 +79,14 @@ local function first_visit(a)
   return a > 0 and gint("Ｍ", a, "初登録") == 0
 end
 
--- area, row, col, kind and stratum into t.
+-- area, row, col, kind, stratum and room into t.
 local function fill(t, q, a)
   t.area = a
   t.row = a > 0 and (a - 1) // 4 + 1 or 0
   t.col = a > 0 and (a - 1) % 4 + 1 or 0
   t.kind = q > 0 and gint("◆ＭＡＰ基礎型") or 0
   t.stratum = stratum(q)
+  t.room = q > 0 and priv.room_of and priv.room_of(gint("◆ＭＡＰ番号")) or nil
 end
 
 -- ---- on_map's ctx ----

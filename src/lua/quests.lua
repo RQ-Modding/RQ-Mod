@@ -1696,6 +1696,19 @@ do
     table.sort(out, function(a, b) return a.id < b.id end)
     return out
   end
+
+  -- A number in the rooms' range that no mod makes now: a save's, from before its mod was removed
+  -- or its id renamed (enter_area, the Resume's hook).
+  function mod_rooms.gone(no)
+    return int(no) and no >= 30500 and no <= 49999 and no % 1000 >= 500 and not room_by_no[no] or false
+  end
+
+  -- The id of the mod's room a map number is, else nil: rq.dungeon.info's, on_map's and on_area's
+  -- room (dungeon.lua), and setup's.
+  priv.room_of = function(no)
+    local r = int(no) and room_by_no[no]
+    return r and r.id or nil
+  end
 end
 
 function dungeon.objects()
@@ -2469,6 +2482,45 @@ local function area_settings(m, ar, what)
   end
 end
 
+-- An area of a mod's quest whose record holds a room no mod makes now (2.74.0): the record, the
+-- area's cells and its first entry forgotten before the game enters it (ＱＭ登録, before on_area's
+-- hook reads the first entry), so ＭＡＰ読み込み loads it as at a first entry from what the quest's
+-- map says now (a room no mod makes: a stock room of the tileset drawn by the area's exits, as for
+-- an area with no room), its warps, counted objects and objects placed again. Placed at the
+-- loader's start: one look at the record for each area a mod's quest enters.
+-- The cells area a keeps (its objects' kinds, numbers, values and flags) cleared; how many held one.
+function mod_rooms.clear(a)
+  local n = 0
+  for xx = 1, MAP do
+    for yy = 1, MAP do
+      if gint("Ｍ", a, "maptt", xx, yy) ~= 0 or gint("Ｍ", a, "mapnn", xx, yy) ~= 0 then
+        for _, f in ipairs({ "maptt", "maptz", "maptv", "mapnn" }) do set("Ｍ", a, f, xx, yy, 0) end
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
+function mod_rooms.forget(no, a)
+  local ok, rec = pcall(call, "ＱＭ固有番号記憶", no, a, -1)
+  if not ok or not mod_rooms.gone(rec) then return false end
+  call("ＱＭ固有番号記憶", no, a, 0)
+  local t0 = rq.time_ms()
+  local n = mod_rooms.clear(a)
+  set("Ｍ", a, "初登録", 0)
+  local id = id_at(no)
+  local def = id and defs[id]
+  logf("rq.quests.define (%s) %s: area %d: the save's room %d is made by no mod now; the area loaded as at its first entry, its objects placed again (cells cleared: %d, in %d ms)",
+    def and def.mod or "?", tostring(id), a, rec, n, rq.time_ms() - t0)
+  return true
+end
+
+hook("ＱＭ登録", { before = function(h)
+  local a, no = h.args[1], gint("◆iiq")
+  if int(a) and a >= 1 and a <= GRID and mod_no(no) then mod_rooms.forget(no, a) end
+end })
+
 local function enter_area(def, id, no, a)
   local m = def.map
   local ar = m.areas[a]
@@ -2504,7 +2556,8 @@ local function enter_area(def, id, no, a)
     end
   end
   if ar.setup then
-    local ctx = { quest = no, id = id, area = a, row = (a - 1) // 4 + 1, col = (a - 1) % 4 + 1, first = first }
+    local ctx = { quest = no, id = id, area = a, row = (a - 1) // 4 + 1, col = (a - 1) % 4 + 1, first = first,
+      room = priv.room_of(gint("◆ＭＡＰ番号")) }
     local fine, why = pcall(ar.setup, ctx)
     if not fine then
       rethrow_title(why)
@@ -2573,4 +2626,41 @@ hook("Ｔマップ割り込み", { before = function(h)
   call("Ｒ８リザルト画面", RESULT.escape)
   set("◆iiq", 0)
   h.skip, h.result = true, 1
+end })
+
+-- ---- A suspend save on a room no mod makes now (2.74.0) ----
+
+-- Placed at the loader's start, as the room's mod may be gone. The game's Resume loads the save's map
+-- by its number and puts back its cells, its objects and the party (マップ制御_復元); a number with no
+-- row in the map table has no model to load. On a quest a loaded mod's map defines, the area is
+-- entered again as at its first entry (ＱＭ登録, its record forgotten by the hook above): the room its map names now,
+-- or a stock room drawn by its exits, the party on the start, its objects placed again. With no map
+-- for it (the room's mod gone, so the quest's call refused), the Cave's stock room 201 with the party
+-- on its start and none of the area's objects (they lay on the gone room's floor), and the quest ends
+-- at the map's first hand-over, as on any map whose mod is gone.
+hook("マップ制御_復元", { before = function(h)
+  local n = gint("g_sMapBackup", "m_anData", 0)
+  if not mod_rooms.gone(n) then return end
+  local no, a = gint("◆iiq"), gint("◆ＢＭＡＰ")
+  local id = mod_no(no) and id_at(no) or nil
+  local def = id and defs[id]
+  call("マップ_退避クリア")
+  if def and def.map and a >= 1 and a <= GRID then
+    local what = string.format("rq.quests.define (%s) %s: area %d", def.mod, id, a)
+    logf("%s: the suspend save is on room %d, which no mod makes now; the area entered again", what, n)
+    set("◆キャラ位置", 0)
+    call("ＱＭ登録", a)
+  else
+    -- the cells the area keeps lie on the gone room's floor, not the stand-in's: none placed
+    local stand = TILESET[1][1] + 201
+    local t0 = rq.time_ms()
+    local cleared = a >= 1 and a <= GRID and mod_rooms.clear(a) or 0
+    logf("rq.quests: quest %d (%s): the suspend save is on room %d, which no mod makes now; the Cave's stock room %d in its place, with none of the area's objects (cells cleared: %d, in %d ms)",
+      no, tostring(id), n, stand, cleared, rq.time_ms() - t0)
+    set("◆ＭＡＰ番号", stand)
+    call("Ｒ８マップロード", stand, 0, true, false)
+    call("Ｒ８キャラ配置", 27, 25, 3)
+  end
+  call("Ｒ８マップ表示", -1, -1, -1, -1)
+  h.skip, h.result = true, true
 end })
