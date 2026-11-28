@@ -222,6 +222,7 @@ static void problem(struct build *b, bool error, const char *what, const char *f
 	r->problems = xrealloc(r->problems, (r->nproblems + 1) * sizeof *r->problems);
 	r->problems[r->nproblems].error = error;
 	r->problems[r->nproblems].text = xstrdup(text);
+	r->problems[r->nproblems].what = what;
 	r->nproblems++;
 	if (error)
 		r->nerrors++;
@@ -240,6 +241,7 @@ static void report_rest(struct build *b)
 		r->problems = xrealloc(r->problems, (r->nproblems + 1) * sizeof *r->problems);
 		r->problems[r->nproblems].error = k->error;
 		r->problems[r->nproblems].text = xstrdup(text);
+		r->problems[r->nproblems].what = k->what;
 		r->nproblems++;
 		if (k->error)
 			r->nerrors += k->n - MAX_PER_KIND;
@@ -3320,7 +3322,7 @@ static struct rq_glb *open_model(const void *data, size_t size, const char *name
 	if (b.nerrors)
 		goto fail;
 	if (room && !b.walk)
-		problem(&b, true, "rooms with no walk mesh", "the room has no walk mesh, the floor the party walks on: a mesh "
+		problem(&b, true, RQ_GLB_NO_WALK, "the room has no walk mesh, the floor the party walks on: a mesh "
 		        "named walk, or one whose object has the custom property rq_walk_mesh set to 1 (Blender's export "
 		        "writes custom properties only with Include > Custom Properties on)");
 	if (room && b.triangles > ROOM_HEAVY)
@@ -3643,6 +3645,70 @@ static const char *mark_label(const struct rq_glb_mark *m, char *buf, size_t len
 	return buf;
 }
 
+/* The walk triangles the start of m reaches over the walk mesh's links: a new array of a flag a
+ * triangle, all false when the start is on no triangle; the start's triangle in *start_t, or -1. */
+static bool *room_reach(const struct rq_glb *glb, const struct rq_glb_marks *m, int *start_t)
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	int nt = glb->walk->nr_triangles;
+	bool *reached = xcalloc(nt ? nt : 1, sizeof *reached);
+	*start_t = -1;
+	if (m->has_start && m->start.x >= 0 && m->start.x < N && m->start.z >= 0 && m->start.z < N)
+		*start_t = glb->cell_tri[m->start.x + m->start.z * N];
+	if (*start_t >= 0) {
+		int *queue = xmalloc(nt * sizeof *queue);
+		int qh = 0, qt = 0;
+		reached[*start_t] = true;
+		queue[qt++] = *start_t;
+		while (qh < qt) {
+			int nb[3];
+			collider_neighbors(glb->walk, queue[qh++], nb);
+			for (int k = 0; k < 3; k++) {
+				if (nb[k] >= 0 && !reached[nb[k]]) {
+					reached[nb[k]] = true;
+					queue[qt++] = nb[k];
+				}
+			}
+		}
+		free(queue);
+	}
+	return reached;
+}
+
+bool rq_glb_room_cells(const struct rq_glb *glb, const struct rq_glb_marks *m, uint8_t *cells, float *height)
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	if (!glb || !glb->room || !glb->walk || !glb->cell_tri)
+		return false;
+	if (!m)
+		m = &glb->marks;
+	int start_t;
+	bool *reached = room_reach(glb, m, &start_t);
+	for (int i = 0; i < N * N; i++) {
+		int t = glb->cell_tri[i];
+		cells[i] = t < 0 ? RQ_GLB_CELL_OFF : reached[t] ? RQ_GLB_CELL_REACHED : RQ_GLB_CELL_FLOOR;
+		if (!height)
+			continue;
+		height[i] = 0;
+		if (t < 0)
+			continue;
+		/* the triangle's plane at the cell's centre, as the walk test's height is */
+		float k[3][3];
+		collider_corners(glb->walk, t, k);
+		float px = 4.f * (i % N) + 2.f, pz = -(4.f * (i / N) + 2.f);
+		float d = (k[1][2] - k[2][2]) * (k[0][0] - k[2][0]) + (k[2][0] - k[1][0]) * (k[0][2] - k[2][2]);
+		if (fabsf(d) < 1e-12f) {
+			height[i] = (k[0][1] + k[1][1] + k[2][1]) / 3;
+			continue;
+		}
+		float a = ((k[1][2] - k[2][2]) * (px - k[2][0]) + (k[2][0] - k[1][0]) * (pz - k[2][2])) / d;
+		float b = ((k[2][2] - k[0][2]) * (px - k[2][0]) + (k[0][0] - k[2][0]) * (pz - k[2][2])) / d;
+		height[i] = a * k[0][1] + b * k[1][1] + (1 - a - b) * k[2][1];
+	}
+	free(reached);
+	return true;
+}
+
 int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *m, struct rq_glb_report *report,
                       int *floor_out, int *reached_out)
 {
@@ -3655,7 +3721,7 @@ int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *m, st
 	const int N = RQ_GLB_ROOM_CELLS;
 	int floor = 0, reached_floor = 0;
 	if (!glb || !glb->room || !glb->walk || !glb->cell_tri) {
-		problem(&b, true, "rooms with no walk mesh", "the room has no walk mesh, the floor the party walks on");
+		problem(&b, true, RQ_GLB_NO_WALK, "the room has no walk mesh, the floor the party walks on");
 		goto done;
 	}
 	for (int i = 0; i < N * N; i++)
@@ -3699,28 +3765,8 @@ int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *m, st
 		}
 	}
 	/* on the walk mesh, and reached from the start over its triangles */
-	int nt = glb->walk->nr_triangles;
-	bool *reached = xcalloc(nt ? nt : 1, sizeof *reached);
-	int start_t = -1;
-	if (m->has_start && m->start.x >= 0 && m->start.x < N && m->start.z >= 0 && m->start.z < N)
-		start_t = glb->cell_tri[m->start.x + m->start.z * N];
-	if (start_t >= 0) {
-		int *queue = xmalloc(nt * sizeof *queue);
-		int qh = 0, qt = 0;
-		reached[start_t] = true;
-		queue[qt++] = start_t;
-		while (qh < qt) {
-			int nb[3];
-			collider_neighbors(glb->walk, queue[qh++], nb);
-			for (int k = 0; k < 3; k++) {
-				if (nb[k] >= 0 && !reached[nb[k]]) {
-					reached[nb[k]] = true;
-					queue[qt++] = nb[k];
-				}
-			}
-		}
-		free(queue);
-	}
+	int start_t;
+	bool *reached = room_reach(glb, m, &start_t);
 	for (int i = 0; i < nm; i++) {
 		const struct checked *c = &list[i];
 		bool in = c->x >= 0 && c->x < N && c->z >= 0 && c->z < N;

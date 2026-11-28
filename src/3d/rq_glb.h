@@ -64,7 +64,11 @@ struct cg;
 struct rq_glb_problem {
 	bool error;   /* the file is refused; else a note: it loads, with something left out */
 	char *text;   /* UTF-8, with its place ("mesh Body, point 812: ...") */
+	const char *what;   /* its kind, a fixed text: "rooms with no walk mesh" (RQ_GLB_NO_WALK)... */
 };
+/* The kind of the problem of a room's file without a walk mesh: not a room (Rance Browser reads such
+ * a file as a model unless it is told it is a room). */
+#define RQ_GLB_NO_WALK "rooms with no walk mesh"
 
 struct rq_glb_report {
 	struct rq_glb_problem *problems;
@@ -233,5 +237,14 @@ const struct rq_glb_marks *rq_glb_room_marks(const struct rq_glb *glb);
  */
 int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *marks, struct rq_glb_report *report,
                       int *floor, int *reached);
+
+/* A room's cells as rq_glb_room_check sees them, for a view of the room (Rance Browser's): each of
+ * the 50 by 50 (cells[x + 50 z]) RQ_GLB_CELL_OFF when its centre is over no walk triangle, else
+ * RQ_GLB_CELL_REACHED when the start of marks (NULL: the file's) reaches it over the walk mesh and
+ * RQ_GLB_CELL_FLOOR when it does not (every floor cell, with no start on the floor); height (may be
+ * NULL) the walk mesh's height at each floor cell's centre, 0 off it. False for a file not opened
+ * as a room. */
+enum { RQ_GLB_CELL_OFF, RQ_GLB_CELL_FLOOR, RQ_GLB_CELL_REACHED };
+bool rq_glb_room_cells(const struct rq_glb *glb, const struct rq_glb_marks *marks, uint8_t *cells, float *height);
 
 #endif /* RQ_GLB_H */
