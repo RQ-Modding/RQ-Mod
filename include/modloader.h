@@ -101,6 +101,10 @@ int rq_lua_image_texture(struct lua_State *L);
 int rq_lua_image_textures(struct lua_State *L);
 /* textures_stage and textures_commit for lua/monster.lua, set in the private table at priv. */
 void rq_texture_private(struct lua_State *L, int priv);
+/* Data\ReignData.red, the game's 3D archive, opened at its first use and kept; NULL when it cannot
+ * be opened. */
+struct archive;
+struct archive *rq_reign_archive(void);
 /* Whether the model numbered `own` has a picture of its own for the texture `name` of `folder`
  * (both in the archive's terms: Shift-JIS, ASCII upper case, backslashes). */
 bool rq_texture_has_own(int own, const char *folder, const char *name);
@@ -667,6 +671,12 @@ int rq_model_derive(int slot, int base, float scale, float x, float y, float z, 
  * whole (frames[k] each). Returns the entry's index as rq_model_derive does. */
 int rq_model_derive_file(int slot, int base, float scale, float x, float y, float z, const char *stem,
                          const char *const motion[5], const int frames[5]);
+/* 2.73.0: a game model with an animations file: the base's entry with its folder marked
+ * "*<number>\<base's folder>" (as for textures of its own, which it may have too) and each of the
+ * motions 0, 1, 2 and 4 the file plays (motion[k], Shift-JIS; NULL keeps the base's) played whole
+ * (frames[k] each). Returns the entry's index as rq_model_derive does. */
+int rq_model_derive_moves(int slot, int base, float scale, float x, float y, float z, bool textures,
+                          const char *const motion[5], const int frames[5]);
 /* modloader_model.c (2.73.0): model_file_stage, model_file_commit and model_file_drop for
  * lua/monster.lua, set in the private table at priv; the models' count and files' bytes for
  * rq.debug.stats. */

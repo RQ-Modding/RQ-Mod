@@ -1011,7 +1011,8 @@ function monster.models()
       local made = id and models_made[id]
       out[#out + 1] = { model = MODEL0 + i, name = name, poly = poly, scale = scale, x = x, y = y, z = z,
         motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil,
-        file = made and made.file or nil, figure = made and made.figure or nil,
+        file = made and made.file or nil, animations = made and made.animations or nil,
+        figure = made and made.figure or nil,
         hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil }
     end
   end
@@ -1019,7 +1020,7 @@ function monster.models()
 end
 
 local MODEL_FIELDS = { id = true, base = true, scale = true, x = true, y = true, z = true, textures = true,
-  file = true, motions = true, hit = true }
+  file = true, animations = true, motions = true, hit = true }
 
 -- 2.73.0: the moments of a fight a file's animations play, the game's motion for each, and the name
 -- the game gives that motion's file (the default animation's name).
@@ -1048,6 +1049,8 @@ end
 
 local MONSTER_KIND = { moments = MOMENTS, motion = MOMENT_MOTION, name = MOMENT_NAME,
   needed = { "idle", "attack", "damage" } }
+-- An animations file on a game model (2.73.0): any moment, the base's own motions playing the rest.
+local MOVES_KIND = { moments = MOMENTS, motion = MOMENT_MOTION, name = MOMENT_NAME, needed = {} }
 
 -- The file's animation for each moment (by the game's motion number), from motions or the default;
 -- nil and the error's text for a name the file lacks or a needed moment with none. got is
@@ -1108,9 +1111,12 @@ function monster.model(def)
   local file = def.file
   if file ~= nil and (type(file) ~= "string" or file == "") then error(who .. ": file must be a text", 2) end
   if file and tex ~= nil then error(who .. ": textures with file: the file has its own pictures", 2) end
+  local anims = def.animations
+  if anims ~= nil and (type(anims) ~= "string" or anims == "") then error(who .. ": animations must be a text", 2) end
+  if file and anims then error(who .. ": animations with file: the file has its own animations", 2) end
   local motions = def.motions
   if motions ~= nil then
-    if not file then error(who .. ": motions needs a file", 2) end
+    if not file and not anims then error(who .. ": motions needs a file or animations", 2) end
     if type(motions) ~= "table" then error(who .. ": motions must be a table", 2) end
     for k, v in pairs(motions) do
       if not MOMENT_MOTION[k] then error(who .. ": motions: no moment " .. tostring(k), 2) end
@@ -1137,6 +1143,23 @@ function monster.model(def)
     end
     at = priv.model_file_commit(old and old.slot or -1, base - MODEL0, def.scale or 1, def.x or 0, def.y or 0,
       def.z or 0, pick, who)
+  elseif anims then
+    -- The animations file is read and checked against the base's skeleton now (2.73.0): a refused
+    -- one changes nothing. The moments it does not play are the base's.
+    local got, ferr = priv.model_moves_stage(anims, base - MODEL0, who)
+    if not got then error(ferr, 2) end
+    local pick, perr = pick_motions(who, anims, got, motions, MOVES_KIND)
+    if pick and not next(pick) then
+      pick, perr = nil, string.format('%s: %s: no animation plays a moment of a fight: name one "taiki", "kougeki", '
+        .. '"daikougeki" or "damage" (or ending in "_" and one of them), or give motions (the file has: %s)', who, anims,
+        #got.animations > 0 and table.concat(got.animations, ", ") or "none")
+    end
+    if not pick then
+      priv.model_moves_unstage()
+      error(perr, 2)
+    end
+    at = priv.model_moves_commit(old and old.slot or -1, base - MODEL0, def.scale or scale, def.x or x,
+      def.y or y, def.z or z, staged > 0, pick, who)
   else
     at = priv.model_derive(old and old.slot or -1, base - MODEL0, def.scale or scale, def.x or x,
       def.y or y, def.z or z, staged > 0)
@@ -1148,9 +1171,11 @@ function monster.model(def)
     models_made[id] = old
   end
   if old.file and not file then priv.model_file_drop(MODEL0 + at) end
+  if old.animations and not anims then priv.model_moves_drop(MODEL0 + at) end
   old.no = MODEL0 + at
   old.textures = staged > 0 and copy(tex) or nil
   old.file = file
+  old.animations = anims
   old.hit = type(def.hit) == "table" and copy(def.hit) or def.hit
   base_of[old.no] = base
   hit_of[old.no] = hit

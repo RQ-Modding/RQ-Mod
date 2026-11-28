@@ -10495,6 +10495,7 @@ function monster.no(id) end
 ---@field id? string The text id, for a model a mod made (`rq.monster.model`).
 ---@field textures? table<string, string|string[]|rq.TextureColors> For a mod's model with textures of its own: a copy of the `textures` it was given. `poly` stays the folder it draws.
 ---@field file? string For a mod's model of its own file: the file, as `rq.monster.model` was given it. `poly` is then the file's name without its folder and extension. Since 2.73.0.
+---@field animations? string For a mod's model given an animations file: the file, as `rq.monster.model` was given it. `poly` stays the base's folder. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} For a mod's model given a `hit`: a copy of it. Since 2.73.0.
 ---@field figure? boolean True for the party's figure of a mod's own (`rq.dungeon.figure`, `rq.chara.figure`), whose motions 0 and 1 are its idle and walk. Since 2.73.0.
 
@@ -10504,7 +10505,7 @@ function monster.no(id) end
 ---
 ---Since: 2.40.0
 ---Changed: 2.64.0 `textures` on a mod's model with textures of its own.
----Changed: 2.73.0 `file` and `hit` on a mod's model; the party's figures of the mods' own, with `figure`.
+---Changed: 2.73.0 `file`, `animations` and `hit` on a mod's model; the party's figures of the mods' own, with `figure`.
 ---
 ---```lua
 ---for _, m in ipairs(rq.monster.models()) do rq.log(m.model, m.name, m.scale) end
@@ -10522,20 +10523,22 @@ function monster.models() end
 ---@field z? number The offset in depth. Default: the base's; 0 with `file`.
 ---@field textures? table<string, string|string[]|rq.TextureColors> Textures of its own: a texture's name in the base's folder (as `rq.image.textures(base)` lists it) to a PNG inside the mod's folder, a list of PNGs for a texture with frames, or colors (as `rq.image.texture` takes them). The key "*" takes colors only, for every colour texture of the model; a name given beside it wins.
 ---@field file? string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/slime.glb" (a `.glb`, or a `.gltf` with the files it names beside it), drawn in the place of the base's model with its own pictures and animations. Since 2.73.0.
----@field motions? rq.ModelMotions With `file`: the file's animation each moment of a fight plays, by its name in the file. A moment not given plays the animation named as the game names it. Since 2.73.0.
+---@field animations? string Animations of the mod's own for the base's model: a glTF 2.0 file inside the mod's folder, such as "models/roach-dance.glb", whose animations move the base's bones by their names; the base's meshes and pictures are drawn. Not with `file`. Since 2.73.0.
+---@field motions? rq.ModelMotions With `file` or `animations`: the file's animation each moment of a fight plays, by its name in the file. A moment not given plays the animation named as the game names it; with `animations`, the base's own motion when the file has none so named. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} Where an attack's hit lands, in percent of its animation, 0 to 100: one number for both attacks, or one each (a big attack with none takes the attack's, an attack with none the base's). Default: the base's, 60 for most game models; 0 at the game's fast fight speed, as for the game's models. Since 2.73.0.
 
 ---The animations a model of a mod's own file plays in a fight (`rq.monster.model`'s `motions`), each
 ---by its name in the file. Each plays from its first frame to its last at the game's 30 frames a
----second: the idle round and round, the others once.
+---second: the idle round and round, the others once. With `animations`, none is needed: a moment
+---with no animation plays the base's own motion.
 ---@class rq.ModelMotions
 ---@field idle? string The animation while it stands. Default: the one named "taiki", or ending in "_taiki". Needed.
 ---@field attack? string Its attack. Default: "kougeki", or ending in "_kougeki". Needed.
 ---@field big_attack? string Its big attack. Default: "daikougeki", or ending in "_daikougeki". Without one the attack plays, as for the game's monsters.
 ---@field damage? string When it is hit. Default: "damage", or ending in "_damage". Needed.
 
----Makes a model for a monster's `model` field: a game model at another size, place or look, or a
----3D model of the mod's own file.
+---Makes a model for a monster's `model` field: a game model at another size, place or look, a game
+---model with animations of the mod's own, or a 3D model of the mod's own file.
 ---
 ---It adds an entry after the game's model table, with the base's 3D file and motions (or the mod's
 ---file and its animations), and returns its number; the table is built again with it each time the
@@ -10564,7 +10567,19 @@ function monster.models() end
 ---built when a fight first shows it: the game's Burner as a file (5,062 triangles, 41 bones, 7
 ---pictures, 855 KB) is read in about 3 ms and built in about 7.
 ---
----A mod's model, with textures, a file or neither, plays its base's attack effects and waits for its
+---With `animations`, the model is the base's own, moved by the mod's animations: a glTF 2.0 file made
+---from the base's model as Rance Browser exports it, read and checked against the base's skeleton
+---when this is called. Each bone is the file's node of its name (as the game names it), else the
+---node with its `rq_bone_id` (as the export writes it); a bone the file lacks keeps its place from
+---its parent bone, and the file's meshes and pictures are left out, each a note in
+---`logs\rqmod.log`. The file may rest its bones turned another way than the game's (Blender's bone
+---directions); a joint at another place bends the base's mesh about the file's place (a note). Bones
+---only move and turn: an animation that changes a bone's size is refused. The moments of a fight
+---play the file's animations by their names (`motions`), the others the base's own motions; at least
+---one moment must play the file's. Its size and place default to the base's, and `textures` may be
+---given beside it. A call with another file changes the model at its next load.
+---
+---A mod's model, with textures, a file, animations or neither, plays its base's attack effects and waits for its
 ---hits as its base does: the game's tables of both know the game's model numbers only. The effect
 ---table is read for the base's number unless it has a row for the model's own number (a mod may add
 ---one); the hit timing is the base's unless `hit` gives one. A mod's `rq.ain.hook` on
@@ -10579,11 +10594,15 @@ function monster.models() end
 ---call's id; for a `file` that is not a text, outside the mod's folder, missing or larger than
 ---64 MB, or that the game cannot draw (with the file's problems), `textures` beside it, `motions`
 ---without it or naming an animation the file lacks, a needed moment with no animation, and a `hit`
----that is not a whole number from 0 to 100. A call that raises an error changes nothing.
+---that is not a whole number from 0 to 100; for `animations` that are not a text, beside `file`,
+---outside the mod's folder, missing or larger than 64 MB, or that the base's model cannot play (no
+---animation, no node that is one of its bones, a bone that changes its size, with the file's
+---problems), and animations of which none plays a moment of a fight. A call that raises an error
+---changes nothing.
 ---
 ---Since: 2.40.0
 ---Changed: 2.64.0 `textures`; the base's attack effects and hit timing.
----Changed: 2.73.0 `file`, `motions` and `hit`.
+---Changed: 2.73.0 `file`, `animations`, `motions` and `hit`.
 ---
 ---```lua
 ---local ROACH_MODEL = 100122  -- rq.monster.get(rq.ids.monster.COCKROACH).model
@@ -10600,8 +10619,11 @@ function monster.models() end
 ---local SLIME = rq.monster.model({ id = "mymod:slime", base = ROACH_MODEL, file = "models/slime.glb",
 ---  motions = { big_attack = "splash" }, hit = 50 })
 ---rq.monster.define({ id = "mymod:slime", base = rq.ids.monster.COCKROACH, name = "Slime", model = SLIME })
+----- The Cockroach with a dance of the mod's own as its attack; its idle and damage stay the game's.
+---local DANCER = rq.monster.model({ id = "mymod:dancer", base = ROACH_MODEL,
+---  animations = "models/roach-dance.glb", motions = { attack = "dance" } })
 ---```
----@param def rq.ModelDef The base model and its size and place, or the mod's own file.
+---@param def rq.ModelDef The base model and its size and place, its animations of the mod's own, or the mod's own file.
 ---@return integer model The model number.
 function monster.model(def) end
 

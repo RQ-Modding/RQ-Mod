@@ -276,6 +276,13 @@ struct cg *RE_mod_texture(struct archive_data *game, const char *path, const cha
 struct rq_glb;
 struct rq_glb *RE_mod_model(const char *path);
 
+/* RQ MOD: an animations file a mod gave a game model (rq_glb_open_moves) for the model loaded from
+ * `path`, or NULL. Such a model loads from a folder marked "\*<number>\" (as one with textures of
+ * its own): model_load puts the file's animations in the model's motion cache, where motion_load
+ * finds them before the archive's .MOT of the same name. Borrowed as RE_mod_model's. Defined by
+ * the program that links the 3D code. */
+struct rq_glb *RE_mod_moves(const char *path);
+
 // renderer.c
 
 struct RE_renderer *RE_renderer_new(void);

@@ -80,6 +80,9 @@ struct rq_derived {
 	char *stem;
 	char *motion[5];
 	int frames[5];
+	/* A game model with an animations file (2.73.0): marked as for textures of its own, motion[k]
+	 * the file's animation for the motions it plays, the base's for the rest. */
+	bool moves;
 };
 static struct rq_derived *rq_derived = NULL;
 static unsigned rq_nderived = 0;
@@ -371,6 +374,47 @@ static void rq_file_motions(struct monster *m, const struct rq_derived *d, const
 	m->nr_motions = 5;
 }
 
+/* A game model with an animations file (2.73.0) plays the file's animation whole for each moment the
+ * file plays, as a model of a mod's file does, under the base's name for that motion (else the
+ * game's for the moment) and with the base's effects, a big attack the base lacks taking its
+ * attack's; the base's own motions play the rest. */
+static void rq_moves_motions(struct monster *m, const struct rq_derived *d, const struct monster *base)
+{
+	static const char *const names[5] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ" };
+	unsigned need = m->nr_motions;
+
+	for (int s = 0; s < 5; s++) {
+		if (d->motion[s] && names[s] && (unsigned)s + 1 > need)
+			need = (unsigned)s + 1;
+	}
+	if (need > m->nr_motions) {
+		m->motions = xrealloc_array(m->motions, m->nr_motions, need, sizeof *m->motions);
+		m->nr_motions = need;
+	}
+	for (int s = 0; s < 5; s++) {
+		struct motion *mo = &m->motions[s];
+		int from = s;
+		if (!d->motion[s] || !names[s])
+			continue;
+		if (s == 2 && !(base->nr_motions > 2 && base->motions[2].name && base->motions[2].name[0]))
+			from = 1;
+		if (!mo->name || !mo->name[0]) {
+			free(mo->name);
+			mo->name = utf2sjis(names[s], 0);
+		}
+		free(mo->data_name);
+		mo->data_name = strdup(d->motion[s]);
+		mo->type = MOTION_LOOP;
+		mo->frame_begin = mo->loop_frame_begin = 0;
+		mo->frame_end = mo->loop_frame_end = d->frames[s] > 1 ? d->frames[s] - 1 : 0;
+		if (from != s) {
+			free(mo->effect_name);
+			mo->effect_name = (unsigned)from < base->nr_motions && base->motions[from].effect_name
+				? strdup(base->motions[from].effect_name) : NULL;
+		}
+	}
+}
+
 static void rq_apply_one(unsigned k)
 {
 	struct rq_derived *d = &rq_derived[k];
@@ -401,13 +445,16 @@ static void rq_apply_one(unsigned k)
 		return;
 	}
 	/* A model with textures of its own loads from "*<number>\<base's folder>": the plugins keep it
-	 * apart from the base, and the 3D code reads the base's files (3d/rq_textures.h). */
-	if (d->textures && m->poly_name && m->poly_name[0]) {
+	 * apart from the base, and the 3D code reads the base's files (3d/rq_textures.h). One with an
+	 * animations file too, where modloader_model.c gives the 3D code the file (RE_mod_moves). */
+	if ((d->textures || d->moves) && m->poly_name && m->poly_name[0]) {
 		char *marked = xmalloc(strlen(m->poly_name) + 16);
 		sprintf(marked, "*%u\\%s", 100000u + at, m->poly_name);
 		free(m->poly_name);
 		m->poly_name = marked;
 	}
+	if (d->moves)
+		rq_moves_motions(m, d, &monsters[d->base]);
 }
 
 static void rq_apply_derived(void)
@@ -502,6 +549,24 @@ int rq_model_derive_file(int slot, int base, float scale, float x, float y, floa
 		return -1;
 	struct rq_derived *d = &rq_derived[slot];
 	*d = (struct rq_derived){ base, scale, x, y, z, false, strdup(stem), { NULL }, { 0 } };
+	for (int s = 0; s < 5; s++) {
+		d->motion[s] = motion[s] ? strdup(motion[s]) : NULL;
+		d->frames[s] = motion[s] ? frames[s] : 0;
+	}
+	rq_apply_one(slot);
+	return rq_file_count + slot;
+}
+
+int rq_model_derive_moves(int slot, int base, float scale, float x, float y, float z, bool textures,
+                          const char *const motion[5], const int frames[5])
+{
+	if (!rq_models_ensure() || base < 0 || (unsigned)base >= rq_file_count)
+		return -1;
+	if ((slot = rq_derive_slot(slot)) < 0)
+		return -1;
+	struct rq_derived *d = &rq_derived[slot];
+	*d = (struct rq_derived){ base, scale, x, y, z, textures, NULL, { NULL }, { 0 } };
+	d->moves = true;
 	for (int s = 0; s < 5; s++) {
 		d->motion[s] = motion[s] ? strdup(motion[s]) : NULL;
 		d->frames[s] = motion[s] ? frames[s] : 0;

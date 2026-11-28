@@ -693,6 +693,25 @@ struct model *model_load(struct archive *aar, const char *path)
 			ht_put(model->mot_cache, mot->name, mot);
 		}
 	}
+	// RQ MOD: a game model a mod gave an animations file plays the file's animations the same way,
+	// each in the place of the archive's .MOT of its name; the game's other motions load as ever.
+	struct rq_glb *moves = glb ? NULL : RE_mod_moves(path);
+	if (moves && model->mot_cache) {
+		for (int i = 0; i < rq_glb_animations(moves); i++) {
+			struct mot *mot = rq_glb_mot(moves, i);
+			if (!mot)
+				continue;
+			if (mot->nr_bones != pol->nr_bones || ht_get(model->mot_cache, mot->name, NULL)) {
+				if (mot->nr_bones != pol->nr_bones)
+					WARNING("%s: the animations file's \"%s\" moves %u bones, the model has %u", path, mot->name,
+					        mot->nr_bones, pol->nr_bones);
+				mot_free(mot);
+				continue;
+			}
+			mot_reorder(model, mot);
+			ht_put(model->mot_cache, mot->name, mot);
+		}
+	}
 
 	pol_compute_aabb(pol, model->aabb);
 

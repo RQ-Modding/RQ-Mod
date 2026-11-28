@@ -97,6 +97,11 @@ static struct archive *tex_archive(void)
 	return g_aar;
 }
 
+struct archive *rq_reign_archive(void)
+{
+	return tex_archive();
+}
+
 /* A folder or a name in the archive's terms, in place: ASCII upper case, \, no \ at the end. */
 static void norm(char *s)
 {

@@ -21,6 +21,9 @@
  * own (y up, metres, a triangle's front counter-clockwise), as Rance Browser's export of a game
  * model writes them, so a game model exported and read back draws as the game's.
  *
+ * An animations file (rq_glb_open_moves) gives a game model new moves instead: its bones are the
+ * game model's, found in the file by their names, and only its animations are read.
+ *
  * Opening a file checks all of it: every problem with its place, in plain words, as an error (the
  * file is refused) or a note (it loads, something is left out). No file access: the caller gives
  * the bytes, and a function that reads the files a .gltf names. Rance Browser keeps a copy
@@ -74,12 +77,40 @@ struct rq_glb;
  */
 struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
                            struct rq_glb_report *report);
+
+/* A bone of the game model an animations file moves, as the model's .POL has it. */
+struct rq_glb_bone {
+	const char *name;   /* Shift-JIS, as the .POL names it */
+	uint32_t id;        /* the .POL's id, which Rance Browser's export writes as rq_bone_id */
+	int parent;         /* its parent's index in the list, or -1 */
+	float pos[3];       /* the .POL's pos and rotq: model.c's inverse bind matrix is R(rotq) T(pos) */
+	float rotq[4];
+};
+
+/* A game model's skeleton from its .POL, as rq_glb_open_moves takes it: in the .POL's order, each
+ * name borrowed from pol, each parent found by its id (-1 for one the .POL lacks). *n gets the
+ * count; free the list with free(). */
+struct rq_glb_bone *rq_glb_pol_bones(const struct pol *pol, int *n);
+
+/*
+ * Reads and checks an animations file for a game model: its skeleton `bones` (nbones of them, in
+ * the .POL's order). A bone is the file's node named as the game names it (rq_name, else its name;
+ * its rq_bone_id where the names do not tell); a bone the file lacks keeps its place from its
+ * parent bone, as at rest. Each animation turns and moves the model's points as the file's bones
+ * move from the file's rest, which may differ from the model's (a note names a joint at another
+ * place, about which the game's mesh then bends). The file's meshes
+ * and pictures are left out. rq_glb_pol gives NULL; the animations are .MOTs for those bones in
+ * their order. NULL when the file has an error: no animation, no bone of the model, a bone whose
+ * size changes.
+ */
+struct rq_glb *rq_glb_open_moves(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                                 const struct rq_glb_bone *bones, int nbones, struct rq_glb_report *report);
 void rq_glb_free(struct rq_glb *glb);
 void rq_glb_report_free(struct rq_glb_report *report);
 
 /* What model_load reads in the place of the .POL and the .amt: new on each call, freed by
  * pol_free and amt_free. The amt is NULL when no material has the game's specular or shadow
- * values. */
+ * values; both are NULL for an animations file. */
 struct pol *rq_glb_pol(const struct rq_glb *glb);
 struct amt *rq_glb_amt(const struct rq_glb *glb);
 
@@ -120,7 +151,8 @@ struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name);
 int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report);
 
 struct rq_glb_info {
-	int bones;          /* 0: a still model */
+	int bones;          /* 0: a still model; an animations file: the game model's */
+	int moved;          /* an animations file: the game model's bones it names (the rest held) */
 	bool skinned;       /* the bones are a skin's (else the nodes that move, or none) */
 	int meshes;         /* the meshes drawn (the walk mesh apart) */
 	int triangles;

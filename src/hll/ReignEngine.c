@@ -55,6 +55,12 @@ struct rq_glb *RE_mod_model(const char *path)
 	(void)path;
 	return NULL;
 }
+// RQ MOD: nor new moves for a game model.
+struct rq_glb *RE_mod_moves(const char *path)
+{
+	(void)path;
+	return NULL;
+}
 #define rq_pending_clear(handle) ((void)(handle))
 #define rq_drop_stale(handle, self, name) ((void)0)
 #else
@@ -177,7 +183,8 @@ static void rq_drop_stale(int handle, int self, const char *name)
 		p->model_cache = r.ht;
 		model_free(m);
 		char *shown = sjis2utf(name, 0);
-		rq_log("%s: dropped %s from plugin %d", strstr(name, "\\*g") ? "model" : "texture", shown, handle);
+		rq_log("%s: dropped %s from plugin %d", strstr(name, "\\*g") || RE_mod_moves(name) ? "model" : "texture", shown,
+		       handle);
 		free(shown);
 	}
 	rq_pending_take(pend, at);
@@ -308,14 +315,17 @@ static bool ReignEngine_LoadInstance(int plugin, int instance, struct string *na
 {
 	rq_drop_stale(plugin, instance, name->text);
 #ifdef RQ_MODLOADER
-	// RQ MOD: a mod's own model (modloader_model.c) built from its file: the time in the log.
-	if (strstr(name->text, "\\*g")) {
+	// RQ MOD: a mod's own model (modloader_model.c) built from its file, or a game model loaded
+	// with a mod's animations file: the time in the log.
+	bool file = strstr(name->text, "\\*g") != NULL;
+	if (file || RE_mod_moves(name->text)) {
 		struct RE_plugin *p = RE_get_plugin(plugin);
 		bool kept = p && p->model_cache && ht_get(p->model_cache, name->text, NULL);
 		uint64_t t0 = SDL_GetPerformanceCounter();
 		bool ok = RE_instance_load(get_instance(plugin, instance), name->text);
 		if (!kept)
-			rq_log("model: %s %s in %.1f ms", name->text, ok ? "built" : "not built",
+			rq_log("model: %s %s in %.1f ms", name->text,
+			       file ? (ok ? "built" : "not built") : (ok ? "loaded with its animations file" : "not loaded"),
 			       (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency());
 		return ok;
 	}

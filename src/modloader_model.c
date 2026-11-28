@@ -8,6 +8,11 @@
  * (3d/model.c) asks RE_mod_model for each model it loads and builds the one marked so from the file
  * (3d/rq_glb.h) in the place of the game's files. No game model has the mark, so a game model costs
  * one look for it.
+ *
+ * rq.monster.model's `animations` gives a game model new moves from a file (model_moves_stage reads
+ * it against the base's skeleton, model_moves_commit gives it its entry), its folder marked
+ * "*<number>\<base's folder>" as for textures of its own: the 3D code asks RE_mod_moves for the
+ * model and puts the file's animations in its motion cache. With no such file, one look at a count.
  */
 
 #ifdef RQ_MODLOADER
@@ -24,9 +29,12 @@
 #include "lauxlib.h"
 
 #include "system4.h"
+#include "system4/archive.h"
+#include "system4/utfsjis.h"
 
 #include "3d/3d_internal.h"
 #include "3d/rq_glb.h"
+#include "3d/rq_textures.h"
 #include "modloader.h"
 #include "modloader_priv.h"
 
@@ -74,12 +82,48 @@ struct rq_glb *RE_mod_model(const char *path)
 	return NULL;
 }
 
+/* An animations file a mod gave a game model, by the number of the model's entry, which its
+ * folder's mark carries. */
+struct moves_file {
+	unsigned no;          /* 100000 + the entry's place */
+	char *file;           /* the path the mod gave, UTF-8 */
+	char *folder;         /* the base's folder in the archive's terms, whose models a change reloads */
+	size_t bytes;
+	struct rq_glb *glb;
+};
+static struct moves_file *g_moves;
+static int g_nmoves;
+static struct moves_file g_moves_staged;
+
+static void free_moves(struct moves_file *m)
+{
+	free(m->file);
+	free(m->folder);
+	rq_glb_free(m->glb);
+	memset(m, 0, sizeof *m);
+}
+
+struct rq_glb *RE_mod_moves(const char *path)
+{
+	int no;
+
+	if (!g_nmoves || !(no = rq_textures_mark(path)))
+		return NULL;
+	for (int i = 0; i < g_nmoves; i++) {
+		if (g_moves[i].no == (unsigned)no)
+			return g_moves[i].glb;
+	}
+	return NULL;
+}
+
 void rq_model_stats(int *count, size_t *bytes)
 {
 	size_t total = 0;
 	for (int i = 0; i < g_nmodels; i++)
 		total += g_models[i].bytes;
-	*count = g_nmodels;
+	for (int i = 0; i < g_nmoves; i++)
+		total += g_moves[i].bytes;
+	*count = g_nmodels + g_nmoves;
 	*bytes = total;
 }
 
@@ -167,6 +211,89 @@ static char *file_stem(const char *rel)
 	return out;
 }
 
+/* The file at rel in the mod's folder, read whole: its bytes, or NULL with nil and the error's text
+ * pushed. */
+static uint8_t *stage_read(lua_State *L, const char *rel, const char *who, size_t *size)
+{
+	char full[RQ_PATH_MAX];
+	uint8_t *data;
+	bool too_big;
+	double mb = 0;
+	FILE *f;
+
+	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full)) {
+		lua_pushnil(L);
+		lua_pushfstring(L, "%s: file '%s' is not inside the mod folder", who, rel);
+		return NULL;
+	}
+	data = read_whole(full, size, &too_big, &mb);
+	if (data)
+		return data;
+	lua_pushnil(L);
+	if (too_big) {
+		char text[64];
+		snprintf(text, sizeof text, "%.1f MB", mb);
+		lua_pushfstring(L, "%s: %s: the file is %s: the most is %d MB", who, rel, text, (int)(RQ_GLB_MAX_FILE / 1048576u));
+	} else if ((f = rq_fopen(full, "rb"))) {
+		fclose(f);
+		lua_pushfstring(L, "%s: file '%s' cannot be read", who, rel);
+	} else {
+		lua_pushfstring(L, "%s: file '%s' not found in the mod folder", who, rel);
+	}
+	return NULL;
+}
+
+/* Every problem of the report to the log; a refused file's first errors pushed after nil (2
+ * results), else the count of its notes (0 results). */
+static int stage_report(lua_State *L, const char *who, const char *rel, const struct rq_glb_report *rep, bool refused,
+                        int *notes)
+{
+	luaL_Buffer b;
+	int shown = 0, errors = 0;
+
+	*notes = 0;
+	for (int i = 0; i < rep->nproblems; i++) {
+		rq_log("model: %s: %s: %s: %s", who, rel, rep->problems[i].error ? "error" : "note", rep->problems[i].text);
+		errors += rep->problems[i].error;
+		*notes += !rep->problems[i].error;
+	}
+	if (!refused)
+		return 0;
+	lua_pushnil(L);
+	luaL_buffinit(L, &b);
+	luaL_addstring(&b, who);
+	luaL_addstring(&b, ": ");
+	luaL_addstring(&b, rel);
+	luaL_addstring(&b, ": ");
+	for (int i = 0; i < rep->nproblems && shown < 3; i++) {
+		if (!rep->problems[i].error)
+			continue;
+		if (shown++)
+			luaL_addstring(&b, "; ");
+		luaL_addstring(&b, rep->problems[i].text);
+	}
+	if (!shown)
+		luaL_addstring(&b, "the file cannot be read");
+	if (errors > shown) {
+		char more[96];
+		snprintf(more, sizeof more, " (and %d more in rqmod.log)", errors - shown);
+		luaL_addstring(&b, more);
+	}
+	luaL_pushresult(&b);
+	return 2;
+}
+
+/* The whole call's milliseconds since t0 and the part spent reading the file from the disk (a
+ * file's first read after it was written or copied can take several times its check), as texts. */
+static void stage_times(uint64_t t0, uint64_t disk_ticks, char ms[32], char disk[32])
+{
+	double freq = (double)SDL_GetPerformanceFrequency();
+	snprintf(ms, 32, "%.1f", (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / freq);
+	snprintf(disk, 32, "%.1f", (double)disk_ticks * 1000.0 / freq);
+}
+
+static void push_contents(lua_State *L, struct rq_glb *glb, int notes);
+
 /* model_file_stage(file, who) -> a table of what the file holds, or nil and the error's text.
  * Reads and checks the file; every problem goes to the log, the first errors to the text. The file
  * waits for model_file_commit (a new stage drops one that waits). The table: animations (their
@@ -176,97 +303,48 @@ static int l_model_file_stage(lua_State *L)
 {
 	const char *rel = luaL_checkstring(L, 1);
 	const char *who = luaL_checkstring(L, 2);
-	char full[RQ_PATH_MAX];
 	struct read_ctx ctx = { L, 0 };
 	struct rq_glb_report rep = { 0 };
 	struct rq_glb *glb;
 	uint8_t *data;
 	size_t size = 0;
-	bool too_big;
-	double mb = 0;
+	int notes, r;
 	uint64_t t0 = SDL_GetPerformanceCounter();
 
 	free_model(&g_staged);
-	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full)) {
-		lua_pushnil(L);
-		lua_pushfstring(L, "%s: file '%s' is not inside the mod folder", who, rel);
-		return 2;
-	}
-	data = read_whole(full, &size, &too_big, &mb);
+	data = stage_read(L, rel, who, &size);
 	uint64_t t_read = SDL_GetPerformanceCounter();
-	if (!data) {
-		FILE *f;
-		lua_pushnil(L);
-		if (too_big) {
-			char text[64];
-			snprintf(text, sizeof text, "%.1f MB", mb);
-			lua_pushfstring(L, "%s: %s: the file is %s: the most is %d MB", who, rel, text,
-			                (int)(RQ_GLB_MAX_FILE / 1048576u));
-		} else if ((f = rq_fopen(full, "rb"))) {
-			fclose(f);
-			lua_pushfstring(L, "%s: file '%s' cannot be read", who, rel);
-		} else {
-			lua_pushfstring(L, "%s: file '%s' not found in the mod folder", who, rel);
-		}
+	if (!data)
 		return 2;
-	}
 	ctx.bytes = size;
 	glb = rq_glb_open(data, size, rel, read_beside, &ctx, &rep);
 	free(data);
-	for (int i = 0; i < rep.nproblems; i++)
-		rq_log("model: %s: %s: %s: %s", who, rel, rep.problems[i].error ? "error" : "note", rep.problems[i].text);
-	if (!glb) {
-		luaL_Buffer b;
-		int shown = 0, errors = 0;
-		for (int i = 0; i < rep.nproblems; i++)
-			errors += rep.problems[i].error;
-		lua_pushnil(L);
-		luaL_buffinit(L, &b);
-		luaL_addstring(&b, who);
-		luaL_addstring(&b, ": ");
-		luaL_addstring(&b, rel);
-		luaL_addstring(&b, ": ");
-		for (int i = 0; i < rep.nproblems && shown < 3; i++) {
-			if (!rep.problems[i].error)
-				continue;
-			if (shown++)
-				luaL_addstring(&b, "; ");
-			luaL_addstring(&b, rep.problems[i].text);
-		}
-		if (!shown)
-			luaL_addstring(&b, "the file cannot be read");
-		if (errors > shown) {
-			char more[96];
-			snprintf(more, sizeof more, " (and %d more in rqmod.log)", errors - shown);
-			luaL_addstring(&b, more);
-		}
-		luaL_pushresult(&b);
-		rq_glb_report_free(&rep);
-		return 2;
-	}
+	r = stage_report(L, who, rel, &rep, !glb, &notes);
+	rq_glb_report_free(&rep);
+	if (!glb)
+		return r;
 
 	struct rq_glb_info info;
-	int notes = 0, n = rq_glb_animations(glb);
-	for (int i = 0; i < rep.nproblems; i++)
-		notes += !rep.problems[i].error;
-	rq_glb_report_free(&rep);
+	int n = rq_glb_animations(glb);
 	rq_glb_info(glb, &info);
 	g_staged.glb = glb;
 	g_staged.file = xstrdup(rel);
 	g_staged.stem = file_stem(rel);
 	g_staged.bytes = ctx.bytes;
 	{
-		/* the whole call, and the part spent reading the file from the disk (a file's first read
-		 * after it was written or copied can take several times its check) */
 		char ms[32], disk[32];
-		double freq = (double)SDL_GetPerformanceFrequency();
-		snprintf(ms, sizeof ms, "%.1f", (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / freq);
-		snprintf(disk, sizeof disk, "%.1f", (double)(t_read - t0) * 1000.0 / freq);
+		stage_times(t0, t_read - t0, ms, disk);
 		rq_log("model: %s: %s read in %s ms (%s of them reading the file): %d bones, %d meshes, %d triangles, "
 		       "%d pictures, %d animations, %d notes", who, rel, ms, disk, info.bones, info.meshes, info.triangles,
 		       info.pictures, n, notes);
 	}
+	push_contents(L, glb, notes);
+	return 1;
+}
 
+static void push_contents(lua_State *L, struct rq_glb *glb, int notes)
+{
+	int n = rq_glb_animations(glb);
 	lua_createtable(L, 0, 4);
 	lua_createtable(L, n, 0);
 	for (int i = 0; i < n; i++) {
@@ -297,7 +375,6 @@ static int l_model_file_stage(lua_State *L)
 	}
 	lua_pushinteger(L, notes);
 	lua_setfield(L, -2, "notes");
-	return 1;
 }
 
 static int find_model(unsigned no)
@@ -457,8 +534,219 @@ static int l_model_file_unstage(lua_State *L)
 	return 0;
 }
 
+/* ---- an animations file for a game model ---- */
+
+/* The skeleton of the model table's entry `base` from its .POL in the game's archive, in the
+ * .POL's order (each name borrowed from *pol_out, which the caller frees with pol_free), and the
+ * base's folder in the archive's terms (Shift-JIS, upper case, \), whose kept models a change loads
+ * again; false with the reason. */
+static bool base_skeleton(int base, struct pol **pol_out, struct rq_glb_bone **out, int *n, char *folder, size_t flen,
+                          char *why, size_t wlen)
+{
+	char *name = NULL, *poly = NULL, *sjis, dir[RQ_PATH_MAX];
+	float s, x, y, z;
+	int motions;
+	struct archive *aar;
+	struct archive_data *f = NULL;
+	struct pol *pol = NULL;
+
+	if (!rq_model_info(base, &name, &poly, &s, &x, &y, &z, &motions)) {
+		snprintf(why, wlen, "no base model");
+		return false;
+	}
+	free(name);
+	sjis = utf2sjis(poly, 0);
+	snprintf(dir, sizeof dir, "Data\\PolyData\\Chara\\%s", sjis ? sjis : "");
+	free(sjis);
+	aar = rq_reign_archive();
+	if (aar && poly[0])
+		f = RE_get_aar_entry(aar, dir, strrchr(dir, '\\') + 1, ".POL");
+	if (f) {
+		pol = pol_parse(f->data, f->size);
+		archive_free_data(f);
+	}
+	if (!pol) {
+		snprintf(why, wlen, "the game model's %s.POL cannot be read", poly[0] ? poly : "(no folder)");
+		free(poly);
+		return false;
+	}
+	free(poly);
+	snprintf(folder, flen, "%s", dir);
+	sjis_normalize_path(folder);
+	*pol_out = pol;
+	*out = rq_glb_pol_bones(pol, n);
+	return true;
+}
+
+/* model_moves_stage(file, base_index, who) -> what the file holds (model_file_stage's table, with
+ * moved: the base's bones the file names, and bones: the base's), or nil and the error's text.
+ * Reads and checks an animations file against the base's skeleton; it waits for
+ * model_moves_commit. */
+static int l_model_moves_stage(lua_State *L)
+{
+	const char *rel = luaL_checkstring(L, 1);
+	int base = (int)luaL_checkinteger(L, 2);
+	const char *who = luaL_checkstring(L, 3);
+	struct read_ctx ctx = { L, 0 };
+	struct rq_glb_report rep = { 0 };
+	struct rq_glb_bone *bones = NULL;
+	struct pol *pol = NULL;
+	struct rq_glb *glb;
+	struct rq_glb_info info;
+	char folder[RQ_PATH_MAX], why[RQ_PATH_MAX + 64], ms[32], disk[32];
+	int nbones = 0, notes, r;
+	size_t size = 0;
+	uint8_t *data;
+	uint64_t t0 = SDL_GetPerformanceCounter(), t1, t_read;
+
+	free_moves(&g_moves_staged);
+	if (!base_skeleton(base, &pol, &bones, &nbones, folder, sizeof folder, why, sizeof why)) {
+		lua_pushnil(L);
+		lua_pushfstring(L, "%s: animations: %s", who, why);
+		return 2;
+	}
+	t1 = SDL_GetPerformanceCounter();
+	data = stage_read(L, rel, who, &size);
+	t_read = SDL_GetPerformanceCounter();
+	if (!data) {
+		pol_free(pol);
+		free(bones);
+		return 2;
+	}
+	ctx.bytes = size;
+	glb = rq_glb_open_moves(data, size, rel, read_beside, &ctx, bones, nbones, &rep);
+	free(data);
+	pol_free(pol);
+	free(bones);
+	r = stage_report(L, who, rel, &rep, !glb, &notes);
+	rq_glb_report_free(&rep);
+	if (!glb)
+		return r;
+	rq_glb_info(glb, &info);
+	g_moves_staged.glb = glb;
+	g_moves_staged.file = xstrdup(rel);
+	g_moves_staged.folder = xstrdup(folder);
+	g_moves_staged.bytes = ctx.bytes;
+	stage_times(t0, t_read - t1, ms, disk);
+	rq_log("model: %s: %s read in %s ms (%s of them reading the file): animations for %d of the game model's %d "
+	       "bones, %d animations, %d notes", who, rel, ms, disk, info.moved, info.bones, info.animations, notes);
+	push_contents(L, glb, notes);
+	lua_pushinteger(L, info.moved);
+	lua_setfield(L, -2, "moved");
+	lua_pushinteger(L, info.bones);
+	lua_setfield(L, -2, "bones");
+	return 1;
+}
+
+static int find_moves(unsigned no)
+{
+	for (int i = 0; i < g_nmoves; i++) {
+		if (g_moves[i].no == no)
+			return i;
+	}
+	return -1;
+}
+
+/* The model numbered no plays its old file's moves no more: each plugin keeping it under its mark
+ * loads it again at its next load, and the file is let go. */
+static void drop_moves(int i)
+{
+	rq_reign_texture_changed(g_moves[i].folder, NULL, (int)g_moves[i].no);
+	free_moves(&g_moves[i]);
+	g_moves[i] = g_moves[--g_nmoves];
+}
+
+/* model_moves_commit(slot, base, scale, x, y, z, textures, motions, who) -> the entry's index, or
+ * nil. The staged animations file gives the entry its moves: motions maps the motions 0, 1, 2 and 4
+ * to its animations (1 on), the base's own playing the rest. slot -1 adds an entry, else changes
+ * that one, as model_derive; textures: it has textures of its own too. The log names what each
+ * moment plays. */
+static int l_model_moves_commit(lua_State *L)
+{
+	static const char *const moment[5] = { "idle", "attack", "big attack", NULL, "damage" };
+	int slot = (int)luaL_checkinteger(L, 1);
+	int base = (int)luaL_checkinteger(L, 2);
+	float scale = (float)luaL_checknumber(L, 3);
+	float x = (float)luaL_checknumber(L, 4), y = (float)luaL_checknumber(L, 5), z = (float)luaL_checknumber(L, 6);
+	bool textures = lua_toboolean(L, 7);
+	const char *who = luaL_checkstring(L, 9);
+	const char *motion[5] = { NULL };
+	int frames[5] = { 0 }, index[5] = { -1, -1, -1, -1, -1 };
+	char plays[5][160];
+	unsigned no;
+	int at, i;
+
+	luaL_checktype(L, 8, LUA_TTABLE);
+	if (!g_moves_staged.glb)
+		return 0;
+	for (int s = 0; s < 5; s++) {
+		lua_rawgeti(L, 8, s);
+		if (lua_isinteger(L, -1)) {
+			lua_Integer a = lua_tointeger(L, -1);
+			if (a >= 1 && a <= rq_glb_animations(g_moves_staged.glb)) {
+				index[s] = (int)a - 1;
+				motion[s] = rq_glb_animation_mot_name(g_moves_staged.glb, index[s]);
+				frames[s] = rq_glb_animation_frames(g_moves_staged.glb, index[s]);
+			}
+		}
+		lua_pop(L, 1);
+	}
+	at = rq_model_derive_moves(slot, base, scale, x, y, z, textures, motion, frames);
+	if (at < 0)
+		return 0;
+	no = MODEL0 + (unsigned)at;
+	for (int s = 0; s < 5; s++) {
+		plays[s][0] = '\0';
+		if (!moment[s])
+			continue;
+		if (index[s] < 0)
+			snprintf(plays[s], sizeof plays[s], "%s: the game model's", moment[s]);
+		else
+			snprintf(plays[s], sizeof plays[s], "%s: \"%s\" (%d frames)", moment[s],
+			         rq_glb_animation_name(g_moves_staged.glb, index[s]), frames[s]);
+	}
+	rq_log("model: %s: %s moves model %u on %u: %s, %s, %s, %s", who, g_moves_staged.file, no,
+	       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4]);
+	if ((i = find_moves(no)) >= 0)
+		drop_moves(i);
+	g_moves = xrealloc(g_moves, (size_t)(g_nmoves + 1) * sizeof *g_moves);
+	g_moves[g_nmoves] = g_moves_staged;
+	g_moves[g_nmoves].no = no;
+	g_nmoves++;
+	memset(&g_moves_staged, 0, sizeof g_moves_staged);
+	/* a copy a plugin keeps under the mark plays the file at its next load */
+	rq_reign_texture_changed(g_moves[g_nmoves - 1].folder, NULL, (int)no);
+	lua_pushinteger(L, at);
+	return 1;
+}
+
+/* model_moves_drop(no): the model numbered no plays no animations file any more. */
+static int l_model_moves_drop(lua_State *L)
+{
+	int i = find_moves((unsigned)luaL_checkinteger(L, 1));
+	if (i >= 0)
+		drop_moves(i);
+	return 0;
+}
+
+/* model_moves_unstage(): the staged animations file is let go. */
+static int l_model_moves_unstage(lua_State *L)
+{
+	(void)L;
+	free_moves(&g_moves_staged);
+	return 0;
+}
+
 void rq_model_private(lua_State *L, int priv)
 {
+	lua_pushcfunction(L, l_model_moves_stage);
+	lua_setfield(L, priv, "model_moves_stage");
+	lua_pushcfunction(L, l_model_moves_commit);
+	lua_setfield(L, priv, "model_moves_commit");
+	lua_pushcfunction(L, l_model_moves_drop);
+	lua_setfield(L, priv, "model_moves_drop");
+	lua_pushcfunction(L, l_model_moves_unstage);
+	lua_setfield(L, priv, "model_moves_unstage");
 	lua_pushcfunction(L, l_model_file_stage);
 	lua_setfield(L, priv, "model_file_stage");
 	lua_pushcfunction(L, l_model_file_commit);

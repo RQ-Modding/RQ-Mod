@@ -43,6 +43,11 @@
  *   rq_cut, rq_light_map, rq_normal_map, rq_specular, rq_order, rq_motions' txa...) give back what
  *   glTF has no word for, or what Blender drops (an unlit material's normal map). A picture they
  *   name is found with or without its extension, which Blender drops too.
+ * - An animations file (rq_glb_open_moves): the bones are the game model's skeleton, each the node
+ *   that has its game name and its rq_bone_id, else its name, else its id. A bone's frame is its
+ *   node's place times the move from the node's rest to the bone's bind, so a bone deforms the
+ *   game's mesh as the file's skin deforms its own: a rest the import changed (Blender's bone
+ *   directions) changes nothing. A bone with no node keeps its bind's place from its parent.
  */
 
 #include <math.h>
@@ -74,7 +79,7 @@ static double rq_glb_atof(const char *s);
 /* Problems of one kind written out; the rest are counted. */
 #define MAX_PER_KIND 3
 
-enum { MODE_STILL, MODE_SKIN, MODE_NODES };
+enum { MODE_STILL, MODE_SKIN, MODE_NODES, MODE_MOVES };
 enum { ROLE_COLOR, ROLE_NORMAL, ROLE_LIGHT, ROLE_SPECULAR, ROLE_ALPHA };
 
 struct glb_image {
@@ -126,11 +131,15 @@ struct kind {
 };
 
 struct bone_src {
-	const cgltf_node *node;   /* NULL: the bone that stays still */
+	const cgltf_node *node;   /* NULL: the bone that stays still (an animations file: held at rest) */
 	int parent;
-	float size;               /* the size of its place at bind */
-	float pos[3], rot[4];     /* its place at bind, without the size */
+	uint32_t id;              /* the .MOT's id: its index, or the game's (an animations file) */
+	float size;               /* the size of its place at bind (an animations file: the node's rest) */
+	float pos[3], rot[4];     /* its place at bind, without the size (an animations file: the node's rest) */
 	float own[3];             /* without a skin: its node's own size, kept in the points */
+	/* an animations file: with a node, the move from the node's rest to the game's bind; without
+	 * one, the bind's place from its parent's bind (a bone with no parent: its bind) */
+	float dpos[3], drot[4];
 	char *name;               /* Shift-JIS, as the engine's */
 };
 
@@ -156,6 +165,8 @@ struct build {
 	struct bone_src *bones;
 	int nbones;
 	int still_bone;
+	int *order;                /* an animations file: the bones, a parent before its children */
+	int matched;               /* an animations file: the bones a node moves */
 
 	int *mat_of;               /* by material (the last: none given): the .POL's, or -1 */
 	bool *cut_blend;           /* by material: a blend drawn with the opaque meshes (rq_cut) */
@@ -899,6 +910,13 @@ static bool read_scene(struct build *b)
 	if (d->scenes_count > 1)
 		problem(b, false, "other scenes left out", "the file has %d scenes: only \"%s\" is read", (int)d->scenes_count,
 		        scene && scene->name ? scene->name : "the first");
+	if (b->mode == MODE_MOVES) {
+		/* the game model's own meshes are drawn */
+		if (b->ninsts)
+			problem(b, false, "meshes left out", "the file's %d mesh%s left out: an animations file moves the game "
+			        "model's own", b->ninsts, b->ninsts == 1 ? " is" : "es are");
+		return true;
+	}
 	if (!b->ninsts) {
 		problem(b, true, "files with no mesh", "the file has no mesh in its scene: nothing to draw");
 		return false;
@@ -937,6 +955,7 @@ static int add_bone(struct build *b, const cgltf_node *node, int parent)
 	memset(s, 0, sizeof *s);
 	s->node = node;
 	s->parent = parent;
+	s->id = (uint32_t)b->nbones;
 	s->size = 1;
 	s->rot[3] = 1;
 	s->own[0] = s->own[1] = s->own[2] = 1;
@@ -1114,6 +1133,228 @@ static bool read_bones(struct build *b)
 		/* still, with animations: one bone, so the game can play them */
 		b->still_bone = add_bone(b, NULL, -1);
 	}
+	return !b->nerrors;
+}
+
+/* ---- an animations file's bones: the game model's ---- */
+
+/* A node's game name in Shift-JIS (its rq_name, else its name; NULL for none) and its rq_bone_id
+ * (-1 for none), as Rance Browser's export writes them. */
+static char *node_bone_facts(const cgltf_node *n, int64_t *id)
+{
+	cJSON *ex = extras_json(&n->extras);
+	const char *game = json_string(ex, "rq_name");
+	const char *s = game && game[0] ? game : n->name;
+	char *name = s && s[0] ? sjis_name(s, "") : NULL;
+	const cJSON *v = ex ? cJSON_GetObjectItemCaseSensitive(ex, "rq_bone_id") : NULL;
+	*id = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 4294967296.0
+	      && v->valuedouble == floor(v->valuedouble) ? (int64_t)v->valuedouble : -1;
+	cJSON_Delete(ex);
+	return name;
+}
+
+/* "A", "B", "C" (UTF-8) for up to three of the bones in list, and how many more. */
+static void bone_names(const struct build *b, const int *list, int n, char *out, size_t len)
+{
+	out[0] = '\0';
+	size_t o = 0;
+	for (int i = 0; i < n && i < 3 && o < len; i++) {
+		char *u = sjis2utf(b->bones[list[i]].name, 0);
+		o += snprintf(out + o, len - o, "%s\"%s\"", i ? ", " : "", u);
+		free(u);
+	}
+	if (n > 3 && o < len)
+		snprintf(out + o, len - o, " and %d more", n - 3);
+}
+
+static bool read_moves_bones(struct build *b, const struct rq_glb_bone *src, int n)
+{
+	cgltf_data *d = b->d;
+	char lb[300], names[400];
+	b->bone_of = xmalloc((d->nodes_count + 1) * sizeof *b->bone_of);
+	for (cgltf_size i = 0; i <= d->nodes_count; i++)
+		b->bone_of[i] = -1;
+	b->still_bone = -1;
+	if (!src || n <= 0) {
+		problem(b, true, "game models with no bone", "the game model has no bone: it plays no animation");
+		return false;
+	}
+	if (n > MAX_BONES) {
+		problem(b, true, "game models with too many bones", "the game model has %d bones: the game takes %d at most", n,
+		        MAX_BONES);
+		return false;
+	}
+	b->bones = xcalloc(n, sizeof *b->bones);
+	b->nbones = n;
+	float (*bpos)[3] = xmalloc(n * sizeof *bpos);
+	float (*brot)[4] = xmalloc(n * sizeof *brot);
+	for (int k = 0; k < n; k++) {
+		struct bone_src *bs = &b->bones[k];
+		bs->parent = src[k].parent >= 0 && src[k].parent < n && src[k].parent != k ? src[k].parent : -1;
+		bs->id = src[k].id;
+		bs->size = 1;
+		bs->rot[3] = 1;
+		bs->own[0] = bs->own[1] = bs->own[2] = 1;
+		bs->name = xstrdup(src[k].name ? src[k].name : "");
+		/* the bind: model.c's inverse bind matrix R(rotq) T(pos) undone */
+		for (int c = 0; c < 3; c++)
+			bpos[k][c] = -src[k].pos[c];
+		brot[k][0] = -src[k].rotq[0];
+		brot[k][1] = -src[k].rotq[1];
+		brot[k][2] = -src[k].rotq[2];
+		brot[k][3] = src[k].rotq[3];
+		q_normalize(brot[k]);
+	}
+	/* a parent before its children (a loop of parents, which no model has, cut) */
+	int *depth = xcalloc(n, sizeof *depth);
+	for (int k = 0; k < n; k++) {
+		int steps = 0;
+		for (int p = b->bones[k].parent; p >= 0 && steps <= n; p = b->bones[p].parent)
+			steps++;
+		if (steps > n)
+			b->bones[k].parent = -1;
+		depth[k] = steps > n ? 0 : steps;
+	}
+	b->order = xmalloc(n * sizeof *b->order);
+	for (int k = 0; k < n; k++) {
+		int i = k;
+		while (i > 0 && depth[b->order[i - 1]] > depth[k]) {
+			b->order[i] = b->order[i - 1];
+			i--;
+		}
+		b->order[i] = k;
+	}
+	free(depth);
+
+	/* the nodes that can be bones: the scene's, without a mesh */
+	char **cname = xcalloc(d->nodes_count + 1, sizeof *cname);
+	int64_t *cid = xmalloc((d->nodes_count + 1) * sizeof *cid);
+	bool *cand = xcalloc(d->nodes_count + 1, sizeof *cand);
+	for (cgltf_size i = 0; i < d->nodes_count; i++) {
+		cid[i] = -1;
+		if (!b->in_scene[i] || d->nodes[i].mesh)
+			continue;
+		cand[i] = true;
+		cname[i] = node_bone_facts(&d->nodes[i], &cid[i]);
+	}
+	/* each bone the first free node with its name and its id, then with its name, then with its
+	 * id when the file's ids are the model's wherever the names tell */
+	int *node_of = xmalloc(n * sizeof *node_of);
+	for (int k = 0; k < n; k++)
+		node_of[k] = -1;
+	for (int pass = 0; pass < 3; pass++) {
+		if (pass == 2) {
+			bool agree = true;
+			for (int k = 0; k < n; k++) {
+				if (node_of[k] >= 0 && cid[node_of[k]] >= 0 && cid[node_of[k]] != (int64_t)b->bones[k].id)
+					agree = false;
+			}
+			if (!agree)
+				break;
+		}
+		for (int k = 0; k < n; k++) {
+			if (node_of[k] >= 0)
+				continue;
+			const struct bone_src *bs = &b->bones[k];
+			for (cgltf_size i = 0; i < d->nodes_count; i++) {
+				if (!cand[i] || b->bone_of[i] >= 0)
+					continue;
+				bool by_name = cname[i] && !strcmp(cname[i], bs->name);
+				bool by_id = cid[i] == (int64_t)bs->id;
+				if (pass == 0 ? by_name && by_id : pass == 1 ? by_name : by_id) {
+					node_of[k] = (int)i;
+					b->bone_of[i] = k;
+					break;
+				}
+			}
+		}
+	}
+	/* a second node of a bone's name moves nothing */
+	for (cgltf_size i = 0; i < d->nodes_count; i++) {
+		if (!cand[i] || b->bone_of[i] >= 0 || !cname[i])
+			continue;
+		for (int k = 0; k < n; k++) {
+			if (node_of[k] >= 0 && !strcmp(cname[i], b->bones[k].name)) {
+				char lb2[300];
+				char *u = sjis2utf(b->bones[k].name, 0);
+				problem(b, false, "nodes named as a bone twice", "node %s has the name of bone \"%s\", which node %s "
+				        "moves: left out", node_label(b, &d->nodes[i], lb, sizeof lb), u,
+				        node_label(b, &d->nodes[node_of[k]], lb2, sizeof lb2));
+				free(u);
+				break;
+			}
+		}
+	}
+	for (cgltf_size i = 0; i < d->nodes_count; i++)
+		free(cname[i]);
+	free(cname);
+	free(cid);
+	free(cand);
+
+	int *held = xmalloc(n * sizeof *held), nheld = 0;
+	for (int k = 0; k < n; k++) {
+		struct bone_src *bs = &b->bones[k];
+		int ni = node_of[k];
+		if (ni < 0) {
+			/* held at rest: its bind's place from its parent's */
+			held[nheld++] = k;
+			int p = bs->parent;
+			if (p < 0) {
+				memcpy(bs->dpos, bpos[k], sizeof bs->dpos);
+				memcpy(bs->drot, brot[k], sizeof bs->drot);
+			} else {
+				float inv[4] = { -brot[p][0], -brot[p][1], -brot[p][2], brot[p][3] };
+				float dp[3] = { bpos[k][0] - bpos[p][0], bpos[k][1] - bpos[p][1], bpos[k][2] - bpos[p][2] };
+				q_rotate(inv, dp, bs->dpos);
+				q_mul(inv, brot[k], bs->drot);
+				q_normalize(bs->drot);
+			}
+			continue;
+		}
+		const cgltf_node *node = &d->nodes[ni];
+		float axes[3];
+		if (!split_similar(b->rest[ni], bs->pos, bs->rot, &bs->size, axes)) {
+			problem(b, true, "bones sized unevenly at rest", "bone %s: its place at rest is %s (sizes %.3g, %.3g, %.3g): "
+			        "the game's bones only move and turn: apply the armature's scale in Blender (Ctrl+A, All "
+			        "Transforms) and export again", node_label(b, node, lb, sizeof lb),
+			        m4_det3(b->rest[ni]) < 0 ? "mirrored" : "stretched or sheared", axes[0], axes[1], axes[2]);
+			continue;
+		}
+		bs->node = node;
+		b->matched++;
+		/* from the node's rest to the bone's bind */
+		float inv[4] = { -bs->rot[0], -bs->rot[1], -bs->rot[2], bs->rot[3] };
+		float dp[3] = { bpos[k][0] - bs->pos[0], bpos[k][1] - bs->pos[1], bpos[k][2] - bs->pos[2] };
+		q_rotate(inv, dp, bs->dpos);
+		q_mul(inv, brot[k], bs->drot);
+		q_normalize(bs->drot);
+		/* The game's mesh follows the bone as the file's own mesh follows it from the file's rest:
+		 * a rest turned another way (Blender's bone directions) shows nothing, a joint at another
+		 * place bends the game's mesh there. */
+		float mm = len3(dp) * 1000;
+		if (mm > 1)
+			problem(b, false, "bones that rest away from the model's joints", "bone %s rests %.0f mm away from the "
+			        "game model's joint: the game's mesh bends about the file's place", node_label(b, node, lb, sizeof lb),
+			        mm);
+	}
+	if (!b->matched && !b->nerrors) {
+		int *all = xmalloc(n * sizeof *all);
+		for (int k = 0; k < n; k++)
+			all[k] = k;
+		bone_names(b, all, n, names, sizeof names);
+		free(all);
+		problem(b, true, "files that name no bone of the model", "no node of the file has the name of a bone of the "
+		        "game model (%s): name the bones as the game does, as Rance Browser's export of the model names them",
+		        names);
+	} else if (nheld && !b->nerrors) {
+		bone_names(b, held, nheld, names, sizeof names);
+		problem(b, false, "bones held at rest", "the file moves %d of the game model's %d bones: %s, which it lacks, "
+		        "keep their places from their parent bones", b->matched, n, names);
+	}
+	free(held);
+	free(node_of);
+	free(bpos);
+	free(brot);
 	return !b->nerrors;
 }
 
@@ -2080,9 +2321,10 @@ static struct mot *new_mot(const struct build *b, const char *name, int frames)
 	mot->nr_bones = (uint32_t)b->nbones;
 	for (int k = 0; k < b->nbones; k++) {
 		struct mot_bone *mb = xcalloc(1, sizeof(struct mot_bone) + sizeof(struct mot_frame) * frames);
+		int p = b->bones[k].parent;
 		mb->name = xstrdup(b->bones[k].name);
-		mb->id = (uint32_t)k;
-		mb->parent = (uint32_t)b->bones[k].parent;
+		mb->id = b->bones[k].id;
+		mb->parent = p < 0 ? (uint32_t)-1 : b->bones[p].id;
 		mot->motions[k] = mb;
 	}
 	return mot;
@@ -2156,6 +2398,7 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 				problem(b, false, "animated nodes that are no bone", "animation \"%s\" moves %s, %s: left out", name,
 				        node_label(b, src->target_node, lb, sizeof lb), b->mode == MODE_SKIN
 				        ? "which is no bone of the skin (with a skin, only its bones move)"
+				        : b->mode == MODE_MOVES ? "which has no bone's name of the game model"
 				        : "which moves no point of the model");
 			left_out = true;
 			continue;
@@ -2270,6 +2513,7 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 			const struct bone_src *bs = &b->bones[k];
 			float size = 1, axes[3];
 			if (!bs->node) {
+				/* an animations file's bone held at rest: from its parent, below */
 				gpos[k][0] = gpos[k][1] = gpos[k][2] = 0;
 				grot[k][0] = grot[k][1] = grot[k][2] = 0;
 				grot[k][3] = 1;
@@ -2293,9 +2537,36 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 				told[k] = true;
 				problem(b, true, "animations that change a bone's size", "animation \"%s\" at %.2f s: %s %s changes its "
 				        "size (%.3g, %.3g, %.3g against %.3g): the game's bones only move and turn", name, t,
-				        b->mode == MODE_SKIN ? "bone" : "node", node_label(b, bs->node, lb, sizeof lb),
+				        b->mode == MODE_NODES ? "node" : "bone", node_label(b, bs->node, lb, sizeof lb),
 				        axes[0], axes[1], axes[2], bs->size);
 			}
+			if (b->mode == MODE_MOVES) {
+				/* the node's place times the move from its rest to the game's bind */
+				float dp[3];
+				q_rotate(grot[k], bs->dpos, dp);
+				for (int c = 0; c < 3; c++)
+					gpos[k][c] += dp[c];
+				q_mul(grot[k], bs->drot, grot[k]);
+				q_normalize(grot[k]);
+			}
+		}
+		for (int i = 0; b->mode == MODE_MOVES && i < b->nbones; i++) {
+			/* a bone the file lacks: its bind's place from its parent */
+			int k = b->order[i], p = b->bones[k].parent;
+			const struct bone_src *bs = &b->bones[k];
+			if (bs->node)
+				continue;
+			if (p < 0) {
+				memcpy(gpos[k], bs->dpos, sizeof gpos[k]);
+				memcpy(grot[k], bs->drot, sizeof grot[k]);
+				continue;
+			}
+			float dp[3];
+			q_rotate(grot[p], bs->dpos, dp);
+			for (int c = 0; c < 3; c++)
+				gpos[k][c] = gpos[p][c] + dp[c];
+			q_mul(grot[p], bs->drot, grot[k]);
+			q_normalize(grot[k]);
 		}
 		for (int k = 0; k < b->nbones; k++) {
 			struct mot_frame *fr = &mot->motions[k]->frames[f];
@@ -2456,38 +2727,37 @@ static void free_build(struct build *b)
 	for (int i = 0; i < b->nbones; i++)
 		free(b->bones[i].name);
 	free(b->bones);
+	free(b->order);
 	free(b->mat_of);
 	free(b->cut_blend);
 }
 
-struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
-                           struct rq_glb_report *report)
+/* The file read as glTF and checked as one (its size, its JSON, the extensions it needs, its
+ * buffers, glTF's rules): b->glb holds it. False with the problem in the report (b->glb may be
+ * NULL); the caller frees b and b->glb either way. */
+static bool open_file(struct build *b, const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                      struct rq_glb_report *report)
 {
-	struct build b;
-	memset(&b, 0, sizeof b);
+	memset(b, 0, sizeof *b);
 	if (report)
 		memset(report, 0, sizeof *report);
-	b.report = report;
-	b.file = name && name[0] ? name : "model.glb";
-	b.read = read;
-	b.ctx = ctx;
+	b->report = report;
+	b->file = name && name[0] ? name : "model.glb";
+	b->read = read;
+	b->ctx = ctx;
 	if (!data || !size) {
-		problem(&b, true, "empty files", "the file is empty");
-		report_rest(&b);
-		free_build(&b);
-		return NULL;
+		problem(b, true, "empty files", "the file is empty");
+		return false;
 	}
 	if (size > RQ_GLB_MAX_FILE) {
-		problem(&b, true, "files too large", "the file is %.1f MB: the most is %u MB", size / 1048576.0,
+		problem(b, true, "files too large", "the file is %.1f MB: the most is %u MB", size / 1048576.0,
 		        RQ_GLB_MAX_FILE / 1048576u);
-		report_rest(&b);
-		free_build(&b);
-		return NULL;
+		return false;
 	}
 
 	struct rq_glb *g = xcalloc(1, sizeof *g);
-	b.glb = g;
-	g->name = xstrdup(b.file);
+	b->glb = g;
+	g->name = xstrdup(b->file);
 	g->bytes = xmalloc(size);
 	memcpy(g->bytes, data, size);
 	g->size = size;
@@ -2497,54 +2767,63 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 	opts.file.read = file_read;
 	opts.file.release = file_release;
 	opts.file.user_data = &rc;
-	struct pol *pol = NULL;
-	float (*spec)[3] = NULL;
 
 	cgltf_result res = cgltf_parse(&opts, g->bytes, size, &g->data);
 	if (res != cgltf_result_success) {
 		if (res == cgltf_result_invalid_json && !looks_like_gltf(g->bytes, size))
 			res = cgltf_result_unknown_format;
-		problem(&b, true, "files that do not read", "%s", result_text(res));
-		goto fail;
+		problem(b, true, "files that do not read", "%s", result_text(res));
+		return false;
 	}
-	b.d = g->data;
-	unescape_names(b.d);
-	for (cgltf_size i = 0; i < b.d->extensions_required_count; i++) {
-		const char *e = b.d->extensions_required[i];
+	b->d = g->data;
+	unescape_names(b->d);
+	for (cgltf_size i = 0; i < b->d->extensions_required_count; i++) {
+		const char *e = b->d->extensions_required[i];
 		if (!strcmp(e, "KHR_draco_mesh_compression") || !strcmp(e, "EXT_meshopt_compression")
 		    || !strcmp(e, "KHR_meshopt_compression"))
-			problem(&b, true, "compressed files", "the file is compressed (%s): export without compression", e);
+			problem(b, true, "compressed files", "the file is compressed (%s): export without compression", e);
 		else if (!extension_known(e))
-			problem(&b, true, "extensions the game does not read", "the file needs the extension %s, which the game "
+			problem(b, true, "extensions the game does not read", "the file needs the extension %s, which the game "
 			        "does not read: export without it", e);
 	}
-	for (cgltf_size i = 0; i < b.d->buffers_count; i++) {
-		const char *uri = b.d->buffers[i].uri;
+	for (cgltf_size i = 0; i < b->d->buffers_count; i++) {
+		const char *uri = b->d->buffers[i].uri;
 		if (uri && strncmp(uri, "data:", 5)) {
-			char *path = file_path(b.file, uri);
+			char *path = file_path(b->file, uri);
 			if (!path)
-				problem(&b, true, "files outside the mod", "the file names \"%s\", outside the mod's folder", uri);
+				problem(b, true, "files outside the mod", "the file names \"%s\", outside the mod's folder", uri);
 			free(path);
 		}
 	}
-	if (b.nerrors)
-		goto fail;
-	res = cgltf_load_buffers(&opts, g->data, b.file);
+	if (b->nerrors)
+		return false;
+	res = cgltf_load_buffers(&opts, g->data, b->file);
 	g->data->file.user_data = NULL;
 	if (res != cgltf_result_success) {
-		problem(&b, true, "files that do not read", "its data: %s", result_text(res));
-		goto fail;
+		problem(b, true, "files that do not read", "its data: %s", result_text(res));
+		return false;
 	}
 	res = cgltf_validate(g->data);
 	if (res != cgltf_result_success) {
 		/* cgltf_validate says too short for a count or an index past its data, else invalid */
-		problem(&b, true, "files that do not read", "%s", res == cgltf_result_data_too_short
+		problem(b, true, "files that do not read", "%s", res == cgltf_result_data_too_short
 		        ? "a count or an index goes past its data (it breaks glTF's rules)" : result_text(res));
-		goto fail;
+		return false;
 	}
-	g->nimages = (int)b.d->images_count;
+	g->nimages = (int)b->d->images_count;
 	g->images = xcalloc(g->nimages + 1, sizeof *g->images);
+	return true;
+}
 
+struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                           struct rq_glb_report *report)
+{
+	struct build b;
+	struct pol *pol = NULL;
+	float (*spec)[3] = NULL;
+	if (!open_file(&b, data, size, name, read, ctx, report))
+		goto fail;
+	struct rq_glb *g = b.glb;
 	if (!read_scene(&b) || !read_bones(&b))
 		goto fail;
 	pol = xcalloc(1, sizeof *pol);
@@ -2600,7 +2879,59 @@ fail:
 	free(spec);
 	report_rest(&b);
 	free_build(&b);
-	rq_glb_free(g);
+	rq_glb_free(b.glb);
+	return NULL;
+}
+
+struct rq_glb_bone *rq_glb_pol_bones(const struct pol *pol, int *n)
+{
+	struct rq_glb_bone *bones = xcalloc(pol->nr_bones ? pol->nr_bones : 1, sizeof *bones);
+	for (uint32_t i = 0; i < pol->nr_bones; i++) {
+		const struct pol_bone *pb = &pol->bones[i];
+		bones[i].name = pb->name;
+		bones[i].id = pb->id;
+		bones[i].parent = -1;
+		for (uint32_t j = 0; pb->parent >= 0 && j < pol->nr_bones; j++) {
+			if (pol->bones[j].id == (uint32_t)pb->parent) {
+				bones[i].parent = (int)j;
+				break;
+			}
+		}
+		memcpy(bones[i].pos, pb->pos, sizeof bones[i].pos);
+		memcpy(bones[i].rotq, pb->rotq, sizeof bones[i].rotq);
+	}
+	*n = (int)pol->nr_bones;
+	return bones;
+}
+
+struct rq_glb *rq_glb_open_moves(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                                 const struct rq_glb_bone *bones, int nbones, struct rq_glb_report *report)
+{
+	struct build b;
+	if (!open_file(&b, data, size, name, read, ctx, report))
+		goto fail;
+	b.mode = MODE_MOVES;
+	if (!read_scene(&b))
+		goto fail;
+	if (!b.d->animations_count)
+		problem(&b, true, "files with no animation", "the file has no animation: an animations file gives the game "
+		        "model its moves");
+	if (!read_moves_bones(&b, bones, nbones) || b.nerrors)
+		goto fail;
+	read_animations(&b);
+	if (b.nerrors)
+		goto fail;
+	struct rq_glb_info *info = &b.glb->info;
+	info->bones = b.nbones;
+	info->moved = b.matched;
+	info->animations = b.glb->nanims;
+	report_rest(&b);
+	free_build(&b);
+	return b.glb;
+fail:
+	report_rest(&b);
+	free_build(&b);
+	rq_glb_free(b.glb);
 	return NULL;
 }
 
@@ -2643,6 +2974,8 @@ static void *dup_array(const void *src, size_t n, size_t each)
 struct pol *rq_glb_pol(const struct rq_glb *glb)
 {
 	const struct pol *s = glb->pol;
+	if (!s)
+		return NULL;
 	struct pol *p = xcalloc(1, sizeof *p);
 	p->version = s->version;
 	p->nr_materials = s->nr_materials;
