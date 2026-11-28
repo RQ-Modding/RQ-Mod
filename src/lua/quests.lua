@@ -22,6 +22,9 @@
 --                                        row of the game's map table, its start, exits and spots;
 --                                        a quest map's area on it by its id; objects at a cell on
 --                                        the walk mesh's floor
+--   links, stairs, rq.dungeon.go         ways between a quest map's areas off the grid
+--   rq.QuestMap.floors                   a quest map of several floors of 16 areas, the floors
+--                                        the game does not hold kept beside the save
 --
 -- Built on public calls (rq.ain.call, global, set_global, global_len, set_global_len, method, hook
 -- and stack), and the model registry's private calls for a look's file.
@@ -2072,7 +2075,7 @@ local GOLD_DEFAULT, NAME_MAP_MAX, COUNT_MAX = 50, 40, 25
 local STEP = { N = -4, S = 4, E = 1, W = -1 }
 local BACK = { N = "S", S = "N", E = "W", W = "E" }
 local MAP_FIELD = { tileset = true, name = true, gold = true, loot = true, music = true, background = true,
-  traps = true, groups = true, bonuses = true, start = true, chatter = true, areas = true }
+  traps = true, groups = true, bonuses = true, start = true, chatter = true, areas = true, floors = true }
 local AREA_FIELD = { exits = true, room = true, fixed = true, enemies = true, chests = true, traps = true,
   feats = true, objects = true, setup = true, tileset = true, name = true, gold = true, loot = true,
   music = true, background = true, groups = true, links = true, go = true }
@@ -2210,9 +2213,10 @@ local function area_objects(ar, at, spots, wide)
   return objs
 end
 
--- One area checked and copied, its settings resolved; or nil and why not.
-local function norm_area(m, a, ar)
-  local at = ".areas[" .. a .. "]"
+-- One area checked and copied, its settings resolved (m: the map's, or its floor's over the map's);
+-- or nil and why not. pre: ".floors[f]" on a map of floors.
+local function norm_area(m, a, ar, pre)
+  local at = (pre or "") .. ".areas[" .. a .. "]"
   if type(ar) ~= "table" then return nil, at .. " must be a table" end
   for k in pairs(ar) do
     if not AREA_FIELD[k] then return nil, at .. " has no field " .. tostring(k) end
@@ -2297,71 +2301,144 @@ local function norm_area(m, a, ar)
 end
 
 -- Each exit leads to an area of the map that has the way back (a plain exit to its neighbour's
--- plain exit, a link to a link back, 2.74.0), stairs to an area of the map, and every area can be
--- reached from the start (or from an area rq.dungeon.go reaches, go = true); nil or why not.
-local function check_ways(areas, start)
-  for a, ar in pairs(areas) do
-    for l in ar.exits:gmatch(".") do
-      local link = ar.links and ar.links[l]
-      if link then
-        local why = ways.check_link(areas, a, l, link)
-        if why then return why end
-      else
-        local col = (a - 1) % 4 + 1
-        local to = a + STEP[l]
-        if to < 1 or to > GRID or (l == "E" and col == 4) or (l == "W" and col == 1) then
-          return string.format(".areas[%d].exits: %s leads off the 4 by 4 grid (an exit there takes a link: links.%s)", a, l, l)
-        end
-        local other = areas[to]
-        if not other then return string.format(".areas[%d].exits: %s leads to area %d, which the map does not have", a, l, to) end
-        if not other.exits:find(BACK[l], 1, true) then
-          return string.format(".areas[%d].exits: %s leads to area %d, which has no %s exit back", a, l, to, BACK[l])
-        end
-        local back = other.links and other.links[BACK[l]]
-        if back then
-          return string.format(".areas[%d].exits: %s leads to area %d, whose %s exit is a link (to area %d): give %s a link too, or make that exit plain",
-            a, l, to, BACK[l], back.area, l)
+-- plain exit on its floor, a link to a link back, 2.74.0), stairs to an area of the map, and every
+-- area of every floor can be reached from the start, the first floor's (or from an area
+-- rq.dungeon.go reaches, go = true); nil or why not. multi: the map gives floors, and each place is
+-- named with its floor.
+local function check_ways(floors, multi)
+  for f, F in ipairs(floors) do
+    local areas = F.areas
+    for a, ar in pairs(areas) do
+      local at = ways.at_area(f, a, multi)
+      for l in ar.exits:gmatch(".") do
+        local link = ar.links and ar.links[l]
+        if link then
+          local why = ways.check_link(floors, f, a, l, link, multi)
+          if why then return why end
+        else
+          local col = (a - 1) % 4 + 1
+          local to = a + STEP[l]
+          if to < 1 or to > GRID or (l == "E" and col == 4) or (l == "W" and col == 1) then
+            return string.format("%s.exits: %s leads off the 4 by 4 grid (an exit there takes a link: links.%s)", at, l, l)
+          end
+          local other = areas[to]
+          if not other then
+            return string.format("%s.exits: %s leads to area %d, which the %s does not have", at, l, to, multi and "floor" or "map")
+          end
+          if not other.exits:find(BACK[l], 1, true) then
+            return string.format("%s.exits: %s leads to area %d, which has no %s exit back", at, l, to, BACK[l])
+          end
+          local back = other.links and other.links[BACK[l]]
+          if back then
+            return string.format("%s.exits: %s leads to area %d, whose %s exit is a link (to area %d): give %s a link too, or make that exit plain",
+              at, l, to, BACK[l], back.area, l)
+          end
         end
       end
-    end
-    for i, o in ipairs(ar.objects) do
-      if o.kind == "stairs" then
-        local why = ways.check_arrival(areas, o.to.area, o.to.at, string.format(".areas[%d].objects[%d].to", a, i))
-        if why then return why end
+      for i, o in ipairs(ar.objects) do
+        if o.kind == "stairs" then
+          local why = ways.check_arrival(floors, o.to.floor or f, o.to.area, o.to.at,
+            string.format("%s.objects[%d].to", at, i), multi)
+          if why then return why end
+        end
       end
     end
   end
   local seen, queue = {}, {}
-  local function reach(to)
-    if not seen[to] then
-      seen[to] = true
-      queue[#queue + 1] = to
+  local function reach(f, a)
+    local k = (f - 1) * GRID + a
+    if not seen[k] then
+      seen[k] = true
+      queue[#queue + 1] = k
     end
   end
-  reach(start)
-  for a, ar in pairs(areas) do
-    if ar.go then reach(a) end
+  reach(1, floors[1].start)
+  for f, F in ipairs(floors) do
+    for a, ar in pairs(F.areas) do
+      if ar.go then reach(f, a) end
+    end
   end
   while #queue > 0 do
-    local a = table.remove(queue)
-    local ar = areas[a]
+    local k = table.remove(queue)
+    local f, a = (k - 1) // GRID + 1, (k - 1) % GRID + 1
+    local ar = floors[f].areas[a]
     for l in ar.exits:gmatch(".") do
       local link = ar.links and ar.links[l]
-      reach(link and link.area or a + STEP[l])
+      if link then reach(link.floor or f, link.area) else reach(f, a + STEP[l]) end
     end
     for _, o in ipairs(ar.objects) do
-      if o.kind == "stairs" then reach(o.to.area) end
+      if o.kind == "stairs" then reach(o.to.floor or f, o.to.area) end
     end
   end
-  local list = {}
-  for a in pairs(areas) do list[#list + 1] = a end
-  table.sort(list)
-  for _, a in ipairs(list) do
-    if not seen[a] then
-      return string.format(".areas[%d]: no way to it from the start, area %d (an area only rq.dungeon.go reaches takes go = true)", a, start)
+  for f, F in ipairs(floors) do
+    local list = {}
+    for a in pairs(F.areas) do list[#list + 1] = a end
+    table.sort(list)
+    for _, a in ipairs(list) do
+      if not seen[(f - 1) * GRID + a] then
+        return string.format("%s: no way to it from the start, %sarea %d (an area only rq.dungeon.go reaches takes go = true)",
+          ways.at_area(f, a, multi), multi and "floor 1's " or "", floors[1].start)
+      end
     end
   end
   return nil
+end
+
+-- One floor's areas checked and copied (m: the settings over them), with its start (the lowest area
+-- by default); nil and why not. pre: ".floors[f]" on a map of floors, "" on a map of areas.
+function ways.norm_floor(m, given, start, pre)
+  if type(given) ~= "table" then return nil, pre .. ".areas must be a table of areas, 1 to 16" end
+  for a in pairs(given) do
+    if not whole(a, 1, GRID) then return nil, pre .. ".areas: an area is a number from 1 to 16 (" .. tostring(a) .. ")" end
+  end
+  local areas, low = {}, nil
+  for a = 1, GRID do
+    if given[a] ~= nil then
+      local ar, why = norm_area(m, a, given[a], pre)
+      if not ar then return nil, why end
+      areas[a] = ar
+      low = low or a
+    end
+  end
+  if not low then return nil, pre .. ".areas: no area" end
+  if start == nil then start = low end
+  if not whole(start, 1, GRID) or not areas[start] then
+    return nil, pre .. ".start: " .. tostring(start) .. " is not an area of the " .. (pre == "" and "map" or "floor")
+  end
+  return { areas = areas, start = start }
+end
+
+-- A map's floors (rq.QuestMap.floors, 2.74.0): a list of 1 to 16, each with its areas and start and
+-- the settings an area may give, over the map's; nil and why not.
+function ways.norm_floors(m)
+  if m.areas ~= nil or m.start ~= nil then
+    return nil, ": floors, or areas and start, not both (each floor gives its areas and start)"
+  end
+  local fl, out = m.floors, {}
+  local bad = ".floors must be a list of 1 to " .. ways.FLOORS_MAX .. " floors"
+  if type(fl) ~= "table" or #fl < 1 or #fl > ways.FLOORS_MAX then return nil, bad end
+  for k in pairs(fl) do
+    if not int(k) or k < 1 or k > #fl then return nil, bad end
+  end
+  for f, F in ipairs(fl) do
+    local at = ".floors[" .. f .. "]"
+    if type(F) ~= "table" then return nil, at .. " must be a table" end
+    for k in pairs(F) do
+      if not ways.FLOOR_FIELD[k] then return nil, at .. " has no field " .. tostring(k) end
+    end
+    local why = check_settings(F, at .. ".")
+    if why then return nil, why end
+    local over = {}
+    for _, k in ipairs(ways.FLOOR_SETTINGS) do
+      if F[k] ~= nil then over[k] = F[k] else over[k] = m[k] end
+    end
+    local floor
+    floor, why = ways.norm_floor(over, F.areas, F.start, at)
+    if not floor then return nil, why end
+    floor.name = F.name
+    out[f] = floor
+  end
+  return out
 end
 
 -- The map checked and copied, with each area's settings resolved; or nil and why not (after
@@ -2390,35 +2467,34 @@ norm_map = function(m)
     end
   end
   if m.chatter ~= nil and type(m.chatter) ~= "boolean" then return nil, ".chatter must be true or false" end
-  if type(m.areas) ~= "table" then return nil, ".areas must be a table of areas, 1 to 16" end
-  local areas, low = {}, nil
-  for a in pairs(m.areas) do
-    if not whole(a, 1, GRID) then return nil, ".areas: an area is a number from 1 to 16 (" .. tostring(a) .. ")" end
+  -- 2.74.0: a map of floors, each 16 areas of its own; a map of areas is one floor
+  local floors, multi = nil, m.floors ~= nil
+  if multi then
+    floors, why = ways.norm_floors(m)
+    if not floors then return nil, why end
+  else
+    local one
+    one, why = ways.norm_floor(m, m.areas, m.start, "")
+    if not one then return nil, why end
+    floors = { one }
   end
-  for a = 1, GRID do
-    if m.areas[a] ~= nil then
-      local ar
-      ar, why = norm_area(m, a, m.areas[a])
-      if not ar then return nil, why end
-      areas[a] = ar
-      low = low or a
-    end
-  end
-  if not low then return nil, ".areas: no area" end
-  local start = m.start
-  if start == nil then start = low end
-  if not whole(start, 1, GRID) or not areas[start] then return nil, ".start: " .. tostring(start) .. " is not an area of the map" end
-  why = check_ways(areas, start)
+  why = ways.resolve(floors, multi)
+  if why then return nil, why end
+  why = check_ways(floors, multi)
   if why then return nil, why end
   local t, b, sig = tr or {}, bo or {}, {}
-  for a = 1, GRID do
-    local ar = areas[a]
-    if ar then
-      sig[#sig + 1] = a .. ":" .. ar.tileset .. "/" .. (ar.fixed and ("f" .. ar.fixed) or ar.room or 0) .. "/" .. ar.exits
+  for f, F in ipairs(floors) do
+    for a = 1, GRID do
+      local ar = F.areas[a]
+      if ar then
+        sig[#sig + 1] = (multi and (f .. ".") or "") .. a .. ":" .. ar.tileset .. "/" ..
+          (ar.fixed and ("f" .. ar.fixed) or ar.room or 0) .. "/" .. ar.exits
+      end
     end
   end
   return {
-    areas = areas, start = start, chatter = m.chatter ~= false, tileset = m.tileset,
+    floors = floors, multi = multi, areas = floors[1].areas, start = floors[1].start,
+    chatter = m.chatter ~= false, tileset = m.tileset,
     traps = { t.shroom or 0, t.shock or 0, t.alarm or 0, t.pit or 0 },
     bonuses = { b.feats or 0, b.enemies or 0, b.level_ups or 0 },
     sig = table.concat(sig, ";"),
@@ -2430,28 +2506,33 @@ end
 -- the list); nil, or why not (after "map", as define's error writes it).
 map_objects = function(m, mod, id)
   local hooks = false
-  for a, ar in pairs(m.areas) do
-    for i, o in ipairs(ar.objects) do
-      if o.kind == "stairs" then
-        local sid = "stairs:" .. id .. ":" .. a .. ":" .. i
-        local n = number_of(sid)
-        if known[n] and known[n] ~= sid then
-          return string.format(".areas[%d].objects[%d]: the stairs' number is the object %q's; give the quest another id", a, i, known[n])
+  for f, F in ipairs(m.floors) do
+    for a, ar in pairs(F.areas) do
+      for i, o in ipairs(ar.objects) do
+        if o.kind == "stairs" then
+          local sid = "stairs:" .. id .. ":" .. (m.multi and (f .. ":") or "") .. a .. ":" .. i
+          local n = number_of(sid)
+          if known[n] and known[n] ~= sid then
+            return string.format("%s.objects[%d]: the stairs' number is the object %q's; give the quest another id",
+              ways.at_area(f, a, m.multi), i, known[n])
+          end
+          o.id = sid
         end
-        o.id = sid
       end
+      if ar.links then hooks = true end
     end
-    if ar.links then hooks = true end
   end
-  for _, ar in pairs(m.areas) do
-    for _, o in ipairs(ar.objects) do
-      if o.kind == "custom" then
-        known[number_of(o.id)] = o.id
-        on_obj[o.id] = { fn = o.run, mod = mod }
-      elseif o.kind == "stairs" then
-        known[number_of(o.id)] = o.id
-        on_obj[o.id] = { fn = ways.stairs_step(o.to, mod), mod = mod }
-        ways.stairs[o.id] = o.to
+  for _, F in ipairs(m.floors) do
+    for _, ar in pairs(F.areas) do
+      for _, o in ipairs(ar.objects) do
+        if o.kind == "custom" then
+          known[number_of(o.id)] = o.id
+          on_obj[o.id] = { fn = o.run, mod = mod }
+        elseif o.kind == "stairs" then
+          known[number_of(o.id)] = o.id
+          on_obj[o.id] = { fn = ways.stairs_step(o.to, mod, id), mod = mod }
+          ways.stairs[o.id] = o.to
+        end
       end
     end
   end
@@ -2459,19 +2540,27 @@ map_objects = function(m, mod, id)
   return nil
 end
 
--- What get's map shows: the map's shape.
+-- What get's map shows: the map's shape (the first floor's areas, and each floor on a map of floors).
 map_view = function(m)
-  local areas = {}
-  for a, ar in pairs(m.areas) do
-    local links
-    if ar.links then
-      links = {}
-      for side, l in pairs(ar.links) do links[side] = { area = l.area, at = l.at } end
+  local function view(given)
+    local areas = {}
+    for a, ar in pairs(given) do
+      local links
+      if ar.links then
+        links = {}
+        for side, l in pairs(ar.links) do links[side] = { area = l.area, at = l.at, floor = l.floor } end
+      end
+      areas[a] = { exits = ar.exits, room = ar.room, fixed = ar.fixed, tileset = ar.tileset, links = links,
+        go = ar.go or nil }
     end
-    areas[a] = { exits = ar.exits, room = ar.room, fixed = ar.fixed, tileset = ar.tileset, links = links,
-      go = ar.go or nil }
+    return areas
   end
-  return { start = m.start, tileset = m.tileset, areas = areas }
+  local out = { start = m.start, tileset = m.tileset, areas = view(m.floors[1].areas) }
+  if m.multi then
+    out.floors = {}
+    for f, F in ipairs(m.floors) do out.floors[f] = { name = F.name, start = F.start, areas = view(F.areas) } end
+  end
+  return out
 end
 
 -- ---- Moment 7: an area entered ----
@@ -2619,12 +2708,15 @@ end })
 
 local function enter_area(def, id, no, a)
   local m = def.map
-  local ar = m.areas[a]
-  local what = string.format("rq.quests.define (%s) %s: area %d", def.mod, id, a)
+  -- 2.74.0: the floor the party is on (kept beside the save on a map of floors)
+  local fl = ways.floor_now(id, def)
+  local F = m.floors[fl]
+  local ar = F.areas[a]
+  local what = string.format("rq.quests.define (%s) %s: %sarea %d", def.mod, id, m.multi and ("floor " .. fl .. ", ") or "", a)
   if not ar then
     -- An area the map does not have (a save from another version of the mod): the start's
     -- settings, a drawn room and the way back.
-    local s = m.areas[m.start]
+    local s = F.areas[F.start]
     ar = setmetatable({ exits = CAME_FROM[gint("◆キャラ位置")] or "", enemies = 0, chests = 0, traps = 0,
       feats = 0, objects = {}, setup = false }, { __index = s })
     logf("%s is not on the map; a drawn room with the way back", what)
@@ -2633,10 +2725,10 @@ local function enter_area(def, id, no, a)
   local first = gint("Ｍ", a, "初登録") == 0
   local base = TILESET[ar.tileset]
   local mapno = 0
-  if m.areas[a] and type(ar.room) == "string" then
+  if F.areas[a] and type(ar.room) == "string" then
     local r = mod_rooms.by_id[ar.room]
     if r then mapno = r.no else logf("%s: no room %s now; a drawn room", what, ar.room) end
-  elseif m.areas[a] then
+  elseif F.areas[a] then
     mapno = ar.fixed or (ar.room and base and base[1] + ar.room) or 0
   end
   local e = ar.exits
@@ -2653,7 +2745,7 @@ local function enter_area(def, id, no, a)
   end
   if ar.setup then
     local ctx = { quest = no, id = id, area = a, row = (a - 1) // 4 + 1, col = (a - 1) % 4 + 1, first = first,
-      room = priv.room_of(gint("◆ＭＡＰ番号")) }
+      room = priv.room_of(gint("◆ＭＡＰ番号")), floor = fl }
     local fine, why = pcall(ar.setup, ctx)
     if not fine then
       rethrow_title(why)
@@ -2673,6 +2765,7 @@ local function keep_rooms(def, id, no)
   if not ok or type(all) ~= "table" then all = {} end
   if all[id] == def.map.sig then return end
   call("Ｑ初期化／エリア情報", no)
+  ways.forget_floors(id) -- 2.74.0: the other floors' rooms drawn with it
   all[id] = def.map.sig
   local fine, err = pcall(priv.as_mod, SAVE_MOD, function() rq.savedata.set(SAVE_KEY, all) end)
   if not fine then logf("rq.quests.define %s: keeping the map's shape: %s", id, tostring(err)) end
@@ -2684,6 +2777,7 @@ local function start_map(def, id, no, run_quest)
     if r then return r end
   end
   keep_rooms(def, id, no)
+  ways.floor_begin(no, id, def) -- 2.74.0: the run starts on the first floor
   local ok, err = pcall(call, "ＱＭ登録", def.map.start)
   if not ok then
     rethrow_title(err)
@@ -2730,22 +2824,42 @@ function ways.check_at(v, at)
   return nil, at .. ' must be "start", an exit ("N", "S", "E" or "W") or a cell { x, z, face } of 0 to ' .. (MAP - 1)
 end
 
--- Stairs' to, { area, at }, checked and copied; nil and why not.
-function ways.check_to(t, at)
-  if type(t) ~= "table" then return nil, at .. " must be a table { area, at }" end
-  for k in pairs(t) do
-    if k ~= "area" and k ~= "at" then return nil, at .. " has no field " .. tostring(k) end
+-- A place's name in define's errors: its area, and its floor on a map of floors.
+function ways.at_area(f, a, multi)
+  if multi then return string.format(".floors[%d].areas[%d]", f, a) end
+  return string.format(".areas[%d]", a)
+end
+
+-- A way's floor and area: the floor 1 to 16 (nil: the area's own), the area 1 to 16 (nil with a
+-- floor: that floor's start, filled by ways.resolve); nil or why not.
+function ways.check_place(t, at)
+  if t.floor ~= nil and not whole(t.floor, 1, ways.FLOORS_MAX) then
+    return at .. ".floor must be a floor, 1 to " .. ways.FLOORS_MAX
   end
-  if not whole(t.area, 1, GRID) then return nil, at .. ".area must be an area, 1 to 16" end
-  local arrive, why = ways.check_at(t.at, at .. ".at")
+  if (t.area ~= nil or t.floor == nil) and not whole(t.area, 1, GRID) then
+    return at .. ".area must be an area, 1 to 16"
+  end
+  return nil
+end
+
+-- Stairs' to, { area, at, floor }, checked and copied; nil and why not.
+function ways.check_to(t, at)
+  if type(t) ~= "table" then return nil, at .. " must be a table { area, at } (and floor, to another floor)" end
+  for k in pairs(t) do
+    if k ~= "area" and k ~= "at" and k ~= "floor" then return nil, at .. " has no field " .. tostring(k) end
+  end
+  local why = ways.check_place(t, at)
+  if why then return nil, why end
+  local arrive
+  arrive, why = ways.check_at(t.at, at .. ".at")
   if not arrive then return nil, why end
-  return { area = t.area, at = arrive }
+  return { area = t.area, at = arrive, floor = t.floor }
 end
 
 function ways.copy_to(to)
   local at = to.at
   if type(at) == "table" then at = { x = at.x, z = at.z, face = at.face } end
-  return { area = to.area, at = at }
+  return { area = to.area, at = at, floor = to.floor }
 end
 
 -- An area's links checked and copied: each on one of its exits (exits, as the area gives them), to
@@ -2761,39 +2875,82 @@ function ways.norm_links(t, exits, at)
     if not exits:find(side, 1, true) then return nil, where .. ": the area has no " .. side .. " exit (its exits)" end
     if type(l) ~= "table" then return nil, where .. " must be a table { area, at }" end
     for k in pairs(l) do
-      if k ~= "area" and k ~= "at" then return nil, where .. " has no field " .. tostring(k) end
+      if k ~= "area" and k ~= "at" and k ~= "floor" then return nil, where .. " has no field " .. tostring(k) end
     end
-    if not whole(l.area, 1, GRID) then return nil, where .. ".area must be an area, 1 to 16" end
+    local why = ways.check_place(l, where)
+    if why then return nil, why end
     local arrive = l.at
     if arrive == nil then arrive = BACK[side] end
     if arrive ~= "start" and not STEP[arrive] then
       return nil, where .. '.at must be "start" or an exit ("N", "S", "E" or "W")'
     end
-    out[side] = { area = l.area, at = arrive }
+    out[side] = { area = l.area, at = arrive, floor = l.floor }
   end
   return next(out) and out or nil
 end
 
--- A way into area to: the area on the map, and an exit to arrive by among its exits; nil or why not.
-function ways.check_arrival(areas, to, arrive, at)
-  local other = areas[to]
-  if not other then return string.format("%s: area %d is not on the map", at, to) end
+-- The ways that name a floor and no area (links, stairs' to) given that floor's start; nil or why
+-- not (a floor the map does not have).
+function ways.resolve(floors, multi)
+  local function fill(t, f, at)
+    if t.area ~= nil then return nil end
+    local T = floors[t.floor]
+    if not T then return string.format("%s: floor %d is not on the map (it has %d)", at, t.floor, #floors) end
+    t.area = T.start
+    return nil
+  end
+  for f, F in ipairs(floors) do
+    for a = 1, GRID do
+      local ar = F.areas[a]
+      if ar then
+        local at = ways.at_area(f, a, multi)
+        for _, side in ipairs({ "N", "S", "E", "W" }) do
+          local l = ar.links and ar.links[side]
+          local why = l and fill(l, f, at .. ".links." .. side)
+          if why then return why end
+        end
+        for i, o in ipairs(ar.objects) do
+          local why = o.kind == "stairs" and fill(o.to, f, string.format("%s.objects[%d].to", at, i))
+          if why then return why end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- A way into area to of floor tf: the floor and the area on the map, and an exit to arrive by among
+-- its exits; nil or why not.
+function ways.check_arrival(floors, tf, to, arrive, at, multi)
+  local F = floors[tf]
+  if not F then return string.format("%s: floor %d is not on the map (it has %d)", at, tf, #floors) end
+  local other = F.areas[to]
+  if not other then
+    if multi then return string.format("%s: area %d is not on floor %d", at, to, tf) end
+    return string.format("%s: area %d is not on the map", at, to)
+  end
   if STEP[arrive] and not other.exits:find(arrive, 1, true) then
+    if multi then return string.format("%s: floor %d's area %d has no %s exit to arrive by", at, tf, to, arrive) end
     return string.format("%s: area %d has no %s exit to arrive by", at, to, arrive)
   end
   return nil
 end
 
--- The link on area a's exit side: its area on the map, and when it arrives by an exit, that exit a
--- link back (each link named from both sides, as a plain exit has the way back).
-function ways.check_link(areas, a, side, link)
-  local at = string.format(".areas[%d].links.%s", a, side)
-  local why = ways.check_arrival(areas, link.area, link.at, at)
+-- The link on floor f's area a's exit side: its area on the map, and when it arrives by an exit,
+-- that exit a link back (each link named from both sides, as a plain exit has the way back).
+function ways.check_link(floors, f, a, side, link, multi)
+  local at = ways.at_area(f, a, multi) .. ".links." .. side
+  local tf = link.floor or f
+  local why = ways.check_arrival(floors, tf, link.area, link.at, at, multi)
   if why then return why end
   if link.at == "start" then return nil end
-  local links = areas[link.area].links
+  local links = floors[tf].areas[link.area].links
   local back = links and links[link.at]
-  if not back or back.area ~= a or back.at ~= side then
+  if not back or back.area ~= a or back.at ~= side or (back.floor or tf) ~= f then
+    if tf ~= f then
+      return string.format('%s: floor %d\'s area %d\'s %s exit must be the link back, { floor = %d, area = %d, at = "%s" } (or arrive at "start")',
+        at, tf, link.area, link.at, f, a, side)
+    end
     return string.format('%s: area %d\'s %s exit must be the link back, { area = %d, at = "%s" } (or arrive at "start")',
       at, link.area, link.at, a, side)
   end
@@ -2804,6 +2961,12 @@ function ways.arrival_text(at)
   if at == "start" then return "on its start" end
   if type(at) == "table" then return string.format("on cell %d,%d facing %s", at.x, at.z, at.face) end
   return "by its " .. at .. " exit"
+end
+
+-- An area in the log: with its floor on a map of floors.
+function ways.area_text(def, f, a)
+  if def and def.map and def.map.multi then return string.format("floor %d's area %d", f, a) end
+  return "area " .. a
 end
 
 -- A move asked for: the one waiting gives way to stairs (a second rq.dungeon.go is refused).
@@ -2820,9 +2983,9 @@ function ways.drop(why)
 end
 
 -- A stairs' function: the move, after its object is put back (イベント処理's hook).
-function ways.stairs_step(to, mod)
+function ways.stairs_step(to, mod, id)
   return function()
-    ways.ask({ area = to.area, at = to.at, by = "stairs", mod = mod, no = gint("◆iiq") })
+    ways.ask({ area = to.area, floor = to.floor, at = to.at, by = "stairs", mod = mod, no = gint("◆iiq"), id = id })
   end
 end
 
@@ -2840,12 +3003,15 @@ function ways.hook_links()
       local id = mod_no(no) and id_at(no)
       local def = id and defs[id]
       local a = gint("◆ＢＭＡＰ")
-      local ar = def and def.map and def.map.areas[a]
+      local f = ways.floor_now(id, def)
+      local ar = def and def.map and def.map.floors[f].areas[a]
       if not ar or not ar.links then return end
       local ok, dir = pcall(call, "ＭＤ情報番号", h.args[1], h.args[2])
       local side = ok and ways.SIDE[dir]
       local link = side and ar.links[side]
-      if link then ways.taken = { from = a, dir = dir, side = side, link = link, mod = def.mod, id = id, t0 = rq.time_ms() } end
+      if link then
+        ways.taken = { from = a, floor = f, dir = dir, side = side, link = link, mod = def.mod, id = id, t0 = rq.time_ms() }
+      end
     end,
     after = function() ways.taken = nil end,
   })
@@ -2858,12 +3024,15 @@ function ways.redirect(h, no)
   local t = ways.taken
   ways.taken = nil
   local l = t.link
+  local def, tf = defs[t.id], l.floor or t.floor
   h.args[1] = l.area
   set("◆キャラ位置", ways.ARRIVE[l.at] or 0)
+  -- on the floor left, before its state is kept
   local ok, err = pcall(call, "Ｑエリア表示", no, t.from, t.dir, 0)
   if not ok then logf("rq.quests.define (%s) %s: the area map's passage: %s", t.mod, t.id, tostring(err)) end
-  logf("rq.quests.define (%s) %s: area %d's %s exit is a link: to area %d, %s", t.mod, t.id, t.from, t.side,
-    l.area, ways.arrival_text(l.at))
+  if tf ~= t.floor then ways.swap(no, t.id, def, tf) end
+  logf("rq.quests.define (%s) %s: %s's %s exit is a link: to %s, %s", t.mod, t.id, ways.area_text(def, t.floor, t.from),
+    t.side, ways.area_text(def, tf, l.area), ways.arrival_text(l.at))
 end
 
 -- The move, as the game's 転移処理 moves the party through an exit, with its arrival: the jingle,
@@ -2873,8 +3042,12 @@ end
 function ways.move(w)
   local t0 = rq.time_ms()
   local from, at = gint("◆ＢＭＡＰ"), w.at
+  local def = defs[w.id]
+  local ff = ways.floor_now(w.id, def)
+  local tf = w.floor or ff
   set("◆キャラ位置", ways.ARRIVE[at] or 0)
   call("Ｒ８ジングル", 458, false)
+  if tf ~= ff then ways.swap(w.no, w.id, def, tf) end
   ways.moving = true
   local ok, err = pcall(call, "ＱＭ登録", w.area)
   ways.moving = false
@@ -2892,8 +3065,8 @@ function ways.move(w)
     end
   end
   call("Ｒ８マップ表示", -1, -1, -1, -1)
-  logf("rq.dungeon.go (%s): %s, from area %d to area %d, %s, in %d ms", w.mod, w.by, from, w.area, where,
-    rq.time_ms() - t0)
+  logf("rq.dungeon.go (%s): %s, from %s to %s, %s, in %d ms", w.mod, w.by, ways.area_text(def, ff, from),
+    ways.area_text(def, tf, w.area), where, rq.time_ms() - t0)
   local r = call("クエスト処理", 9, 0, 5)
   return int(r) and r or 0
 end
@@ -2953,11 +3126,15 @@ end
 
 function dungeon.go(area, opts)
   local name = "rq.dungeon.go"
-  if not int(area) then error(name .. ": area must be a whole number, 1 to 16", 2) end
+  if area ~= nil and not int(area) then error(name .. ": area must be a whole number, 1 to 16", 2) end
   if opts ~= nil and type(opts) ~= "table" then error(name .. ": opts must be a table", 2) end
   opts = opts or {}
   for k in pairs(opts) do
-    if k ~= "at" then error(name .. ": opts has no field " .. tostring(k), 2) end
+    if k ~= "at" and k ~= "floor" then error(name .. ": opts has no field " .. tostring(k), 2) end
+  end
+  if opts.floor ~= nil and not int(opts.floor) then error(name .. ": floor must be a whole number", 2) end
+  if area == nil and opts.floor == nil then
+    error(name .. ": area must be a whole number, 1 to 16 (or nil with a floor: that floor's start)", 2)
   end
   local no = gint("◆iiq")
   local id = mod_no(no) and id_at(no)
@@ -2965,12 +3142,16 @@ function dungeon.go(area, opts)
   if not def or not def.map or gint("◆ＭＡＰ実装") ~= 1 then
     error(name .. ": only on the map of a quest rq.quests.define made", 2)
   end
+  local m = def.map
+  local tf = opts.floor or ways.floor_now(id, def)
+  if not m.floors[tf] then error(string.format("%s: floor %d is not on the map (it has %d)", name, tf, #m.floors), 2) end
+  if area == nil then area = m.floors[tf].start end
   local at, why = ways.check_at(opts.at, name .. ": at")
   if not at then error(why, 2) end
-  why = ways.check_arrival(def.map.areas, area, at, name)
+  why = ways.check_arrival(m.floors, tf, area, at, name, m.multi)
   if why then error(why, 2) end
   if ways.want then error(string.format("%s: a move to area %d waits already", name, ways.want.area), 2) end
-  local w = { area = area, at = at, by = "rq.dungeon.go", mod = mod_id(), no = no }
+  local w = { area = area, floor = tf, at = at, by = "rq.dungeon.go", mod = mod_id(), no = no, id = id }
   if ways.object then
     ways.want = w
   elseif dungeon.exploring() then
@@ -2980,6 +3161,193 @@ function dungeon.go(area, opts)
     error(name .. ": only from a map object's function, or while the party explores the map", 2)
   end
 end
+
+-- ---- Floors (2.74.0) ----
+
+-- A map of floors (rq.QuestMap.floors): each floor 16 areas of its own on the grid, and the game holds
+-- one floor's. The others' are kept beside the save, in the loader's part of rq.savedata (written with
+-- each save and suspend save, back with each load), by the quest's id: quest_floor the floor the
+-- party is on (none for the first), quest_floors each other floor's state, swapped with the game's
+-- on a move to another floor (ways.swap, before ＱＭ登録 enters the area). A floor's state is what the
+-- quest's entry keeps across runs (Ｑ[no].Ｍ固有番号記憶, Ｍ汎用番号記憶, Ｍ通し番号記憶: the rooms
+-- drawn; エリア表示: the area map) and what the run keeps of the areas visited (Ｍ[area].初登録 and
+-- the cells of their objects).
+ways.FLOORS_MAX = 16
+ways.FLOOR_SETTINGS = { "tileset", "name", "gold", "loot", "music", "background", "groups" }
+ways.FLOOR_FIELD = { areas = true, start = true, tileset = true, name = true, gold = true, loot = true, music = true,
+  background = true, groups = true }
+ways.FLOOR_KEY, ways.STASH_KEY = "quest_floor", "quest_floors"
+ways.CELL = { "maptt", "maptz", "maptv", "mapnn" }
+
+function ways.saved(key)
+  local ok, v = pcall(priv.as_mod, SAVE_MOD, function() return rq.savedata.get(key) end)
+  if ok and type(v) == "table" then return v end
+  return {}
+end
+
+function ways.save(key, v)
+  if next(v) == nil then v = nil end
+  local ok, err = pcall(priv.as_mod, SAVE_MOD, function() rq.savedata.set(key, v) end)
+  if not ok then logf("rq.quests.define: keeping the floors beside the save: %s", tostring(err)) end
+end
+
+-- The floor the party is on: 1 on a map of one floor (nothing read).
+function ways.floor_now(id, def)
+  if not def or not def.map or #def.map.floors < 2 then return 1 end
+  local f = ways.saved(ways.FLOOR_KEY)[id]
+  return int(f) and def.map.floors[f] and f or 1
+end
+
+function ways.set_floor(id, f)
+  local all = ways.saved(ways.FLOOR_KEY)
+  all[id] = f ~= 1 and f or nil
+  ways.save(ways.FLOOR_KEY, all)
+end
+
+-- The floor the game holds, read: the entry's rooms (three numbers an area) and area map (five), and
+-- each area visited with its cells (x, y, code, number, rank, flag: the flag is set with the code, so
+-- a cell with no code is empty); and how many objects.
+function ways.read_floor(no)
+  local st, n = { rooms = {}, shown = {}, run = {} }, 0
+  local r, s = st.rooms, st.shown
+  for a = 1, GRID do
+    r[#r + 1] = gint("Ｑ", no, "Ｍ固有番号記憶", a)
+    r[#r + 1] = gint("Ｑ", no, "Ｍ汎用番号記憶", a)
+    r[#r + 1] = gint("Ｑ", no, "Ｍ通し番号記憶", a)
+    for d = 0, 4 do s[#s + 1] = gint("Ｑ", no, "エリア表示", a, d) end
+    local first = gint("Ｍ", a, "初登録")
+    if first ~= 0 then
+      local c = {}
+      local ok, err = pcall(function()
+        for xx = 1, MAP do
+          for yy = 1, MAP do
+            local tt = g("Ｍ", a, "maptt", xx, yy)
+            if tt ~= 0 then
+              local i = #c
+              c[i + 1], c[i + 2], c[i + 3] = xx, yy, tt
+              c[i + 4], c[i + 5], c[i + 6] = g("Ｍ", a, "maptz", xx, yy), g("Ｍ", a, "maptv", xx, yy), g("Ｍ", a, "mapnn", xx, yy)
+            end
+          end
+        end
+      end)
+      if not ok then logf("rq.quests.define: reading area %d's objects: %s", a, tostring(err)) end
+      n = n + #c // 6
+      st.run[tostring(a)] = { first = first, cells = #c > 0 and c or nil }
+    end
+  end
+  return st, n
+end
+
+-- The game's areas visited emptied (their cells and first entries), as at a run's start.
+function ways.clear_floor(st)
+  for k, v in pairs(st.run) do
+    local a, c = tonumber(k), v.cells or {}
+    for i = 1, #c, 6 do
+      for _, f in ipairs(ways.CELL) do set("Ｍ", a, f, c[i], c[i + 1], 0) end
+    end
+    set("Ｍ", a, "初登録", 0)
+  end
+end
+
+-- A floor's state written into the game (nil: a floor not entered yet, nothing drawn or visited);
+-- how many areas visited and objects.
+function ways.write_floor(no, st)
+  local r, s = st and st.rooms or {}, st and st.shown or {}
+  for a = 1, GRID do
+    local i = (a - 1) * 3
+    set("Ｑ", no, "Ｍ固有番号記憶", a, r[i + 1] or 0)
+    set("Ｑ", no, "Ｍ汎用番号記憶", a, r[i + 2] or 0)
+    set("Ｑ", no, "Ｍ通し番号記憶", a, r[i + 3] or 0)
+    for d = 0, 4 do set("Ｑ", no, "エリア表示", a, d, s[(a - 1) * 5 + d + 1] or 0) end
+  end
+  local areas, n = 0, 0
+  for k, v in pairs(st and st.run or {}) do
+    local a, c = tonumber(k), v.cells or {}
+    set("Ｍ", a, "初登録", v.first)
+    for i = 1, #c, 6 do
+      for j, f in ipairs(ways.CELL) do set("Ｍ", a, f, c[i], c[i + 1], c[i + 1 + j]) end
+    end
+    areas, n = areas + 1, n + #c // 6
+  end
+  return areas, n
+end
+
+function ways.count(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n
+end
+
+-- To floor to of the quest's map, before ＱＭ登録 enters its area: the floor the game holds kept
+-- beside the save, and floor to's put in its place.
+function ways.swap(no, id, def, to)
+  local from = ways.floor_now(id, def)
+  if from == to then return end
+  local t0 = rq.time_ms()
+  local stash = ways.saved(ways.STASH_KEY)
+  local mine = stash[id] or {}
+  local cur, kept = ways.read_floor(no)
+  ways.clear_floor(cur)
+  local areas, back = ways.write_floor(no, mine[tostring(to)])
+  mine[tostring(from)], mine[tostring(to)] = cur, nil
+  stash[id] = mine
+  ways.save(ways.STASH_KEY, stash)
+  ways.set_floor(id, to)
+  logf("rq.quests.define (%s) %s: from floor %d to floor %d: floor %d kept beside the save (%d areas visited, %d objects), floor %d back (%d areas visited, %d objects), in %d ms",
+    def.mod, id, from, to, from, ways.count(cur.run), kept, to, areas, back, rq.time_ms() - t0)
+end
+
+-- A run's start on a map of floors (the game has emptied its areas, Ｍ, for the run): the last run's
+-- areas visited and objects dropped from the floors kept, and the first floor put back when the last
+-- run ended on another (its rooms drawn and area map kept across runs, as the game keeps them).
+function ways.floor_begin(no, id, def)
+  if #def.map.floors < 2 then return end
+  local stash = ways.saved(ways.STASH_KEY)
+  local mine = stash[id]
+  local now = ways.floor_now(id, def)
+  if not mine and now == 1 then return end
+  mine = mine or {}
+  for _, st in pairs(mine) do st.run = nil end
+  if now ~= 1 then
+    local cur = ways.read_floor(no)
+    cur.run = nil
+    ways.write_floor(no, mine["1"])
+    mine[tostring(now)], mine["1"] = cur, nil
+    ways.set_floor(id, 1)
+    logf("rq.quests.define (%s) %s: the run starts on floor 1; floor %d, where the last one ended, kept beside the save",
+      def.mod, id, now)
+  end
+  stash[id] = next(mine) and mine or nil
+  ways.save(ways.STASH_KEY, stash)
+end
+
+-- The floors kept for a quest forgotten (its map's shape changed: its rooms are drawn anew).
+function ways.forget_floors(id)
+  for _, key in ipairs({ ways.FLOOR_KEY, ways.STASH_KEY }) do
+    local all = ways.saved(key)
+    if all[id] ~= nil then
+      all[id] = nil
+      ways.save(key, all)
+    end
+  end
+end
+
+-- The floor of a mod's quest's map the party is on (1 on a map of one floor), nil on the game's
+-- quests: rq.dungeon.info's, on_map's and on_area's floor (dungeon.lua).
+priv.floor_of = function(q)
+  local id = mod_no(q) and id_at(q)
+  local def = id and defs[id]
+  if not def or not def.map then return nil end
+  return ways.floor_now(id, def)
+end
+
+-- The world transfer starts the mods' quests anew (transfer, above, empties their entries): the
+-- floors kept go with them. Placed at the loader's start, as a quest's mod may be gone.
+hook("ワールド切り替え処理", { after = function()
+  for _, key in ipairs({ ways.FLOOR_KEY, ways.STASH_KEY }) do
+    if next(ways.saved(key)) ~= nil then ways.save(key, {}) end
+  end
+end })
 
 -- ---- A save on a mod's map whose mod is gone ----
 

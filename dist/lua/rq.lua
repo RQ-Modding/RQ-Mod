@@ -386,7 +386,7 @@ function dungeon.exploring() end
 ---
 ---Since: 0.2.0
 ---Changed: 2.24.0 Added `quest`, `area`, `row`, `col`, `kind` and `stratum`.
----Changed: 2.74.0 Added `room`.
+---Changed: 2.74.0 Added `room` and `floor`.
 ---@return rq.DungeonInfo info The room, the cell and the party.
 function dungeon.info() end
 
@@ -404,6 +404,7 @@ function dungeon.info() end
 ---@field first boolean The party had not been in this area yet in this run of the quest. Since 2.24.0.
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest. Since 2.24.0.
 ---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
+---@field floor integer|nil The floor of a mod's quest's map the party is on (`rq.QuestMap.floors`), 1 on a map of one floor; nil on the game's quests and outside a quest. Since 2.74.0.
 
 ---Calls `fn` when the dungeon map screen is built.
 ---
@@ -418,7 +419,7 @@ function dungeon.info() end
 ---Since: 0.9.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.24.0 `ctx` has `area`, `row`, `col`, `name`, `kind`, `first` and `stratum`.
----Changed: 2.74.0 `ctx` has `room`.
+---Changed: 2.74.0 `ctx` has `room` and `floor`.
 ---
 ---```lua
 ---rq.dungeon.on_map(function(ctx)
@@ -444,6 +445,7 @@ function dungeon.on_map(fn) end
 ---@field first boolean The party had not been in this area yet in this run of the quest. Also true for an area loaded anew because the room its save holds is made by no mod now (`rq.dungeon.room`).
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest.
 ---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
+---@field floor integer|nil The floor of a mod's quest's map the party is on (`rq.QuestMap.floors`), 1 on a map of one floor; nil on the game's quests and outside a quest. Since 2.74.0.
 
 ---Calls `fn` each time the party enters an area of a quest.
 ---
@@ -454,6 +456,7 @@ function dungeon.on_map(fn) end
 ---
 ---The game has no floor number. A quest's areas are cells of its 4 by 4 area map; names such as
 ---"Epiphany Cave 2F" are the areas' names, and each stratum of the Malgrid Dungeon is its own quest.
+---A mod's quest's map may have floors of 16 areas each (`rq.QuestMap.floors`): `ctx.floor` says which.
 ---
 ---What `fn` returns is ignored. Handlers run in the order they were added; an error in one is written
 ---to the log with the mod's id, and the others still run.
@@ -461,7 +464,7 @@ function dungeon.on_map(fn) end
 ---Raises an error when `fn` is not a function.
 ---
 ---Since: 2.24.0
----Changed: 2.74.0 `ctx` has `room`; `first` is also true for an area loaded anew because the room its save holds is made by no mod now.
+---Changed: 2.74.0 `ctx` has `room` and `floor`; `first` is also true for an area loaded anew because the room its save holds is made by no mod now.
 ---
 ---```lua
 ---rq.dungeon.on_area(function(ctx)
@@ -492,9 +495,11 @@ function dungeon.on_area(fn) end
 ---
 ---Areas and routes stay found across runs of the quest. Some quests hide the area map (the Malgrid
 ---Dungeon Xth Stratum without its map item); the second value says so, and a mod that draws a map of
----its own can respect it.
+---its own can respect it. On a mod's quest's map of floors (`rq.QuestMap.floors`) it is the area map
+---of the floor the party is on, as the game draws it; each floor keeps its own.
 ---
 ---Since: 2.24.0
+---Changed: 2.74.0 On a map of floors, the floor the party is on.
 ---
 ---```lua
 ---local list, shown = rq.dungeon.areas()
@@ -584,7 +589,7 @@ function dungeon.place(kind, x, z, opts) end
 ---@field id? string A `custom` object's id; nil when no loaded mod placed it or registered its id.
 ---@field look? string A `custom` object's or stairs' look: a game look's name or a mod's look's id; "event" for a mod's look whose mod is not loaded, which is drawn so.
 ---@field keep? boolean A `custom` object comes back after each step.
----@field to? rq.QuestStairsTo Stairs' way, for kind `"stairs"` (a quest map's `rq.QuestObject`): the area and where the party arrives there. A copy. Since 2.74.0.
+---@field to? rq.QuestStairsTo Stairs' way, for kind `"stairs"` (a quest map's `rq.QuestObject`): the area (on a map of floors, `floor` too when the stairs lead to another floor) and where the party arrives there. A copy. Since 2.74.0.
 
 ---Lists the objects on the current map.
 ---
@@ -880,7 +885,9 @@ function dungeon.rooms() end
 ---The game's own steps of a warp: its jingle, the area registered (set up as at any entry, its
 ---`setup` and `rq.dungeon.on_area` run), the party on its arrival, the map shown, then the party's
 ---lines after new areas. It is for a door, a lever, a trapdoor or a portal of the mod's own: the
----area may be anywhere on the map, also one no exit leads to (`rq.QuestArea.go`).
+---area may be anywhere on the map, also one no exit leads to (`rq.QuestArea.go`), and on a map of
+---floors (`rq.QuestMap.floors`) on another floor: `floor` names it, and with no area the party goes
+---to that floor's start.
 ---
 ---Called from an object's function (`rq.dungeon.on_object`, a quest object's `run`), the party moves
 ---once the function returns and its object is put back, unless the function's result ends the
@@ -890,9 +897,9 @@ function dungeon.rooms() end
 ---log. A warp closed by `rq.quests.set_run`'s `no_warp` does not stop it.
 ---
 ---Raises an error outside the map of a quest `rq.quests.define` made, or when the party neither walks
----the map nor is in an object's function (a fight, a scene, a menu); for an area the map does not
----have, an arrival by an exit the area lacks, an arrival that is not one, an unknown field, or when
----a move waits already.
+---the map nor is in an object's function (a fight, a scene, a menu); for an area or a floor the map
+---does not have, an arrival by an exit the area lacks, an arrival that is not one, an unknown field,
+---or when a move waits already.
 ---
 ---Since: 2.74.0
 ---
@@ -901,9 +908,12 @@ function dungeon.rooms() end
 ---  rq.ui.notice("The floor gives way!")
 ---  rq.dungeon.go(12, { at = { x = 24, z = 30, face = "north" } })
 ---end)
+---rq.dungeon.on_object("mymod:pit", function(ctx)
+---  rq.dungeon.go(nil, { floor = 2 }) -- down to floor 2's start
+---end)
 ---```
----@param area integer The area, 1 to 16, of the quest's map.
----@param opts? {at?: rq.QuestArrival} `at`: where the party arrives. Default "start".
+---@param area integer|nil The area, 1 to 16, of the quest's map (of the floor, on a map of floors). nil with `floor`: that floor's start.
+---@param opts? {at?: rq.QuestArrival, floor?: integer} `at`: where the party arrives. Default "start". `floor`: on a map of floors, the floor of the area, 1 to 16. Default the floor the party is on.
 function dungeon.go(area, opts) end
 
 ---What `rq.dungeon.figure` and `rq.chara.figure` take.
@@ -8223,6 +8233,7 @@ function battle.snapshot() end
 ---@field kind integer The map kind (`◆ＭＡＰ基礎型`), as in `rq.ids.map_kind`; 0 outside a quest. Since 2.24.0.
 ---@field stratum integer|nil The Malgrid Dungeon's stratum: 1 to 10 on its quests, the Xth Stratum's own count on quest 147; nil on any other quest. Since 2.24.0.
 ---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on the game's rooms and outside a quest. Since 2.74.0.
+---@field floor integer|nil The floor of a mod's quest's map the party is on (`rq.QuestMap.floors`), 1 on a map of one floor; nil on the game's quests and outside a quest. Since 2.74.0.
 ---@field mapX integer The player's cell, x.
 ---@field mapZ integer The player's cell, z.
 ---@field cell {x: integer, z: integer} The same cell as `mapX` and `mapZ`.
@@ -8546,9 +8557,10 @@ function quests.on_take(fn) end
 
 ---The shape of a mod's quest's map, in `rq.QuestData.map`.
 ---@class rq.QuestMapShape
----@field start integer The area the party enters first.
+---@field start integer The area the party enters first (on a map of floors, the first floor's).
 ---@field tileset? integer The map's tileset (`rq.ids.map_kind`); nil when each area gives its own.
----@field areas table<integer, {exits: string, room?: integer|string, fixed?: integer, tileset: integer, links?: table<"N"|"S"|"E"|"W", rq.QuestLink>, go?: boolean}> The areas by number, 1 to 16: the exits as letters in the order N, S, E, W; the stock room, the mod's room or the fixed map asked for (all nil for the game's draw); the area's tileset; its links, each with its `at` (since 2.74.0); `go` true for an area only `rq.dungeon.go` reaches (since 2.74.0).
+---@field areas table<integer, {exits: string, room?: integer|string, fixed?: integer, tileset: integer, links?: table<"N"|"S"|"E"|"W", rq.QuestLink>, go?: boolean}> The areas by number, 1 to 16 (on a map of floors, the first floor's): the exits as letters in the order N, S, E, W; the stock room, the mod's room or the fixed map asked for (all nil for the game's draw); the area's tileset; its links, each with its `area` and `at` (and its `floor` when it gives one, since 2.74.0); `go` true for an area only `rq.dungeon.go` reaches (since 2.74.0).
+---@field floors? {name?: string, start: integer, areas: table}[] A map of floors' floors, in order (`rq.QuestMap.floors`): each one's name, start and areas, as `areas` gives them. nil for a map of areas. Since 2.74.0.
 
 ---Returns a quest's data, as the quest list shows it.
 ---
@@ -8654,6 +8666,15 @@ function quests.edit(no, patch) end
 ---grid's edge), and stairs (`rq.QuestObject`'s kind `"stairs"`) and `rq.dungeon.go` move the party to
 ---any area. The area map shows each area found; it draws a passage only between neighbours on the
 ---grid joined by plain exits, so a link, stairs and a move draw none.
+---
+---Since 2.74.0 a map may have floors (`floors` in place of `areas` and `start`): each floor 16 areas
+---of its own on the grid, with its own area map, reached through links, stairs and `rq.dungeon.go`
+---that name a `floor`. The quest starts on the first floor. The game holds one floor's areas; the
+---others' (the rooms drawn and the area map, which stay across runs, and the areas visited with
+---their objects, which stay for the run) are kept beside the save (`rq.savedata`'s, the loader's
+---part) and swapped with the game's on a move to another floor, so a save, the suspend save and a
+---load keep each floor as the party left it. A new run starts on the first floor with every floor's
+---objects placed again, as the game places them on a run's areas.
 ---@class rq.QuestMap
 ---@field tileset? integer The tileset, a map kind (`rq.ids.map_kind`): the rooms' look, the fight background and the map music. The game's stock rooms are in 13 of them: Cave 1, Forest 2, Building 3, Snow 4, Castle 5, Field 6, Mountain 7, Water Cave 9, Burning Forest 10, Waterside 13, Malgrid 14, Malgrid X 20 and Malgrid X Deep 21; the others serve an area on a fixed map. Needed here or in each area.
 ---@field name? string The name on the map panel, up to 40 characters (about 15 fit). Default "".
@@ -8664,9 +8685,39 @@ function quests.edit(no, patch) end
 ---@field traps? {shroom?: integer, shock?: integer, alarm?: integer, pit?: integer} The weights, 0 to 10, of the kinds a trap draws (`rq.dungeon.set_traps`). Default all 0: every trap is a shock, as in the game.
 ---@field groups? (integer|string)[] The enemy groups of the random fights and the placed enemies, 1 to 5: the game's numbers or a mod's group ids (`rq.monster.group`). Needed here or in each area.
 ---@field bonuses? {feats?: integer, enemies?: integer, level_ups?: integer} The quest bonuses' goals, 0 to 99 (0 or left out: no such bonus): the achievements found, the placed enemies beaten, the levels gained (`rq.QuestBonus`).
----@field start? integer The area the party enters first, at the room's start. Default: the lowest area.
+---@field start? integer The area the party enters first, at the room's start. Default: the lowest area. Not with `floors` (each floor gives its own).
 ---@field chatter? boolean false holds back the game's party lines after new areas (a member's remark, a special event). Default true: they come as in the game's quests, but never on the Building, Snow, Water Cave, Burning Forest, Tower and Waterside tilesets.
----@field areas table<integer, rq.QuestArea> The areas by number, 1 to 16. Each exit leads to an area of the map that has the way back (a plain exit to the neighbour's plain exit, a link to a link back unless it arrives at the start), stairs to an area of the map, and every area can be reached from `start` through exits, links and stairs, or is one only `rq.dungeon.go` reaches (`go`).
+---@field areas? table<integer, rq.QuestArea> The areas by number, 1 to 16. Each exit leads to an area of the map that has the way back (a plain exit to the neighbour's plain exit, a link to a link back unless it arrives at the start), stairs to an area of the map, and every area can be reached from `start` through exits, links and stairs, or is one only `rq.dungeon.go` reaches (`go`). Needed, or `floors`.
+---@field floors? rq.QuestFloor[] The map's floors, 1 to 16, in place of `areas` and `start`: the quest starts at the first floor's `start`. Every area of every floor can be reached from there, through exits, links and stairs (which may name another floor), or is one only `rq.dungeon.go` reaches. Since 2.74.0.
+
+---A floor of a mod's quest's map, in `rq.QuestMap.floors`: 16 areas of its own on the grid, as a
+---map of areas has them. The settings from `tileset` to `groups` are the floor's, over the map's, and
+---an area may give its own over them. Since 2.74.0.
+---
+---```lua
+---map = {
+---  tileset = rq.ids.map_kind.CAVE, groups = { 47 },
+---  floors = {
+---    { name = "Crypt", start = 13, areas = {
+---      [13] = { exits = "N", room = 201 },
+---      [9] = { exits = "S", room = 101, objects = { { kind = "stairs", spot = "wide", to = { floor = 2 } } } },
+---    } },
+---    { name = "Crypt B2", start = 6, groups = { 52 }, areas = {
+---      [6] = { room = 202, objects = { { kind = "stairs", to = { floor = 1, area = 9 } } } },
+---    } },
+---  },
+---}
+---```
+---@class rq.QuestFloor
+---@field areas table<integer, rq.QuestArea> The floor's areas by number, 1 to 16, as `rq.QuestMap.areas`.
+---@field start? integer The floor's start: on the first floor where the quest starts, on each floor where a way that names the floor and no area arrives. Default: its lowest area.
+---@field name? string The floor's name on the map panel, up to 40 characters, over the map's. Default: the map's.
+---@field tileset? integer The floor's tileset, over the map's.
+---@field gold? integer The floor's gold, over the map's.
+---@field loot? "C"|"B"|"A"|"C+"|"B+"|"A+"|"A++"|integer The floor's loot, over the map's.
+---@field music? integer The floor's music, over the map's.
+---@field background? integer The floor's fight background, over the map's.
+---@field groups? (integer|string)[] The floor's groups, over the map's.
 
 ---An area of a mod's quest's map, in `rq.QuestMap.areas`.
 ---
@@ -8701,19 +8752,21 @@ function quests.edit(no, patch) end
 ---@field item? integer|string A chest's item: a number, or a mod's item id (`rq.item.define`). Default: the map's `loot`. It may come out unidentified, as any chest's item (the game identifies a set item 1 time in 3, more with a member's skill), and then the appraisal at the end keeps it only when the player pays for it.
 ---@field id? string A custom object's id, 1 to 64 bytes.
 ---@field look? string A custom object's or stairs' look, one of `rq.dungeon.looks()` (a mod's own look made before the quest is defined, `rq.dungeon.look`). Default "event", for stairs "warp".
----@field to? rq.QuestStairsTo Stairs' way: the area and where the party arrives there. Needed for stairs, only for them. Since 2.74.0.
+---@field to? rq.QuestStairsTo Stairs' way: the area (and its floor, on a map of floors) and where the party arrives there. Needed for stairs, only for them. Since 2.74.0.
 ---@field keep? boolean A custom object stays on its cell after each step, as `rq.dungeon.place`'s `keep`.
 ---@field run? fun(ctx: rq.ObjectCtx): ("clear"|"fail"|"abandon"|"escape"|integer|nil) A custom object's function, registered as `rq.dungeon.on_object` registers one: nil goes on, a result ends the quest.
 
 ---A link on an exit of a mod's quest's area (`rq.QuestArea.links`). Since 2.74.0.
 ---@class rq.QuestLink
----@field area integer The area the exit leads to, 1 to 16, one of the map's.
----@field at? "start"|"N"|"S"|"E"|"W" Where the party arrives: by one of that area's exits (on the cell beside it, facing in, as through the game's exits) or on its start. Default: the exit opposite the one taken (an `E` link arrives by `"W"`).
+---@field area? integer The area the exit leads to, 1 to 16, one of the map's (of `floor`'s, on a map of floors). Needed, but with `floor`, where nil is that floor's start.
+---@field at? "start"|"N"|"S"|"E"|"W" Where the party arrives: by one of that area's exits (on the cell beside it, facing in, as through the game's exits) or on its start. Default: the exit opposite the one taken (an `E` link arrives by `"W"`). A link back names this floor (`floor`) when the two are on different floors.
+---@field floor? integer On a map of floors (`rq.QuestMap.floors`), the floor of the area, 1 to 16. Default: the link's own floor.
 
 ---Where stairs lead (`rq.QuestObject.to`, `rq.MapObject.to`). Since 2.74.0.
 ---@class rq.QuestStairsTo
----@field area integer The area, 1 to 16, one of the map's.
+---@field area? integer The area, 1 to 16, one of the map's (of `floor`'s, on a map of floors). Needed, but with `floor`, where nil is that floor's start.
 ---@field at? rq.QuestArrival Where the party arrives there. Default "start".
+---@field floor? integer On a map of floors (`rq.QuestMap.floors`), the floor of the area, 1 to 16. Default: the stairs' own floor.
 
 ---What an area's `setup` gets (`rq.QuestArea.setup`).
 ---@class rq.QuestAreaCtx
@@ -8724,6 +8777,7 @@ function quests.edit(no, patch) end
 ---@field col integer The area's column, 1 (west) to 4.
 ---@field first boolean The party enters the area for the first time in this run. Also true for an area loaded anew because the room its save holds is made by no mod now (`rq.dungeon.room`).
 ---@field room string|nil The id of the mod's room the area plays on (`rq.dungeon.room`); nil on a stock room or a fixed map. Since 2.74.0.
+---@field floor integer The area's floor (`rq.QuestMap.floors`), 1 on a map of one floor. Since 2.74.0.
 
 ---What a quest's `run` gets (`rq.QuestDef.run`).
 ---@class rq.QuestRunCtx

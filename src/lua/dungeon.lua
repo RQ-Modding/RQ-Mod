@@ -12,6 +12,8 @@
 --   FA[224]          the Malgrid Dungeon Xth Stratum's stratum
 --   room             the id of the mod's room the area plays on (2.74.0, priv.room_of from
 --                    quests.lua's rooms, by ◆ＭＡＰ番号)
+--   floor            the floor of a mod's quest's map the party is on (2.74.0, priv.floor_of from
+--                    quests.lua's floors)
 local rq, priv = ...
 local call, hook, g = rq.ain.call, rq.ain.hook, rq.ain.global
 local dungeon = rq.dungeon
@@ -87,6 +89,7 @@ local function fill(t, q, a)
   t.kind = q > 0 and gint("◆ＭＡＰ基礎型") or 0
   t.stratum = stratum(q)
   t.room = q > 0 and priv.room_of and priv.room_of(gint("◆ＭＡＰ番号")) or nil
+  t.floor = q > 0 and priv.floor_of and priv.floor_of(q) or nil
 end
 
 -- ---- on_map's ctx ----
