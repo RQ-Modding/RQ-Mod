@@ -601,6 +601,7 @@ int rq_ui_wants_frame(void);
 void rq_ui_on_update(void);
 int rq_ui_cmd_ui(char **json_out, char *err, int errsz);
 int rq_path_grid(char **json_out, int whole, char *err, int errsz);
+int rq_path_cell_on_mesh(int x, int z);
 int rq_path_goto(int x, int z, int pick_portal, char **json_out, char *err, int errsz);
 int rq_path_step(int dx, int dz, char **json_out, char *err, int errsz);
 int rq_ui_cmd_hover(const char *id, char *err, int errsz);
@@ -621,7 +622,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.73.0"
+#define RQ_VERSION "2.74.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

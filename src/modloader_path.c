@@ -517,6 +517,39 @@ static struct RE_instance *map_instance(struct grid *g)
 	return p->instances[g->map_inst];
 }
 
+/* Whether cell x, z (as rq.dungeon.grid counts it) is on the walk mesh of the map the game shows or
+ * is loading: 1 on it, 0 off it, -1 with no map model. It reads the map's instance alone, so it
+ * answers while ＭＡＰ読み込み runs, before g_sPlayer and g_sMapParts follow the new map (the grid has
+ * no map yet on a quest's first area). For a mod's objects at a cell (quests.lua). */
+int rq_path_cell_on_mesh(int x, int z)
+{
+	struct page *mode = gstruct("g_sMapMode");
+	struct page *plug = mode ? fpage(mode, "m_Plugin") : NULL;
+	struct page *map = mode ? fpage(mode, "m_Map") : NULL;
+	struct RE_plugin *p;
+	struct RE_instance *inst;
+	float wx, wz, h;
+	vec2 xz;
+	int pn, in;
+
+	if (!plug || !map || !in_map(x, z))
+		return -1;
+	pn = fint(plug, "m_nPlugin");
+	in = fint(map, "m_nInstance");
+	if (pn < 0 || in < 0)
+		return -1;
+	p = RE_get_plugin(pn);
+	if (!p || in >= p->nr_instances || !p->instances)
+		return -1;
+	inst = p->instances[in];
+	if (!inst || !inst->model || !inst->model->collider)
+		return -1;
+	cell_center(x, z, &wx, &wz);
+	xz[0] = wx;
+	xz[1] = -wz;
+	return collider_height(inst->model->collider, xz, &h) ? 1 : 0;
+}
+
 static int in_click(struct grid *g, int x, int y)
 {
 	if (x < CLICK_X0 || y < CLICK_Y0 || x >= CLICK_X1 || y >= CLICK_Y1)

@@ -28,6 +28,30 @@
 #include "hll.h"
 #include "xsystem4.h"
 
+#ifdef RQ_MODLOADER
+#include "system4/utfsjis.h"
+#include "modloader.h"
+
+/* RQ MOD: an archive the game asks for that cannot be opened, in rqmod.log once a name. The
+ * English Rance Quest ships its rooms' cells as RanceQuestMap.rea while its code asks for them by
+ * the Japanese name, so no room's cells are read (the warning alone goes to a console no one has). */
+static void log_closed_archive(const char *sjis_name)
+{
+	static char *seen[8];
+	static int nseen;
+	for (int i = 0; i < nseen; i++) {
+		if (!strcmp(seen[i], sjis_name))
+			return;
+	}
+	if (nseen < 8)
+		seen[nseen++] = xstrdup(sjis_name);
+	char *utf = sjis2utf(sjis_name, 0);
+	rq_log("File2: the archive %s cannot be opened (no such file in the game folder, or not an archive): the "
+	       "game reads none of its files", utf ? utf : sjis_name);
+	free(utf);
+}
+#endif
+
 struct inflate_stream {
 	z_stream z;
 	void *data;
@@ -276,12 +300,17 @@ static bool File2_OpenArchiveForRead(struct string *archive_name, struct string 
 	strcpy(fname, archive_name->text);
 	strcat(fname, ".rea");
 	char *archive_path = gamedir_path(fname);
-	free(fname);
 
 	struct rea *rea = rea_open(archive_path);
 	free(archive_path);
-	if (!rea)
+	if (!rea) {
+#ifdef RQ_MODLOADER
+		log_closed_archive(fname);
+#endif
+		free(fname);
 		return false;
+	}
+	free(fname);
 
 	struct rea_entry entry;
 	while (rea_read_entry(&entry, rea)) {

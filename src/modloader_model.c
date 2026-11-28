@@ -4,7 +4,9 @@
  * glTF file of the mod's folder when it is called (model_file_stage), then gives it an entry of the
  * game's model table (model_file_commit, hll/MonsterInfo.c), whose folder is marked
  * "*g<number>\<name>". rq.dungeon.look's (lua/quests.lua) gives a look of the map's objects a row of
- * the game's object table, named so under the objects' folder (model_file_look). The 3D code
+ * the game's object table, named so under the objects' folder (model_file_look); rq.dungeon.room's
+ * (2.74.0) gives a room of the mod's own a row of the game's map table, named so under the rooms'
+ * folder, its walk mesh the floor the party walks on (model_file_room). The 3D code
  * (3d/model.c) asks RE_mod_model for each model it loads and builds the one marked so from the file
  * (3d/rq_glb.h) in the place of the game's files. No game model has the mark, so a game model costs
  * one look for it.
@@ -39,10 +41,17 @@
 #include "modloader_priv.h"
 
 #define MODEL0 100000u
+/* A room's numbers (rq.dungeon.room, 2.74.0): the map table's rows of the mods' rooms. */
+#define ROOM_LO 30000u
+#define ROOM_HI 49999u
+/* The collider's limits (3d/collision.c): it stops the game at 65,535 triangles, and its edge
+ * table takes 2 bytes for each pair of points (128 MB at 8,192 points). */
+#define WALK_TRIANGLES_MAX 65534
+#define WALK_POINTS_MAX 8192
 
 /* A model a mod gave by its file, by its entry's number in the model table or its look's number. */
 struct file_model {
-	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999 */
+	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999; a room's, 30000 to 49999 */
 	char *stem;           /* the folder's last part: "*g<no>\<stem>" */
 	char *file;           /* the path the mod gave, UTF-8 */
 	size_t bytes;         /* the bytes read: the file and the files a .gltf names */
@@ -128,10 +137,12 @@ void rq_model_stats(int *count, size_t *bytes)
 }
 
 /* The name the game loads the model numbered `no` under, from its folder: a monster's under the
- * model table's folder, a look's (a number under MODEL0, rq.dungeon.look) under the map objects'. */
+ * model table's folder, a look's (rq.dungeon.look) under the map objects', a room's
+ * (rq.dungeon.room) under the rooms'. */
 static void model_key(char *out, size_t n, unsigned no, const char *stem)
 {
-	snprintf(out, n, "Data\\PolyData\\%s\\*g%u\\%s", no >= MODEL0 ? "Chara" : "Etc", no, stem);
+	const char *dir = no >= MODEL0 ? "Chara" : no >= ROOM_LO && no <= ROOM_HI ? "Map" : "Etc";
+	snprintf(out, n, "Data\\PolyData\\%s\\*g%u\\%s", dir, no, stem);
 }
 
 /* ---- reading ---- */
@@ -526,6 +537,93 @@ static int l_model_file_look(lua_State *L)
 	return 3;
 }
 
+/* room_floor(x, z) -> true when cell x, z (rq.dungeon.grid's) is on the walk mesh of the map the
+ * game shows or is loading, false off it, nil with no map model: lua/quests.lua's objects at a cell,
+ * placed while ＭＡＰ読み込み runs, before rq.dungeon.grid has the new map. */
+static int l_room_floor(lua_State *L)
+{
+	int on = rq_path_cell_on_mesh((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2));
+	if (on < 0)
+		lua_pushnil(L);
+	else
+		lua_pushboolean(L, on);
+	return 1;
+}
+
+/* model_file_room(no, who) -> the model's name and { triangles, walk, points, meshes }, or nil and
+ * the error's text (the file stays staged: the caller unstages it). The staged file becomes room
+ * number `no` (rq.dungeon.room, lua/quests.lua), which the game loads as the map "*g<no>\<stem>"
+ * under the rooms' folder: its walk mesh (the mesh the converter names "collision") is the floor
+ * the party walks on, the collider of model_load. Refused: no walk mesh, more than one, or one the
+ * collider cannot take (WALK_TRIANGLES_MAX, WALK_POINTS_MAX). The room's older file is let go. */
+static int l_model_file_room(lua_State *L)
+{
+	unsigned no = (unsigned)luaL_checkinteger(L, 1);
+	const char *who = luaL_checkstring(L, 2);
+	struct rq_glb_info info;
+	struct pol *pol;
+	char name[RQ_PATH_MAX];
+	int walks = 0, walk_tris = 0, walk_points = 0, i;
+
+	if (!g_staged.glb || no < ROOM_LO || no > ROOM_HI)
+		return 0;
+	rq_glb_info(g_staged.glb, &info);
+	pol = info.walk_mesh ? rq_glb_pol(g_staged.glb) : NULL;
+	for (uint32_t m = 0; pol && m < pol->nr_meshes; m++) {
+		if (!pol->meshes[m] || strcmp(pol->meshes[m]->name, "collision"))
+			continue;
+		if (!walks++) {
+			walk_tris = (int)pol->meshes[m]->nr_triangles;
+			walk_points = (int)pol->meshes[m]->nr_vertices;
+		}
+	}
+	if (pol)
+		pol_free(pol);
+	lua_pushnil(L);
+	if (!walks) {
+		lua_pushfstring(L, "%s: %s: the file has no walk mesh, the floor the party walks on: a mesh whose object has "
+		                "the custom property rq_walk_mesh set to 1, as Rance Browser's export of a game room has it",
+		                who, g_staged.file);
+		return 2;
+	}
+	if (walks > 1) {
+		lua_pushfstring(L, "%s: %s: the file has %d walk meshes: join them into one", who, g_staged.file, walks);
+		return 2;
+	}
+	if (walk_tris > WALK_TRIANGLES_MAX) {
+		lua_pushfstring(L, "%s: %s: its walk mesh has %d triangles: the most is %d", who, g_staged.file, walk_tris,
+		                WALK_TRIANGLES_MAX);
+		return 2;
+	}
+	if (walk_points > WALK_POINTS_MAX) {
+		lua_pushfstring(L, "%s: %s: its walk mesh has %d points: the most is %d", who, g_staged.file, walk_points,
+		                WALK_POINTS_MAX);
+		return 2;
+	}
+	lua_pop(L, 1);
+	snprintf(name, sizeof name, "*g%u\\%s", no, g_staged.stem);
+	rq_log("model: %s: %s is room %u: %d meshes, %d triangles, a walk mesh of %d triangles and %d points", who,
+	       g_staged.file, no, info.meshes, info.triangles, walk_tris, walk_points);
+	if ((i = find_model(no)) >= 0)
+		drop_model(i);
+	g_models = xrealloc(g_models, (size_t)(g_nmodels + 1) * sizeof *g_models);
+	g_models[g_nmodels] = g_staged;
+	g_models[g_nmodels].no = no;
+	g_nmodels++;
+	memset(&g_staged, 0, sizeof g_staged);
+	lua_pushstring(L, name);
+	lua_createtable(L, 0, 4);
+	lua_pushinteger(L, info.triangles);
+	lua_setfield(L, -2, "triangles");
+	lua_pushinteger(L, info.meshes);
+	lua_setfield(L, -2, "meshes");
+	lua_pushinteger(L, walk_tris);
+	lua_setfield(L, -2, "walk");
+	lua_pushinteger(L, walk_points);
+	lua_setfield(L, -2, "points");
+	return 2;
+}
+
 /* model_file_unstage(): the staged file is let go (a call that raises after reading it). */
 static int l_model_file_unstage(lua_State *L)
 {
@@ -755,6 +853,10 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_drop");
 	lua_pushcfunction(L, l_model_file_look);
 	lua_setfield(L, priv, "model_file_look");
+	lua_pushcfunction(L, l_model_file_room);
+	lua_setfield(L, priv, "model_file_room");
+	lua_pushcfunction(L, l_room_floor);
+	lua_setfield(L, priv, "room_floor");
 	lua_pushcfunction(L, l_model_file_unstage);
 	lua_setfield(L, priv, "model_file_unstage");
 }

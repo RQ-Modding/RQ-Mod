@@ -17,6 +17,11 @@
 -- Loader 2.73.0:
 --   rq.dungeon.look                      a look of a mod's own from a glTF file: a row of the
 --                                        game's object table, its idle and its touch
+-- Loader 2.74.0:
+--   rq.dungeon.room, rooms               a room of a mod's own from a glTF file with a walk mesh: a
+--                                        row of the game's map table, its start, exits and spots;
+--                                        a quest map's area on it by its id; objects at a cell on
+--                                        the walk mesh's floor
 --
 -- Built on public calls (rq.ain.call, global, set_global, global_len, set_global_len, method, hook
 -- and stack), and the model registry's private calls for a look's file.
@@ -52,6 +57,11 @@
 --                             setMotionState (1 once), setMotionFrame
 --   g_sMapBackup              the suspend save's copy of the map, which Resume makes again
 --                             (T_MapBackup@restore): m_sObjectData.m_anNo[cell], each cell's prop
+--   g_sMapInfo.m_asInfo       the map table: m_nNo, m_szName (the model under Data\PolyData\Map),
+--                             m_nX, m_nY, m_nDir, m_szName2 (the debug map's label)
+--   mapd                      a room's start, exits, wide spots and spots, which ＭＡＰ読み込み gives
+--                             each of the game's rooms in code (one call with zeros, then its row)
+--   ◆ＭＡＰ番号               the room ＭＡＰ読み込み loads, set before its mapd calls
 local rq, priv = ...
 local call, hook, g, set = rq.ain.call, rq.ain.hook, rq.ain.global, rq.ain.set_global
 local quests, dungeon = rq.quests, rq.dungeon
@@ -1458,6 +1468,220 @@ function dungeon.looks()
   return out
 end
 
+-- ---- A room of a mod's own (2.74.0): rq.dungeon.room ----
+-- A glTF file of the mod's folder with a walk mesh, read and checked at the call
+-- (priv.model_file_stage, then priv.model_file_room), becomes a row of the game's map table
+-- (g_sMapInfo.m_asInfo: m_nNo, m_szName, m_nX, m_nY, m_nDir, m_szName2; T_MapInfoManager@loadAcx
+-- fills it from Data\MapInfo.acx when the game starts, and it is in no save), after the game's
+-- rows, its number from the id. m_szName names the model the registry builds from the file,
+-- "*g<number>\<stem>", which CMapMode::SetMap loads under Data\PolyData\Map; its walk mesh is the
+-- floor the party walks on. The game gives its rooms' start, exits, spots and wide spots in code,
+-- a row of mapd for each room in ＭＡＰ読み込み, after a first call with zeros; a mod's room's row is
+-- the arguments of each mapd call while ＭＡＰ読み込み loads it (◆ＭＡＰ番号, set before the calls),
+-- and the game's own code then shuffles the spots and places the warps, the counted objects and the
+-- party as in its rooms. The game counts cells from 1 and southward: TX = x + 1, TY = 50 - z.
+-- The numbers: 30000 + 1000 * (0 to 19) + (500 to 999), above every game room but the test map
+-- 90000; none of them % 1000 (the stock row ＭＡＰ読み込み looks up) is a stock room's (1 to 409).
+-- The rooms by id, for the quest maps' areas (norm_area, enter_area), and the floor test of an
+-- object at a cell (place_object) are its only names outside: the chunk's locals are near Lua's
+-- 200.
+local mod_rooms = { by_id = {} }
+do
+  local ROOM_FIELDS = { id = true, file = true, start = true, exits = true, spots = true, wide = true }
+  local FACING = { N = 1, E = 2, S = 3, W = 4 }   -- mapd's and Ｒ８キャラ配置's
+  local SPOTS_MAX, WIDE_MAX = 25, 5
+  local room_by_id, room_by_no = mod_rooms.by_id, {}
+  local room_game_rows   -- the game's rows in the map table, before the rooms' (nil: not counted)
+  local rooms_hooked = false
+
+  local function room_number(id)
+    local h = 2166136261
+    for i = 1, #id do h = ((h ~ id:byte(i)) * 16777619) & 0xffffffff end
+    local k = h % 10000
+    return 30000 + (k // 500) * 1000 + 500 + k % 500
+  end
+
+  -- A cell { x, z } (or { x, z } by position) of the room's grid; nil and why not.
+  local function room_cell(v, at)
+    if type(v) ~= "table" then return nil, at .. " must be a cell { x, z }" end
+    local x, z = v.x or v[1], v.z or v[2]
+    if not int(x) or not int(z) or x < 0 or x >= MAP or z < 0 or z >= MAP then
+      return nil, at .. " must be a cell { x, z } of 0 to " .. (MAP - 1)
+    end
+    return { x = x, z = z }
+  end
+
+  -- The room's start, exits, spots and wide spots checked and copied, with the 71 numbers of its
+  -- mapd row; nil and why not.
+  local function room_marks(def, who)
+    if def.start == nil then return nil, who .. ": start: the cell the party starts on, { x, z, facing }" end
+    local start, why = room_cell(def.start, who .. ": start")
+    if not start then return nil, why end
+    local facing = def.start.facing
+    if facing == nil then facing = "S" end
+    if not FACING[facing] then return nil, who .. ': start.facing must be "N", "E", "S" or "W"' end
+    start.facing = facing
+    local exits = {}
+    if def.exits ~= nil then
+      if type(def.exits) ~= "table" then return nil, who .. ": exits must be a table { N = cell, S = cell, E = cell, W = cell }" end
+      for side, c in pairs(def.exits) do
+        if not FACING[side] then return nil, who .. ": exits: no side " .. tostring(side) .. " (N, S, E or W)" end
+        if c ~= false then
+          local cell, w = room_cell(c, who .. ": exits." .. side)
+          if not cell then return nil, w end
+          exits[side] = cell
+        end
+      end
+    end
+    local function cells(v, name, most)
+      local out = {}
+      if v == nil then return out end
+      if type(v) ~= "table" then return nil, who .. ": " .. name .. " must be a list of cells" end
+      for k in pairs(v) do
+        if not int(k) or k < 1 or k > #v then return nil, who .. ": " .. name .. " must be a list of cells" end
+      end
+      if #v > most then return nil, string.format("%s: %s: %d cells; the game takes %d", who, name, #v, most) end
+      for i, c in ipairs(v) do
+        local cell, w = room_cell(c, string.format("%s: %s[%d]", who, name, i))
+        if not cell then return nil, w end
+        out[i] = cell
+      end
+      return out
+    end
+    local spots, w1 = cells(def.spots, "spots", SPOTS_MAX)
+    if not spots then return nil, w1 end
+    local wide, w2 = cells(def.wide, "wide", WIDE_MAX)
+    if not wide then return nil, w2 end
+    -- One marker a cell: the party, a warp and an object never share one.
+    local seen = {}
+    local function mark(c, what)
+      local k = c.x .. "," .. c.z
+      if seen[k] then return string.format("%s: %s and %s are both on cell %d,%d", who, seen[k], what, c.x, c.z) end
+      seen[k] = what
+    end
+    local clash = mark(start, "start")
+    for _, side in ipairs({ "N", "S", "E", "W" }) do
+      if not clash and exits[side] then clash = mark(exits[side], "exits." .. side) end
+    end
+    for i, c in ipairs(wide) do clash = clash or mark(c, "wide[" .. i .. "]") end
+    for i, c in ipairs(spots) do clash = clash or mark(c, "spots[" .. i .. "]") end
+    if clash then return nil, clash end
+    local row = { start.x + 1, MAP - start.z, FACING[facing] }
+    local function put(c)
+      row[#row + 1] = c and c.x + 1 or 0
+      row[#row + 1] = c and MAP - c.z or 0
+    end
+    for _, side in ipairs({ "N", "S", "E", "W" }) do put(exits[side]) end
+    for i = 1, WIDE_MAX do put(wide[i]) end
+    for i = 1, SPOTS_MAX do put(spots[i]) end
+    return { start = start, exits = exits, spots = spots, wide = wide, row = row }
+  end
+
+  -- Writes the rooms' rows after the game's, all of them again (a room called again changes its
+  -- row). False when the game has not loaded its table yet (a room called from init.lua: the hook
+  -- on loadAcx writes them then).
+  local function write_room_rows()
+    local ok, n = pcall(rq.ain.global_len, "g_sMapInfo", "m_asInfo")
+    if not ok or not int(n) or n == 0 then return false end
+    if not room_game_rows or room_game_rows > n then room_game_rows = n end
+    local list = {}
+    for _, r in pairs(room_by_id) do list[#list + 1] = r end
+    table.sort(list, function(a, b) return a.no < b.no end)
+    local done, err = pcall(function()
+      for i = 0, room_game_rows - 1 do
+        local no = gint("g_sMapInfo", "m_asInfo", i, "m_nNo")
+        if room_by_no[no] then
+          logf("rq.dungeon.room: the game's map table has a row numbered %d, room %s's number", no, room_by_no[no].id)
+        end
+      end
+      rq.ain.set_global_len("g_sMapInfo", "m_asInfo", room_game_rows + #list)
+      for i, r in ipairs(list) do
+        local at = room_game_rows + i - 1
+        set("g_sMapInfo", "m_asInfo", at, "m_nNo", r.no)
+        set("g_sMapInfo", "m_asInfo", at, "m_szName", r.name)
+        set("g_sMapInfo", "m_asInfo", at, "m_nX", r.start.x + 1)
+        set("g_sMapInfo", "m_asInfo", at, "m_nY", MAP - r.start.z)
+        set("g_sMapInfo", "m_asInfo", at, "m_nDir", FACING[r.start.facing])
+        -- the label the debug map shows: an id the game's text cannot hold stays empty
+        pcall(set, "g_sMapInfo", "m_asInfo", at, "m_szName2", r.id)
+      end
+    end)
+    if not done then logf("rq.dungeon.room: the map table: %s", tostring(err)) end
+    return done
+  end
+
+  local function hook_rooms()
+    if rooms_hooked then return end
+    rooms_hooked = true
+    hook("T_MapInfoManager@loadAcx", { after = function()
+      room_game_rows = nil
+      write_room_rows()
+    end })
+    -- Each mapd call while a mod's room loads gets its row (the game's code makes one call with
+    -- zeros for it, then finds no row of its own for the number).
+    hook("mapd", { before = function(h)
+      local r = room_by_no[gint("◆ＭＡＰ番号")]
+      if not r then return end
+      local a = h.args
+      for i = 1, #r.row do a[i] = r.row[i] end
+    end })
+  end
+
+  function dungeon.room(def)
+    if type(def) ~= "table" then error("rq.dungeon.room: expected a table", 2) end
+    local id = def.id
+    if type(id) ~= "string" or id == "" or #id > 64 then error("rq.dungeon.room: the id must be a text of 1 to 64 bytes", 2) end
+    local who = "rq.dungeon.room: " .. id
+    for k in pairs(def) do
+      if not ROOM_FIELDS[k] then error(who .. ": no field " .. tostring(k), 2) end
+    end
+    local file = def.file
+    if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 2) end
+    local marks, why = room_marks(def, who)
+    if not marks then error(why, 2) end
+    local mod = mod_id()
+    local old = room_by_id[id]
+    if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
+    local no = room_number(id)
+    local other = room_by_no[no]
+    if other and other.id ~= id then
+      error(string.format('%s: the ids "%s" (%s) and "%s" share a number; rename one', who, other.id, other.mod, id), 2)
+    end
+    -- The file is read and checked now: a refused one changes nothing.
+    local got, ferr = priv.model_file_stage(file, who)
+    if not got then error(ferr, 2) end
+    local name, info = priv.model_file_room(no, who)
+    if not name then
+      priv.model_file_unstage()
+      error(info or (who .. ": the room cannot be made"), 2)
+    end
+    local r = old or { id = id, no = no, mod = mod }
+    r.file, r.name, r.info = file, name, info
+    r.start, r.exits, r.spots, r.wide, r.row = marks.start, marks.exits, marks.spots, marks.wide, marks.row
+    room_by_id[id], room_by_no[no] = r, r
+    hook_rooms()
+    local written = write_room_rows()
+    logf("rq.dungeon.room: %s is room %d (%s)%s", id, no, name, written and "" or "; its row waits for the game's map table")
+    return no
+  end
+
+  function dungeon.rooms()
+    local function copy(c) return { x = c.x, z = c.z } end
+    local out = {}
+    for _, r in pairs(room_by_id) do
+      local exits, spots, wide = {}, {}, {}
+      for side, c in pairs(r.exits) do exits[side] = copy(c) end
+      for i, c in ipairs(r.spots) do spots[i] = copy(c) end
+      for i, c in ipairs(r.wide) do wide[i] = copy(c) end
+      out[#out + 1] = { id = r.id, mod = r.mod, no = r.no, file = r.file,
+        start = { x = r.start.x, z = r.start.z, facing = r.start.facing }, exits = exits, spots = spots, wide = wide,
+        triangles = r.info.triangles, walk = r.info.walk }
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+  end
+end
+
 function dungeon.objects()
   local grid = dungeon.grid({ whole = true })
   if not grid then return nil end
@@ -1958,14 +2182,29 @@ local function norm_area(m, a, ar)
       end
     end
     spots, wide = f.spots, f.wide
+  elseif type(ar.room) == "string" then
+    -- A mod's room (rq.dungeon.room, 2.74.0): its exits and spots; the tileset gives the rest.
+    local r = mod_rooms.by_id[ar.room]
+    if not r then return nil, at .. ".room: no room " .. ar.room .. " (rq.dungeon.room makes it, before the quest)" end
+    local has = ""
+    for _, l in ipairs({ "N", "S", "E", "W" }) do
+      if r.exits[l] then has = has .. l end
+    end
+    for l in e:gmatch(".") do
+      if not r.exits[l] then
+        return nil, at .. ".exits: room " .. ar.room .. " has no " .. l .. " exit (it has " .. (has == "" and "none" or has) .. ")"
+      end
+    end
+    spots, wide = #r.spots, #r.wide
   else
     if not TILESET[tileset] then
-      return nil, at .. ": tileset " .. tileset .. " has no stock rooms; give the area a fixed map"
+      return nil, at .. ": tileset " .. tileset .. " has no stock rooms; give the area a fixed map or a mod's room"
     end
     if ar.room ~= nil then
       local r = ROOMS[ar.room]
       if not r then
-        return nil, at .. ".room must be a stock room: 1, 2, 101, 102, 201 to 204, 301, 302, 401 to 409"
+        return nil, at .. ".room must be a stock room (1, 2, 101, 102, 201 to 204, 301, 302, 401 to 409) or a " ..
+          "mod's room id (rq.dungeon.room)"
       end
       if ar.room >= 401 and not MALGRID[tileset] then
         return nil, at .. ".room: rooms 401 to 409 are Malgrid's (tilesets 14, 20, 21)"
@@ -2139,6 +2378,19 @@ local function free_spot(wide, a)
   return nil
 end
 
+-- Whether cell x, z of area a is floor with nothing on it: on the walk mesh of the map being loaded,
+-- read from its model as rq.dungeon.grid builds the floor (the grid has no map yet on a quest's
+-- first area, and the game's own test, Ｒ８床確認, reads the room's cells, which the English release
+-- never reads from its map archive: no room has any, 2.74.0), and nothing in the area's layer of
+-- objects there. False and why not.
+function mod_rooms.cell_free(x, z, a)
+  local on = priv.room_floor(x, z)
+  if on == nil then return false, "no map model" end
+  if not on then return false, "off the walk mesh" end
+  if gint("Ｍ", a, "maptt", x + 1, MAP - z) ~= 0 then return false, "an object is there" end
+  return true
+end
+
 local function place_object(o, a, what)
   local code, tz, tv = PLACE[o.kind], 0, 0
   if o.kind == "custom" then
@@ -2152,11 +2404,9 @@ local function place_object(o, a, what)
   end
   local spot = o.spot
   if type(spot) == "table" then
-    local xx, yy = spot.x + 1, MAP - spot.z
-    if yes(call("Ｒ８床確認", xx, yy)) and gint("Ｍ", a, "maptt", xx, yy) == 0 then
-      return call("ＭＤ固定", xx, yy, code, tz, tv) == 1
-    end
-    logf("%s: cell %d,%d is not free floor; the object goes to a free spot", what, spot.x, spot.z)
+    local free, why = mod_rooms.cell_free(spot.x, spot.z, a)
+    if free then return call("ＭＤ固定", spot.x + 1, MAP - spot.z, code, tz, tv) == 1 end
+    logf("%s: cell %d,%d is not free floor (%s); the object goes to a free spot", what, spot.x, spot.z, why)
     spot = "any"
   end
   local wide = spot == "wide"
@@ -2219,7 +2469,12 @@ local function enter_area(def, id, no, a)
   local first = gint("Ｍ", a, "初登録") == 0
   local base = TILESET[ar.tileset]
   local mapno = 0
-  if m.areas[a] then mapno = ar.fixed or (ar.room and base and base[1] + ar.room) or 0 end
+  if m.areas[a] and type(ar.room) == "string" then
+    local r = mod_rooms.by_id[ar.room]
+    if r then mapno = r.no else logf("%s: no room %s now; a drawn room", what, ar.room) end
+  elseif m.areas[a] then
+    mapno = ar.fixed or (ar.room and base and base[1] + ar.room) or 0
+  end
   local e = ar.exits
   local function bit(l) return e:find(l, 1, true) and 1 or 0 end
   call("ＭＡＰ読み込み", a, mapno, bit("N"), bit("S"), bit("E"), bit("W"), ar.enemies, ar.chests, ar.traps, ar.feats)

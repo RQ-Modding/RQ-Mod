@@ -740,6 +740,98 @@ function dungeon.looks() end
 ---@return integer number The look's number in the game's object table, 10000 to 19999.
 function dungeon.look(def) end
 
+---A cell of a quest's map, as `rq.dungeon.grid` counts the 50 by 50 cells of a room: `{ x, z }` or
+---`{ x = x, z = z }`.
+---@class rq.RoomCell
+---@field x integer The column, 0 (west) to 49 (east).
+---@field z integer The row, 0 (south) to 49 (north).
+
+---Where the party starts in a mod's room (`rq.RoomDef`'s `start`).
+---@class rq.RoomStart
+---@field x integer The column, 0 (west) to 49 (east).
+---@field z integer The row, 0 (south) to 49 (north).
+---@field facing? "N"|"E"|"S"|"W" The way the party faces. Default: "S", as in most of the game's rooms.
+
+---What `rq.dungeon.room` takes.
+---@class rq.RoomDef
+---@field id string The room's id, 1 to 64 bytes, such as "mymod:crypt": the `room` of a quest map's area (`rq.QuestArea`).
+---@field file string A 3D model of the mod's own with a walk mesh: a glTF 2.0 file inside the mod's folder, such as "rooms/crypt.glb" (a `.glb`, or a `.gltf` with the files it names beside it), read as `rq.monster.model`'s `file` is. Its walk mesh is the mesh whose object has the custom property `rq_walk_mesh` set to 1, as Rance Browser's export of a game room has it: the floor the party walks on, never drawn. The other meshes are the room as it is drawn.
+---@field start rq.RoomStart The cell the party starts on when it enters the area other than through an exit: the quest's first area.
+---@field exits? table<"N"|"S"|"E"|"W", rq.RoomCell|false> The exits' cells by side, where the game places the warp of each exit an area on the room has. The party coming in through an exit starts on the cell beside its warp toward the room's middle (south of the N warp, north of the S, west of the E, east of the W), so that cell must be floor too. An area on the room may have only these exits. Default: none.
+---@field spots? rq.RoomCell[] The spots, up to 25: the cells the game places an area's counted objects on (its enemies, chests, traps and achievements) and its objects of `spot = "any"`, in an order it draws at each first entry. Default: none.
+---@field wide? rq.RoomCell[] The wide spots, up to 5: cells in an open part of the room, for the objects of `spot = "wide"` (a boss, a treasure). Default: none.
+
+---Makes a room of the mod's own for its quests' maps: a 3D model of the mod's file, walked on as the
+---game's rooms are.
+---
+---The file is read and checked when this is called, as `rq.monster.model`'s `file` is: its problems
+---are worded for its maker, the error names the first ones and `logs\rqmod.log` lists every one. The
+---room gets a row of the game's map table, its number made from the id, and an area of a quest's map
+---(`rq.quests.define`) plays on it when its `room` is the id. The party walks on its walk mesh, the
+---camera follows them as in the game's rooms, and the game's own code places the party, the exits'
+---warps and the area's objects on the cells this call gives.
+---
+---The game reads its rooms' cells from no file in this release, so a room's cells (the floor, the
+---walls, the start's place) are the walk mesh's alone, as in the game's own rooms: the cells this
+---call gives must be on it. A cell is on the walk mesh when its middle is over one of its triangles;
+---`rq.dungeon.grid` shows them on the map. The call does not check the cells against the walk mesh.
+---
+---Call it at the mod's top level, before a quest whose map uses it is defined (`rq.quests.define`
+---checks an area's `room`). The mod that made an id may call again, which changes the room (its file
+---and its cells) from the next area loaded on it.
+---
+---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes, has the
+---number of another room or was made by another mod, an unknown field, a missing `start`, a `facing`
+---that is not "N", "E", "S" or "W", a cell that is not a table of two whole numbers from 0 to 49,
+---`exits` that is not a table of the sides N, S, E and W, more than 25 spots or 5 wide spots, two of
+---the cells (the start, the exits, the spots and the wide spots) on one cell, and a `file` that is not
+---a text, outside the mod's folder, missing or larger than 64 MB, that the game cannot draw (with the
+---file's problems), with no walk mesh or more than one, or whose walk mesh has more than 65,534
+---triangles or 8,192 points. A call that raises an error changes nothing.
+---
+---Since: 2.74.0
+---
+---```lua
+----- The game's room mapA_news01, exported by Rance Browser into the mod's folder, with its cells.
+---rq.dungeon.room({ id = "mymod:hall", file = "rooms/hall.glb",
+---  start = { x = 26, z = 25, facing = "S" },
+---  exits = { N = { 29, 36 }, S = { 23, 13 }, E = { 36, 24 }, W = { 13, 29 } },
+---  spots = { { 24, 15 }, { 25, 17 }, { 28, 18 }, { 27, 20 }, { 30, 22 }, { 32, 23 } },
+---  wide = { { 22, 25 } } })
+---rq.quests.define({
+---  id = "mymod:hall_quest", name = "The Hall", place = "Leazas", difficulty = 5, fame = 10, open = true,
+---  map = { tileset = rq.ids.map_kind.CAVE, groups = { 47 },
+---    areas = { [1] = { room = "mymod:hall", enemies = 2, objects = {
+---      { kind = "chest", spot = { 26, 23 } },
+---      { kind = "custom", id = "mymod:hall_end", look = "event-4", spot = "wide", run = function() return "clear" end },
+---    } } } },
+---})
+---```
+---@param def rq.RoomDef The room's id, its file and its cells.
+---@return integer number The room's number in the game's map table, 30500 to 49999.
+---@see rq.dungeon.rooms
+---@see rq.quests.define
+function dungeon.room(def) end
+
+---A room a mod made, in `rq.dungeon.rooms()`.
+---@class rq.RoomInfo
+---@field id string The room's id.
+---@field mod string The id of the mod that made it.
+---@field no integer Its number in the game's map table.
+---@field file string The file, as the mod gave it.
+---@field start rq.RoomStart The start, with its `facing`.
+---@field exits table<"N"|"S"|"E"|"W", rq.RoomCell> The exits' cells, by side.
+---@field spots rq.RoomCell[] The spots.
+---@field wide rq.RoomCell[] The wide spots.
+---@field triangles integer The triangles drawn (the walk mesh apart).
+---@field walk integer The walk mesh's triangles.
+
+---Lists the rooms the mods made (`rq.dungeon.room`).
+---
+---Since: 2.74.0
+---@return rq.RoomInfo[] rooms Copies, sorted by id.
+function dungeon.rooms() end
+
 ---What `rq.dungeon.figure` and `rq.chara.figure` take.
 ---@class rq.FigureDef
 ---@field id string The figure's id, such as "mymod:hero". Not the id of a monster's model (`rq.monster.model`).
@@ -8505,7 +8597,7 @@ function quests.edit(no, patch) end
 ---204 and 302 have 20, 301 has 18, and 401 to 409 have 24 or 25; each other one wide spot.
 ---@class rq.QuestArea
 ---@field exits? string The exits, as letters among N, S, E and W, such as "ES". Default none.
----@field room? integer A stock room of the tileset: 1 and 2 (east-west corridors), 101 and 102 (north-south rooms), 201 to 204, 301 and 302, or 401 to 409 (the Malgrid tilesets only). Left out, the game draws one from the exits, as for its own quests. Every stock room has the cells of the four exits, so any exits fit any room.
+---@field room? integer|string A stock room of the tileset: 1 and 2 (east-west corridors), 101 and 102 (north-south rooms), 201 to 204, 301 and 302, or 401 to 409 (the Malgrid tilesets only); or the id of a mod's room (`rq.dungeon.room`), whose exits must hold the area's and whose spots and wide spots hold its objects, the tileset giving the rest (the music, the fight background, the groups). Left out, the game draws one from the exits, as for its own quests. Every stock room has the cells of the four exits, so any exits fit any room.
 ---@field fixed? integer One of the game's fixed maps, by the number its quests load it with (11 to 328), in place of a stock room: its own look and layout. The area's exits must be among the fixed map's. Not with `room`.
 ---@field enemies? integer Placed enemies, 0 to 25, on spots the game draws: each a fight of the area's groups.
 ---@field chests? integer Chest draws, 0 to 25, as the game draws them for its own rooms: each one a red chest or nothing, half and half (one more draw with Tomato in the party; all green, and no traps, when Biscutta cleans the area). They hold the map's `loot`. For a set number of chests, use `objects`.
@@ -8524,7 +8616,7 @@ function quests.edit(no, patch) end
 ---An object of a mod's quest's area, in `rq.QuestArea.objects`.
 ---@class rq.QuestObject
 ---@field kind "chest"|"red-chest"|"enemy"|"trap"|"achievement"|"spring"|"escape"|"gold"|"exp"|"custom" One of the game's objects, as `rq.dungeon.place` places it, or `"custom"`, an object of the mod's own with a function.
----@field spot? "any"|"wide"|{x: integer, z: integer} Where: a free spot of the room (the default); its wide spot, in the open middle of a large room, for a boss or a treasure; or a cell, as `rq.dungeon.grid` counts them (`{ 25, 25 }` or `{ x = 25, z = 25 }`). A cell that is not free floor in the room drawn gives a free spot, with a line in the log.
+---@field spot? "any"|"wide"|{x: integer, z: integer} Where: a free spot of the room (the default); its wide spot, in the open middle of a large room, for a boss or a treasure; or a cell, as `rq.dungeon.grid` counts them (`{ 25, 25 }` or `{ x = 25, z = 25 }`), on the room's walk mesh. A cell that is not free floor in the room drawn (off the walk mesh, or with an object on it) gives a free spot, with a line in the log.
 ---@field item? integer|string A chest's item: a number, or a mod's item id (`rq.item.define`). Default: the map's `loot`. It may come out unidentified, as any chest's item (the game identifies a set item 1 time in 3, more with a member's skill), and then the appraisal at the end keeps it only when the player pays for it.
 ---@field id? string A custom object's id, 1 to 64 bytes.
 ---@field look? string A custom object's look, one of `rq.dungeon.looks()` (a mod's own look made before the quest is defined, `rq.dungeon.look`). Default "event".
@@ -8598,11 +8690,12 @@ function quests.edit(no, patch) end
 ---definition. Raises an error for an id another mod defined, an unknown field, a value of the wrong
 ---kind or too long, more than 3 conditions, `open` with `after`, or no `run` and no `map`. For a map:
 ---`fights`; an exit off the grid or with no way back; an area `start` does not reach; an area with no
----tileset or no groups; a room, fixed map or exit the tileset or the fixed map does not have; more
----objects than the room's spots; an object's field of the wrong kind.
+---tileset or no groups; a room, fixed map or exit the tileset, the fixed map or the mod's room does
+---not have; more objects than the room's spots; an object's field of the wrong kind.
 ---
 ---Since: 2.41.0
 ---Changed: 2.42.0 Takes `map`; `run` is then the prologue and may be left out.
+---Changed: 2.74.0 An area's `room` takes a mod's room (`rq.dungeon.room`); an object at a cell is placed on it (each went to a free spot).
 ---
 ---```lua
 ---rq.item.define({ id = "mymod:lotion", name = "Dancer's Lotion", price = 200, info = "It smells of roses." })
@@ -10836,7 +10929,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.73.0"
+rq.version = "2.74.0"
 
 rq.units = units
 rq.items = items
