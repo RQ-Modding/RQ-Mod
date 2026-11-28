@@ -120,6 +120,12 @@ struct rq_glb {
 	struct glb_picture *pics;
 	int npics;
 	struct rq_glb_info info;
+	/* a room (rq_glb_open_room): its markers, its walk mesh as the collider, and each cell's walk
+	 * triangle under its centre (-1: none), x + z * RQ_GLB_ROOM_CELLS */
+	bool room;
+	struct rq_glb_marks marks;
+	struct collider *walk;
+	int *cell_tri;
 };
 
 /* ---- the report ---- */
@@ -173,6 +179,20 @@ struct build {
 	int nmats;
 	int triangles;
 	bool walk;
+
+	bool room;                 /* rq_glb_open_room */
+	/* the walk mesh's parts, joined: their points in the model (y up), their triangles, and each
+	 * triangle's part, whose place the messages give */
+	float (*walk_pos)[3];
+	int walk_nv;
+	uint32_t (*walk_tri)[3];
+	int *walk_part;
+	int walk_nt;
+	struct walk_part {
+		char *where;
+		int first;             /* its first triangle */
+	} *walk_parts;
+	int walk_nparts;
 };
 
 static void problem(struct build *b, bool error, const char *what, const char *fmt, ...)
@@ -1012,7 +1032,8 @@ static bool read_bones(struct build *b)
 		b->mode = MODE_SKIN;
 	} else {
 		b->mode = MODE_STILL;
-		for (cgltf_size a = 0; a < d->animations_count && b->mode == MODE_STILL; a++) {
+		/* a room's animations are left out: its meshes stay where the scene puts them */
+		for (cgltf_size a = 0; !b->room && a < d->animations_count && b->mode == MODE_STILL; a++) {
 			for (cgltf_size c = 0; c < d->animations[a].channels_count; c++) {
 				const cgltf_animation_channel *ch = &d->animations[a].channels[c];
 				if (ch->target_node && ch->target_path != cgltf_animation_path_type_weights
@@ -1945,8 +1966,448 @@ static uint32_t derived_mesh_flags(const struct build *b, const cgltf_material *
 	return f;
 }
 
+/* ---- the walk mesh ---- */
+
+/* Points of a walk mesh closer than this, in metres, are one. */
+#define WELD 0.001
+/* A walk triangle of less area than this, in square metres, has none. */
+#define WALK_NO_AREA 1e-6
+/* A room's walk triangle steeper than this stands, in degrees (the game's walk meshes slope 78 at
+ * the most). */
+#define WALK_STEEPEST 85.0
+/* How far a corner must be across an edge, in metres, for two walk triangles to cross. */
+#define WALK_ACROSS 1e-4
+/* The drawn triangles past which a room is heavy (the game's largest room draws 28,268). */
+#define ROOM_HEAVY 50000
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+static int ascii_lower(int c)
+{
+	return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+/* s is word, in any ASCII case, maybe with Blender's ".001" after it. */
+static bool named(const char *s, const char *word)
+{
+	if (!s)
+		return false;
+	for (; *word; s++, word++) {
+		if (ascii_lower((unsigned char)*s) != *word)
+			return false;
+	}
+	if (!*s)
+		return true;
+	if (*s++ != '.' || !*s)
+		return false;
+	for (; *s; s++) {
+		if (*s < '0' || *s > '9')
+			return false;
+	}
+	return true;
+}
+
+/* Whether node n's mesh is the walk mesh: its extras (ex) say rq_walk_mesh, or the node or its
+ * mesh is named "collision", or in a room "walk". */
+static bool is_walk(const struct build *b, const cgltf_node *n, const cJSON *ex)
+{
+	if (json_true(ex, "rq_walk_mesh"))
+		return true;
+	const char *names[2] = { n->name, n->mesh->name };
+	for (int i = 0; i < 2; i++) {
+		if (named(names[i], "collision") || (b->room && named(names[i], "walk")))
+			return true;
+	}
+	return false;
+}
+
+/* A part of the walk mesh, placed in the model, joined to the others. */
+static void add_walk(struct build *b, const struct placing *pl, const char *where, const float *pos, cgltf_size nv,
+                     const uint32_t *tri, int ntris)
+{
+	bool flip = m4_det3(pl->m) < 0;
+	int base = b->walk_nv;
+	b->walk_pos = xrealloc(b->walk_pos, ((size_t)b->walk_nv + nv + 1) * sizeof *b->walk_pos);
+	for (cgltf_size i = 0; i < nv; i++)
+		m4_point(pl->m, &pos[i * 3], b->walk_pos[b->walk_nv + i]);
+	b->walk_nv += (int)nv;
+	b->walk_tri = xrealloc(b->walk_tri, ((size_t)b->walk_nt + ntris + 1) * sizeof *b->walk_tri);
+	b->walk_part = xrealloc(b->walk_part, ((size_t)b->walk_nt + ntris + 1) * sizeof *b->walk_part);
+	for (int t = 0; t < ntris; t++) {
+		uint32_t *c = b->walk_tri[b->walk_nt + t];
+		c[0] = (uint32_t)base + tri[t * 3];
+		c[1] = (uint32_t)base + tri[t * 3 + (flip ? 2 : 1)];
+		c[2] = (uint32_t)base + tri[t * 3 + (flip ? 1 : 2)];
+		b->walk_part[b->walk_nt + t] = b->walk_nparts;
+	}
+	b->walk_parts = xrealloc(b->walk_parts, (b->walk_nparts + 1) * sizeof *b->walk_parts);
+	b->walk_parts[b->walk_nparts].where = xstrdup(where);
+	b->walk_parts[b->walk_nparts].first = b->walk_nt;
+	b->walk_nparts++;
+	b->walk_nt += ntris;
+	b->walk = true;
+}
+
+/* A walk triangle's place for the messages: its part and number there, and where it lies in
+ * Blender's terms (X east, Y north) with its cell. */
+static const char *walk_place(const struct build *b, int t, const float (*pos)[3], const uint32_t c[3], char *buf,
+                              size_t len)
+{
+	const struct walk_part *p = &b->walk_parts[b->walk_part[t]];
+	double x = (pos[c[0]][0] + pos[c[1]][0] + pos[c[2]][0]) / 3.0;
+	double y = -(pos[c[0]][2] + pos[c[1]][2] + pos[c[2]][2]) / 3.0;
+	snprintf(buf, len, "the walk mesh %s, triangle %d at X %.1f, Y %.1f (cell %d,%d)", p->where + 5, t - p->first + 1,
+	         x, y, (int)floor(x / 4), (int)floor(y / 4));
+	return buf;
+}
+
+/* The points welded: map[i] is the point i is one with, the first of the points within WELD of
+ * each other (i itself when none before it is). A point that is not a number stays its own. */
+struct weld_cell {
+	int64_t k[3];
+	int first;             /* the first point kept in this cubic millimetre, -1: none */
+};
+
+static uint64_t weld_hash(const int64_t k[3])
+{
+	uint64_t h = (uint64_t)k[0] * 0x9E3779B97F4A7C15ull ^ (uint64_t)k[1] * 0xC2B2AE3D27D4EB4Full
+	             ^ (uint64_t)k[2] * 0x165667B19E3779F9ull;
+	return h ^ (h >> 31);
+}
+
+static struct weld_cell *weld_cell(struct weld_cell *cells, size_t cap, const int64_t k[3], bool add)
+{
+	for (size_t i = (size_t)weld_hash(k) & (cap - 1);; i = (i + 1) & (cap - 1)) {
+		struct weld_cell *c = &cells[i];
+		if (c->first < 0) {
+			if (!add)
+				return NULL;
+			memcpy(c->k, k, sizeof c->k);
+			return c;
+		}
+		if (c->k[0] == k[0] && c->k[1] == k[1] && c->k[2] == k[2])
+			return c;
+	}
+}
+
+static int weld_points(const float (*pos)[3], int n, int *map)
+{
+	size_t cap = 16;
+	while (cap < (size_t)n * 2 + 16)
+		cap *= 2;
+	struct weld_cell *cells = xmalloc(cap * sizeof *cells);
+	for (size_t i = 0; i < cap; i++)
+		cells[i].first = -1;
+	int *next = xmalloc((n ? n : 1) * sizeof *next);   /* the next point kept in the same cell */
+	int joined = 0;
+	for (int i = 0; i < n; i++) {
+		const float *p = pos[i];
+		map[i] = i;
+		next[i] = -1;
+		if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2]) || fabsf(p[0]) > 1e9f || fabsf(p[1]) > 1e9f
+		    || fabsf(p[2]) > 1e9f)
+			continue;
+		int64_t k[3];
+		for (int a = 0; a < 3; a++)
+			k[a] = (int64_t)floor((double)p[a] / WELD);
+		int best = -1;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					int64_t q[3] = { k[0] + dx, k[1] + dy, k[2] + dz };
+					struct weld_cell *c = weld_cell(cells, cap, q, false);
+					for (int r = c ? c->first : -1; r >= 0; r = next[r]) {
+						double d = 0;
+						for (int a = 0; a < 3; a++)
+							d += ((double)pos[r][a] - p[a]) * ((double)pos[r][a] - p[a]);
+						if (d <= WELD * WELD && (best < 0 || r < best))
+							best = r;
+					}
+				}
+			}
+		}
+		if (best >= 0) {
+			map[i] = best;
+			joined++;
+			continue;
+		}
+		struct weld_cell *c = weld_cell(cells, cap, k, true);
+		next[i] = c->first;
+		c->first = i;
+	}
+	free(next);
+	free(cells);
+	return joined;
+}
+
+static double tri_normal(const float *a, const float *b, const float *c, double n[3])
+{
+	double e1[3], e2[3];
+	for (int k = 0; k < 3; k++) {
+		e1[k] = (double)b[k] - a[k];
+		e2[k] = (double)c[k] - a[k];
+	}
+	n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+	n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+	n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+	return sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+}
+
+/* How far p lies from the line a to b in x and z, in metres: below 0 on the side the walk test
+ * takes as a triangle's inside (collision.c's in_triangle, for a triangle facing up). */
+static double across(const float *a, const float *b, const double p[2])
+{
+	double ux = (double)b[0] - a[0], uz = (double)b[2] - a[2];
+	double len = sqrt(ux * ux + uz * uz);
+	return len > 0 ? (ux * (p[1] - a[2]) - uz * (p[0] - a[0])) / len : 0;
+}
+
+/* Two walk triangles facing up, which share no edge, cover the same floor: an edge of one crosses
+ * an edge of the other, or one's centre is inside the other. */
+static bool walk_over(const float (*pos)[3], const uint32_t a[3], const uint32_t b[3])
+{
+	for (int i = 0; i < 3; i++) {
+		const float *p0 = pos[a[i]], *p1 = pos[a[(i + 1) % 3]];
+		for (int j = 0; j < 3; j++) {
+			const float *q0 = pos[b[j]], *q1 = pos[b[(j + 1) % 3]];
+			double s0[2] = { q0[0], q0[2] }, s1[2] = { q1[0], q1[2] };
+			double r0[2] = { p0[0], p0[2] }, r1[2] = { p1[0], p1[2] };
+			double d1 = across(p0, p1, s0), d2 = across(p0, p1, s1);
+			double d3 = across(q0, q1, r0), d4 = across(q0, q1, r1);
+			if (((d1 > WALK_ACROSS && d2 < -WALK_ACROSS) || (d1 < -WALK_ACROSS && d2 > WALK_ACROSS))
+			    && ((d3 > WALK_ACROSS && d4 < -WALK_ACROSS) || (d3 < -WALK_ACROSS && d4 > WALK_ACROSS)))
+				return true;
+		}
+	}
+	for (int s = 0; s < 2; s++) {
+		const uint32_t *in = s ? b : a, *out = s ? a : b;
+		double c[2] = { (pos[in[0]][0] + pos[in[1]][0] + pos[in[2]][0]) / 3.0,
+		                (pos[in[0]][2] + pos[in[1]][2] + pos[in[2]][2]) / 3.0 };
+		bool inside = true;
+		for (int i = 0; i < 3 && inside; i++)
+			inside = across(pos[out[i]], pos[out[(i + 1) % 3]], c) < -WALK_ACROSS;
+		if (inside)
+			return true;
+	}
+	return false;
+}
+
+/* The cells of a room under x0..x1 and z0..z1 in the file (north is z's negative side): x from, z
+ * from, x to, z to, within the grid. */
+static void cells_under(double x0, double z0, double x1, double z1, int r[4])
+{
+	r[0] = (int)floor(x0 / 4);
+	r[1] = (int)floor(-z1 / 4);
+	r[2] = (int)floor(x1 / 4);
+	r[3] = (int)floor(-z0 / 4);
+	for (int i = 0; i < 4; i++)
+		r[i] = r[i] < 0 ? 0 : r[i] >= RQ_GLB_ROOM_CELLS ? RQ_GLB_ROOM_CELLS - 1 : r[i];
+}
+
+/* Two of a room's walk triangles facing up over each other: each pair that shares no edge, tested
+ * in the first of the cells both lie over. */
+static void check_over(struct build *b, const float (*pos)[3], const uint32_t (*kt)[3], const int *korig,
+                       const bool *up, int nk)
+{
+	const int NC = RQ_GLB_ROOM_CELLS * RQ_GLB_ROOM_CELLS;
+	int (*range)[4] = xmalloc((nk ? nk : 1) * sizeof *range);
+	int *count = xcalloc(NC + 1, sizeof *count);
+	for (int t = 0; t < nk; t++) {
+		if (!up[t])
+			continue;
+		double x0 = INFINITY, z0 = INFINITY, x1 = -INFINITY, z1 = -INFINITY;
+		for (int k = 0; k < 3; k++) {
+			x0 = fmin(x0, pos[kt[t][k]][0]);
+			x1 = fmax(x1, pos[kt[t][k]][0]);
+			z0 = fmin(z0, pos[kt[t][k]][2]);
+			z1 = fmax(z1, pos[kt[t][k]][2]);
+		}
+		cells_under(x0, z0, x1, z1, range[t]);
+		for (int cz = range[t][1]; cz <= range[t][3]; cz++)
+			for (int cx = range[t][0]; cx <= range[t][2]; cx++)
+				count[cx + cz * RQ_GLB_ROOM_CELLS + 1]++;
+	}
+	for (int i = 0; i < NC; i++)
+		count[i + 1] += count[i];
+	int *list = xmalloc((count[NC] ? count[NC] : 1) * sizeof *list);
+	int *fill = xmalloc(NC * sizeof *fill);
+	memcpy(fill, count, NC * sizeof *fill);
+	for (int t = 0; t < nk; t++) {
+		if (!up[t])
+			continue;
+		for (int cz = range[t][1]; cz <= range[t][3]; cz++)
+			for (int cx = range[t][0]; cx <= range[t][2]; cx++)
+				list[fill[cx + cz * RQ_GLB_ROOM_CELLS]++] = t;
+	}
+	for (int cell = 0; cell < NC; cell++) {
+		int cx = cell % RQ_GLB_ROOM_CELLS, cz = cell / RQ_GLB_ROOM_CELLS;
+		for (int i = count[cell]; i < count[cell + 1]; i++) {
+			for (int j = i + 1; j < count[cell + 1]; j++) {
+				int ta = list[i], tb = list[j];
+				int fx = range[ta][0] > range[tb][0] ? range[ta][0] : range[tb][0];
+				int fz = range[ta][1] > range[tb][1] ? range[ta][1] : range[tb][1];
+				if (fx != cx || fz != cz)
+					continue;
+				int shared = 0;
+				for (int p = 0; p < 3; p++)
+					for (int q = 0; q < 3; q++)
+						shared += kt[ta][p] == kt[tb][q];
+				if (shared >= 2 || !walk_over(pos, kt[ta], kt[tb]))
+					continue;
+				char pa[300], pb[300];
+				walk_place(b, korig[ta], pos, kt[ta], pa, sizeof pa);
+				walk_place(b, korig[tb], pos, kt[tb], pb, sizeof pb);
+				problem(b, true, "walk triangles over each other", "%s and %s lie over each other: the party walks "
+				        "on one floor at each point", pa, pb + 4);
+			}
+		}
+	}
+	free(range);
+	free(count);
+	free(list);
+	free(fill);
+}
+
+/* A room's walk mesh against the game's rules: each triangle facing up and not standing, each point
+ * inside the room's square and above 0, no two triangles over each other. A triangle is named once,
+ * by its first point outside the square, else by its lowest at or under 0. */
+static void check_walk(struct build *b, const float (*pos)[3], const uint32_t (*kt)[3], const int *korig, int nk)
+{
+	char where[300];
+	int outside = 0;
+	for (int t = 0; t < nk; t++) {
+		const float *out = NULL, *low = NULL;
+		for (int k = 0; k < 3; k++) {
+			const float *p = pos[kt[t][k]];
+			if (!(p[0] >= 0 && p[0] <= 200 && -p[2] >= 0 && -p[2] <= 200)) {
+				if (!out)
+					out = p;
+			} else if (!(p[1] > 0) && (!low || p[1] < low[1])) {
+				low = p;
+			}
+		}
+		if (out) {
+			outside++;
+			problem(b, true, "walk triangles outside the room's square", "%s has a point at X %.2f, Y %.2f, outside "
+			        "the room's square: the cells lie 0 to 200 m on X and Y", walk_place(b, korig[t], pos, kt[t], where,
+			        sizeof where), out[0], -out[2]);
+		} else if (low) {
+			problem(b, true, "walk triangles at or under 0", "%s has a point at Z %.3f: the floor must lie above 0 (the "
+			        "game takes a height of 0 or less as no floor, and places the party and the objects wrong); "
+			        "raise the room", walk_place(b, korig[t], pos, kt[t], where, sizeof where), low[1]);
+		}
+	}
+	bool *up = xcalloc(nk ? nk : 1, sizeof *up);
+	double steep = cos(WALK_STEEPEST * M_PI / 180.0);
+	for (int t = 0; t < nk; t++) {
+		double n[3];
+		double len = tri_normal(pos[kt[t][0]], pos[kt[t][1]], pos[kt[t][2]], n);
+		double cy = n[1] / len;
+		if (fabs(cy) < steep) {
+			problem(b, true, "standing walk triangles", "%s stands at %.0f degrees: a wall is not floor (the most is %.0f)",
+			        walk_place(b, korig[t], pos, kt[t], where, sizeof where), acos(fabs(cy)) * 180.0 / M_PI,
+			        WALK_STEEPEST);
+		} else if (cy < 0) {
+			problem(b, true, "walk triangles facing down", "%s faces down, so the party cannot walk on it: flip it (in "
+			        "Blender, Mesh > Normals > Flip)", walk_place(b, korig[t], pos, kt[t], where, sizeof where));
+		} else {
+			up[t] = true;
+		}
+	}
+	if (!outside)
+		check_over(b, pos, kt, korig, up, nk);
+	free(up);
+}
+
+/* The walk mesh's parts as one mesh named "collision": its points welded, its triangles of no area
+ * left out, its rules checked in a room; at the end of the model's meshes. */
+static void build_walk(struct build *b, struct pol *pol)
+{
+	const float (*pos)[3] = (const float (*)[3])b->walk_pos;
+	int nv = b->walk_nv, nt = b->walk_nt;
+	int *map = xmalloc((nv ? nv : 1) * sizeof *map);
+	int joined = weld_points(pos, nv, map);
+	uint32_t (*kt)[3] = xmalloc((nt ? nt : 1) * sizeof *kt);
+	int *korig = xmalloc((nt ? nt : 1) * sizeof *korig);
+	int nk = 0, dropped = 0, nan = 0;
+	for (int t = 0; t < nt; t++) {
+		uint32_t c[3];
+		bool bad = false;
+		for (int k = 0; k < 3; k++) {
+			c[k] = (uint32_t)map[b->walk_tri[t][k]];
+			bad |= !isfinite(pos[c[k]][0]) || !isfinite(pos[c[k]][1]) || !isfinite(pos[c[k]][2]);
+		}
+		if (bad) {
+			if (!nan++)
+				problem(b, true, "walk points that are not numbers", "the walk mesh %s, triangle %d: a point of it is "
+				        "not a number", b->walk_parts[b->walk_part[t]].where + 5, t - b->walk_parts[b->walk_part[t]].first + 1);
+			continue;
+		}
+		double n[3];
+		if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]
+		    || !(tri_normal(pos[c[0]], pos[c[1]], pos[c[2]], n) / 2 >= WALK_NO_AREA)) {
+			dropped++;
+			continue;
+		}
+		memcpy(kt[nk], c, sizeof c);
+		korig[nk++] = t;
+	}
+	if (dropped)
+		problem(b, false, "walk triangles of no area left out", "%d of the walk mesh's triangles have no area (two "
+		        "corners within a millimetre, or the three on a line): left out", dropped);
+	if (!nk && !nan)
+		problem(b, true, "walk meshes of no triangle", "the walk mesh has no triangle with an area: the party has no "
+		        "floor");
+	if (nk > RQ_GLB_WALK_TRIANGLES)
+		problem(b, true, "walk meshes with too many triangles", "the walk mesh has %d triangles: the most is %d", nk,
+		        RQ_GLB_WALK_TRIANGLES);
+	else if (b->room && nk)
+		check_walk(b, pos, (const uint32_t (*)[3])kt, korig, nk);
+
+	/* its points, in the order its triangles first name them */
+	int *to = xmalloc((nv ? nv : 1) * sizeof *to);
+	for (int i = 0; i < nv; i++)
+		to[i] = -1;
+	int np = 0;
+	for (int t = 0; t < nk; t++)
+		for (int k = 0; k < 3; k++)
+			if (to[kt[t][k]] < 0)
+				to[kt[t][k]] = np++;
+	struct pol_mesh *pm = xcalloc(1, sizeof *pm);
+	pm->name = xstrdup("collision");
+	pm->nr_vertices = (uint32_t)np;
+	pm->vertices = xcalloc(np ? np : 1, sizeof *pm->vertices);
+	for (int i = 0; i < nv; i++)
+		if (to[i] >= 0)
+			memcpy(pm->vertices[to[i]].pos, pos[i], sizeof pm->vertices[to[i]].pos);
+	pm->nr_triangles = (uint32_t)nk;
+	pm->triangles = xcalloc(nk ? nk : 1, sizeof *pm->triangles);
+	for (int t = 0; t < nk; t++) {
+		struct pol_triangle *pt = &pm->triangles[t];
+		double n[3];
+		double len = tri_normal(pos[kt[t][0]], pos[kt[t][1]], pos[kt[t][2]], n);
+		for (int k = 0; k < 3; k++) {
+			pt->vert_index[k] = (uint32_t)to[kt[t][k]];
+			for (int a = 0; a < 3; a++)
+				pt->normals[k][a] = (float)(n[a] / len);
+		}
+	}
+	pol->meshes = xrealloc(pol->meshes, (pol->nr_meshes + 1) * sizeof *pol->meshes);
+	pol->meshes[pol->nr_meshes++] = pm;
+	struct rq_glb_info *info = &b->glb->info;
+	info->walk_triangles = nk;
+	info->walk_points = np;
+	info->walk_joined = joined;
+	info->walk_dropped = dropped;
+	free(to);
+	free(map);
+	free(kt);
+	free(korig);
+}
+
 static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n, int pi, const struct placing *pl,
-                          const cJSON *ex)
+                          const cJSON *ex, bool walk)
 {
 	const cgltf_primitive *pr = &n->mesh->primitives[pi];
 	char lb[300], where[400];
@@ -1975,7 +2436,17 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 		return;
 	}
 	cgltf_size nv = apos->count;
-	bool walk = json_true(ex, "rq_walk_mesh");
+	if (walk) {
+		/* only its points and triangles: the collider takes no more */
+		float *wpos = read_floats(b, apos, 3, nv, "points", where);
+		int nwt = 0;
+		uint32_t *wtri = wpos ? triangles(b, pr, nv, &nwt, where) : NULL;
+		if (wpos && wtri && !b->nerrors)
+			add_walk(b, pl, where, wpos, nv, wtri, nwt);
+		free(wpos);
+		free(wtri);
+		return;
+	}
 	const cgltf_material *mat = pr->material;
 	int texcoord = 0;
 	const cgltf_texture_view *color_view = NULL;
@@ -1992,7 +2463,7 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 	float *uv = read_floats(b, cgltf_find_accessor(pr, cgltf_attribute_type_texcoord, texcoord), 2, nv, "UVs", where);
 	float *luv = NULL;
 	int mi = b->mat_of[mat ? cgltf_material_index(b->d, mat) : b->d->materials_count];
-	bool light = !walk && mi >= 0 && pol->materials[mi].m.textures[LIGHT_MAP];
+	bool light = mi >= 0 && pol->materials[mi].m.textures[LIGHT_MAP];
 	if (light) {
 		luv = read_floats(b, cgltf_find_accessor(pr, cgltf_attribute_type_texcoord, 1), 2, nv, "light UVs", where);
 		if (!luv)
@@ -2000,7 +2471,7 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 			        where);
 	}
 	const cgltf_accessor *acol = cgltf_find_accessor(pr, cgltf_attribute_type_color, 0);
-	float *col = walk ? NULL : read_floats(b, acol, 4, nv, "colours", where);
+	float *col = read_floats(b, acol, 4, nv, "colours", where);
 	float *joints = NULL, *weights = NULL;
 	if (pl->skinned) {
 		joints = read_floats(b, cgltf_find_accessor(pr, cgltf_attribute_type_joints, 0), 4, nv, "joints", where);
@@ -2037,21 +2508,21 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 
 	struct pol_mesh *pm = xcalloc(1, sizeof *pm);
 	const char *game_name = json_string(ex, "rq_name");
-	if (walk) {
-		pm->name = xstrdup("collision");
-	} else {
-		char fb[32];
-		snprintf(fb, sizeof fb, "mesh %d", pol->nr_meshes);
-		pm->name = sjis_name(game_name ? game_name : n->name && n->name[0] ? n->name : n->mesh->name, fb);
-	}
+	char fb[32];
+	snprintf(fb, sizeof fb, "mesh %d", pol->nr_meshes);
+	pm->name = sjis_name(game_name ? game_name : n->name && n->name[0] ? n->name : n->mesh->name, fb);
 	const char *flags = json_string(ex, "rq_flags");
+	float edge[4];
+	bool has_edge = json_numbers(ex, "rq_edge", edge, 4);
 	if (game_name || flags)
 		pm->flags = parse_flags(b, flags, mesh_words, where);
 	else
 		pm->flags = derived_mesh_flags(b, mat);
+	/* a room's meshes, as the game's rooms, have no outline unless the file gives one */
+	if (b->room && !has_edge)
+		pm->flags |= MESH_NO_EDGE;
 	pm->material = mi >= 0 ? (uint32_t)mi : 0;
-	float edge[4];
-	if (json_numbers(ex, "rq_edge", edge, 4)) {
+	if (has_edge) {
 		pm->edge_color.r = (uint8_t)lroundf(fminf(fmaxf(edge[0], 0), 1) * 255);
 		pm->edge_color.g = (uint8_t)lroundf(fminf(fmaxf(edge[1], 0), 1) * 255);
 		pm->edge_color.b = (uint8_t)lroundf(fminf(fmaxf(edge[2], 0), 1) * 255);
@@ -2102,13 +2573,11 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 			v->weights[0].weight = 1;
 			v->nr_weights = 1;
 		}
-		if (!walk) {
-			for (int c = 0; c < 3; c++) {
-				if (v->pos[c] < b->glb->info.min[c])
-					b->glb->info.min[c] = v->pos[c];
-				if (v->pos[c] > b->glb->info.max[c])
-					b->glb->info.max[c] = v->pos[c];
-			}
+		for (int c = 0; c < 3; c++) {
+			if (v->pos[c] < b->glb->info.min[c])
+				b->glb->info.min[c] = v->pos[c];
+			if (v->pos[c] > b->glb->info.max[c])
+				b->glb->info.max[c] = v->pos[c];
 		}
 	}
 	if (luv) {
@@ -2181,12 +2650,8 @@ static void add_primitive(struct build *b, struct pol *pol, const cgltf_node *n,
 	free(weights);
 	free(tri);
 
-	if (walk) {
-		b->walk = true;
-	} else {
-		b->triangles += ntris;
-		b->glb->info.meshes++;
-	}
+	b->triangles += ntris;
+	b->glb->info.meshes++;
 	pol->meshes = xrealloc(pol->meshes, (pol->nr_meshes + 1) * sizeof *pol->meshes);
 	pol->meshes[pol->nr_meshes++] = pm;
 }
@@ -2210,10 +2675,15 @@ static void read_meshes(struct build *b, struct pol *pol)
 			problem(b, false, "shape keys left out", "mesh %s: its shape keys' weights are left out",
 			        mesh_label(b, n, lb, sizeof lb));
 		}
+		bool walk = is_walk(b, n, ex);
 		for (cgltf_size p = 0; p < n->mesh->primitives_count && !b->nerrors; p++)
-			add_primitive(b, pol, n, (int)p, &pl, ex);
+			add_primitive(b, pol, n, (int)p, &pl, ex, walk);
 		cJSON_Delete(ex);
 	}
+	if (b->nerrors)
+		return;
+	if (b->walk)
+		build_walk(b, pol);
 	if (b->nerrors)
 		return;
 	if (!info->meshes) {
@@ -2730,6 +3200,12 @@ static void free_build(struct build *b)
 	free(b->order);
 	free(b->mat_of);
 	free(b->cut_blend);
+	free(b->walk_pos);
+	free(b->walk_tri);
+	free(b->walk_part);
+	for (int i = 0; i < b->walk_nparts; i++)
+		free(b->walk_parts[i].where);
+	free(b->walk_parts);
 }
 
 /* The file read as glTF and checked as one (its size, its JSON, the extensions it needs, its
@@ -2815,8 +3291,11 @@ static bool open_file(struct build *b, const void *data, size_t size, const char
 	return true;
 }
 
-struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
-                           struct rq_glb_report *report)
+static void read_markers(struct build *b);
+static void room_floor(struct rq_glb *g);
+
+static struct rq_glb *open_model(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                                 struct rq_glb_report *report, bool room)
 {
 	struct build b;
 	struct pol *pol = NULL;
@@ -2824,7 +3303,12 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 	if (!open_file(&b, data, size, name, read, ctx, report))
 		goto fail;
 	struct rq_glb *g = b.glb;
-	if (!read_scene(&b) || !read_bones(&b))
+	b.room = g->room = room;
+	if (!read_scene(&b))
+		goto fail;
+	if (room)
+		read_markers(&b);
+	if (b.nerrors || !read_bones(&b))
 		goto fail;
 	pol = xcalloc(1, sizeof *pol);
 	pol->version = 1;
@@ -2833,6 +3317,15 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 	if (b.nerrors)
 		goto fail;
 	read_meshes(&b, pol);
+	if (b.nerrors)
+		goto fail;
+	if (room && !b.walk)
+		problem(&b, true, "rooms with no walk mesh", "the room has no walk mesh, the floor the party walks on: a mesh "
+		        "named walk, or one whose object has the custom property rq_walk_mesh set to 1 (Blender's export "
+		        "writes custom properties only with Include > Custom Properties on)");
+	if (room && b.triangles > ROOM_HEAVY)
+		problem(&b, false, "heavy rooms", "the room draws %d triangles: the game's largest draws 28,268, and past "
+		        "%d the map may slow down", b.triangles, ROOM_HEAVY);
 	if (b.nerrors)
 		goto fail;
 	pol->nr_bones = (uint32_t)b.nbones;
@@ -2856,7 +3349,11 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 	pol = NULL;
 	if (amt_values)
 		g->amt = make_amt(g->pol, spec);
-	read_animations(&b);
+	if (room && b.d->animations_count)
+		problem(&b, false, "animations left out", "the room's %d animation%s left out: a room does not move (a "
+		        "texture's rq_uv_scroll does)", (int)b.d->animations_count, b.d->animations_count == 1 ? " is" : "s are");
+	else
+		read_animations(&b);
 	if (b.nerrors)
 		goto fail;
 
@@ -2869,6 +3366,13 @@ struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_g
 		info->pictures += g->images[i].ok;
 	info->animations = g->nanims;
 	info->walk_mesh = b.walk;
+	if (room) {
+		for (uint32_t i = 0; i < g->pol->nr_meshes && !g->walk; i++) {
+			if (g->pol->meshes[i] && !strcmp(g->pol->meshes[i]->name, "collision"))
+				g->walk = collider_create(g->pol->meshes[i]);
+		}
+		room_floor(g);
+	}
 	free(spec);
 	report_rest(&b);
 	free_build(&b);
@@ -2881,6 +3385,12 @@ fail:
 	free_build(&b);
 	rq_glb_free(b.glb);
 	return NULL;
+}
+
+struct rq_glb *rq_glb_open(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                           struct rq_glb_report *report)
+{
+	return open_model(data, size, name, read, ctx, report, false);
 }
 
 struct rq_glb_bone *rq_glb_pol_bones(const struct pol *pol, int *n)
@@ -2935,10 +3445,345 @@ fail:
 	return NULL;
 }
 
+/* ---- a room ---- */
+
+static const char SIDES[] = "NSEW";
+static const char *const SIDE_NAMES[4] = { "north", "south", "east", "west" };
+
+enum { MARK_NONE, MARK_START, MARK_EXIT, MARK_SPOT, MARK_WIDE, MARK_ALMOST };
+
+/* What an empty's name marks: start or start.N, .E, .S, .W (*letter its facing, S by default),
+ * exit.N, .S, .E, .W (*letter its side), a name that begins with spot or wide; in any case, with
+ * ".", "_", "-" or " " before the letter, and Blender's ".001" after any of them. MARK_ALMOST: a
+ * name that begins as a start's or an exit's but is neither. */
+static int mark_kind(const char *name, char *letter)
+{
+	char s[64];
+	size_t n = 0;
+	for (; name[n] && n < sizeof s - 1; n++)
+		s[n] = (char)ascii_lower((unsigned char)name[n]);
+	s[n] = '\0';
+	/* Blender's .001 */
+	size_t d = n;
+	while (d > 0 && s[d - 1] >= '0' && s[d - 1] <= '9')
+		d--;
+	if (d > 0 && d + 3 <= n && s[d - 1] == '.')
+		s[d - 1] = '\0';
+	if (!strncmp(s, "spot", 4))
+		return MARK_SPOT;
+	if (!strncmp(s, "wide", 4))
+		return MARK_WIDE;
+	bool start = !strncmp(s, "start", 5), exit = !strncmp(s, "exit", 4);
+	if (!start && !exit)
+		return MARK_NONE;
+	const char *rest = s + (start ? 5 : 4);
+	if (start && !*rest) {
+		*letter = 'S';
+		return MARK_START;
+	}
+	if (strchr("._- ", rest[0]) && rest[0] && rest[1] && strchr("nesw", rest[1]) && !rest[2]) {
+		*letter = (char)(rest[1] - 'a' + 'A');
+		return start ? MARK_START : MARK_EXIT;
+	}
+	return MARK_ALMOST;
+}
+
+static int mark_cmp(const void *p, const void *q)
+{
+	const struct rq_glb_mark *a = p, *b = q;
+	for (size_t i = 0;; i++) {
+		int x = ascii_lower((unsigned char)a->name[i]), y = ascii_lower((unsigned char)b->name[i]);
+		if (x != y || !x)
+			return x - y;
+	}
+}
+
+/* The markers of a room's scene: each empty (a node with no mesh, camera or light) named as one,
+ * at the cell under it. */
+static void read_markers(struct build *b)
+{
+	struct rq_glb_marks *m = &b->glb->marks;
+	m->facing = 'S';
+	for (cgltf_size i = 0; i < b->d->nodes_count; i++) {
+		const cgltf_node *n = &b->d->nodes[i];
+		char letter = 0;
+		if (!b->in_scene[i] || !n->name || !n->name[0] || n->camera || n->light)
+			continue;
+		int kind = mark_kind(n->name, &letter);
+		if (kind == MARK_NONE)
+			continue;
+		if (n->mesh) {
+			if (kind != MARK_ALMOST)
+				problem(b, false, "meshes named as markers", "the mesh \"%s\" is named as a marker, which is an "
+				        "empty (in Blender, Add > Empty): it is drawn, and marks nothing", n->name);
+			continue;
+		}
+		if (kind == MARK_ALMOST) {
+			problem(b, false, "empties named almost as markers", "the empty \"%s\" marks nothing: a start is start, "
+			        "start.N, start.E, start.S or start.W, an exit exit.N, exit.S, exit.E or exit.W", n->name);
+			continue;
+		}
+		const float *at = &b->rest[i][12];
+		double x = at[0], y = -(double)at[2];
+		if (!(x >= 0 && x < 200 && y >= 0 && y < 200)) {
+			problem(b, true, "markers outside the room's square", "the empty \"%s\" is at X %.1f, Y %.1f, outside the "
+			        "room's square: the cells lie 0 to 200 m on X and Y", n->name, x, y);
+			continue;
+		}
+		struct rq_glb_mark mk;
+		memset(&mk, 0, sizeof mk);
+		snprintf(mk.name, sizeof mk.name, "%s", n->name);
+		mk.x = (int)floor(x / 4);
+		mk.z = (int)floor(y / 4);
+		mk.empty = true;
+		if (kind == MARK_START) {
+			if (m->has_start) {
+				problem(b, true, "rooms with two starts", "the empties \"%s\" and \"%s\" are both a start: a room "
+				        "has one", m->start.name, mk.name);
+				continue;
+			}
+			m->has_start = true;
+			m->start = mk;
+			m->facing = letter;
+		} else if (kind == MARK_EXIT) {
+			int side = (int)(strchr(SIDES, letter) - SIDES);
+			if (m->has_exit[side]) {
+				problem(b, true, "rooms with two exits on a side", "the empties \"%s\" and \"%s\" are both the %s "
+				        "exit: a room has one a side", m->exits[side].name, mk.name, SIDE_NAMES[side]);
+				continue;
+			}
+			m->has_exit[side] = true;
+			m->exits[side] = mk;
+		} else {
+			bool spot = kind == MARK_SPOT;
+			struct rq_glb_mark **list = spot ? &m->spots : &m->wide;
+			int *count = spot ? &m->nspots : &m->nwide;
+			*list = xrealloc(*list, (*count + 1) * sizeof **list);
+			(*list)[(*count)++] = mk;
+		}
+	}
+	if (m->nspots > 1)
+		qsort(m->spots, m->nspots, sizeof *m->spots, mark_cmp);
+	if (m->nwide > 1)
+		qsort(m->wide, m->nwide, sizeof *m->wide, mark_cmp);
+}
+
+/* Each cell's walk triangle under its centre, as the walk test finds it: the first in the walk
+ * mesh's order that holds the centre (the triangles over a cell's box are tried in that order). */
+static void room_floor(struct rq_glb *g)
+{
+	const int NC = RQ_GLB_ROOM_CELLS * RQ_GLB_ROOM_CELLS;
+	g->cell_tri = xmalloc(NC * sizeof *g->cell_tri);
+	for (int i = 0; i < NC; i++)
+		g->cell_tri[i] = -1;
+	g->info.floor = 0;
+	if (!g->walk)
+		return;
+	int nt = g->walk->nr_triangles;
+	int (*range)[4] = xmalloc((nt ? nt : 1) * sizeof *range);
+	int *count = xcalloc(NC + 1, sizeof *count);
+	for (int t = 0; t < nt; t++) {
+		float box[4];
+		collider_box(g->walk, t, box);
+		cells_under(box[0], box[1], box[2], box[3], range[t]);
+		for (int cz = range[t][1]; cz <= range[t][3]; cz++)
+			for (int cx = range[t][0]; cx <= range[t][2]; cx++)
+				count[cx + cz * RQ_GLB_ROOM_CELLS + 1]++;
+	}
+	for (int i = 0; i < NC; i++)
+		count[i + 1] += count[i];
+	int *list = xmalloc((count[NC] ? count[NC] : 1) * sizeof *list);
+	int *fill = xmalloc(NC * sizeof *fill);
+	memcpy(fill, count, NC * sizeof *fill);
+	for (int t = 0; t < nt; t++)
+		for (int cz = range[t][1]; cz <= range[t][3]; cz++)
+			for (int cx = range[t][0]; cx <= range[t][2]; cx++)
+				list[fill[cx + cz * RQ_GLB_ROOM_CELLS]++] = t;
+	for (int cell = 0; cell < NC; cell++) {
+		int cx = cell % RQ_GLB_ROOM_CELLS, cz = cell / RQ_GLB_ROOM_CELLS;
+		vec2 c = { 4.f * cx + 2.f, -(4.f * cz + 2.f) };
+		for (int i = count[cell]; i < count[cell + 1]; i++) {
+			if (collider_holds(g->walk, list[i], c)) {
+				g->cell_tri[cell] = list[i];
+				g->info.floor++;
+				break;
+			}
+		}
+	}
+	free(range);
+	free(count);
+	free(list);
+	free(fill);
+}
+
+struct rq_glb *rq_glb_open_room(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                                struct rq_glb_report *report)
+{
+	return open_model(data, size, name, read, ctx, report, true);
+}
+
+const struct rq_glb_marks *rq_glb_room_marks(const struct rq_glb *glb)
+{
+	return glb && glb->room ? &glb->marks : NULL;
+}
+
+/* A marker for the room's checks: its name, its cell, what it is (the arrival of an exit when
+ * arrival). */
+struct checked {
+	const struct rq_glb_mark *m;
+	int x, z;
+	bool arrival;
+	int side;
+};
+
+/* A marker as the messages name it: the file's empty, or the call's field. */
+static const char *mark_label(const struct rq_glb_mark *m, char *buf, size_t len)
+{
+	snprintf(buf, len, m->empty ? "the empty \"%s\"" : "%s", m->name);
+	return buf;
+}
+
+int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *m, struct rq_glb_report *report,
+                      int *floor_out, int *reached_out)
+{
+	struct build b;
+	memset(&b, 0, sizeof b);
+	if (report)
+		memset(report, 0, sizeof *report);
+	b.report = report;
+	b.glb = (struct rq_glb *)glb;
+	const int N = RQ_GLB_ROOM_CELLS;
+	int floor = 0, reached_floor = 0;
+	if (!glb || !glb->room || !glb->walk || !glb->cell_tri) {
+		problem(&b, true, "rooms with no walk mesh", "the room has no walk mesh, the floor the party walks on");
+		goto done;
+	}
+	for (int i = 0; i < N * N; i++)
+		floor += glb->cell_tri[i] >= 0;
+	if (!m->has_start)
+		problem(&b, true, "rooms with no start", "the room has no start: an empty named start (start.N, start.E, "
+		        "start.S or start.W for the way the party faces), or the call's start");
+	if (m->nspots > RQ_GLB_ROOM_SPOTS)
+		problem(&b, true, "rooms with too many spots", "the room has %d spots: the game takes %d", m->nspots,
+		        RQ_GLB_ROOM_SPOTS);
+	if (m->nwide > RQ_GLB_ROOM_WIDE)
+		problem(&b, true, "rooms with too many wide spots", "the room has %d wide spots: the game takes %d", m->nwide,
+		        RQ_GLB_ROOM_WIDE);
+	/* the markers in the game's order (start, exits, wide spots, spots), then each exit's arrival */
+	int nm = 0, cap = 1 + 4 + m->nwide + m->nspots + 4;
+	struct checked *list = xmalloc(cap * sizeof *list);
+	if (m->has_start)
+		list[nm++] = (struct checked){ &m->start, m->start.x, m->start.z, false, -1 };
+	for (int s = 0; s < 4; s++)
+		if (m->has_exit[s])
+			list[nm++] = (struct checked){ &m->exits[s], m->exits[s].x, m->exits[s].z, false, s };
+	for (int i = 0; i < m->nwide; i++)
+		list[nm++] = (struct checked){ &m->wide[i], m->wide[i].x, m->wide[i].z, false, -1 };
+	for (int i = 0; i < m->nspots; i++)
+		list[nm++] = (struct checked){ &m->spots[i], m->spots[i].x, m->spots[i].z, false, -1 };
+	int nmarks = nm;
+	static const int dx[4] = { 0, 0, -1, 1 }, dz[4] = { -1, 1, 0, 0 };   /* N, S, E, W: toward the room */
+	for (int s = 0; s < 4; s++)
+		if (m->has_exit[s])
+			list[nm++] = (struct checked){ &m->exits[s], m->exits[s].x + dx[s], m->exits[s].z + dz[s], true, s };
+	/* one marker a cell */
+	for (int i = 0; i < nmarks; i++) {
+		for (int j = 0; j < i; j++) {
+			if (list[i].x == list[j].x && list[i].z == list[j].z) {
+				char la[96], lb[96];
+				problem(&b, true, "markers on one cell", "%s and %s are both on cell %d,%d: one marker a cell (the "
+				        "party, a warp and an object never share one)", mark_label(list[j].m, la, sizeof la),
+				        mark_label(list[i].m, lb, sizeof lb), list[i].x, list[i].z);
+				break;
+			}
+		}
+	}
+	/* on the walk mesh, and reached from the start over its triangles */
+	int nt = glb->walk->nr_triangles;
+	bool *reached = xcalloc(nt ? nt : 1, sizeof *reached);
+	int start_t = -1;
+	if (m->has_start && m->start.x >= 0 && m->start.x < N && m->start.z >= 0 && m->start.z < N)
+		start_t = glb->cell_tri[m->start.x + m->start.z * N];
+	if (start_t >= 0) {
+		int *queue = xmalloc(nt * sizeof *queue);
+		int qh = 0, qt = 0;
+		reached[start_t] = true;
+		queue[qt++] = start_t;
+		while (qh < qt) {
+			int nb[3];
+			collider_neighbors(glb->walk, queue[qh++], nb);
+			for (int k = 0; k < 3; k++) {
+				if (nb[k] >= 0 && !reached[nb[k]]) {
+					reached[nb[k]] = true;
+					queue[qt++] = nb[k];
+				}
+			}
+		}
+		free(queue);
+	}
+	for (int i = 0; i < nm; i++) {
+		const struct checked *c = &list[i];
+		bool in = c->x >= 0 && c->x < N && c->z >= 0 && c->z < N;
+		int t = in ? glb->cell_tri[c->x + c->z * N] : -1;
+		char what[200], lb[96];
+		if (c->arrival)
+			snprintf(what, sizeof what, "%s (cell %d,%d): the party arrives by it on cell %d,%d, which",
+			         mark_label(c->m, lb, sizeof lb), c->m->x, c->m->z, c->x, c->z);
+		else
+			snprintf(what, sizeof what, "%s (cell %d,%d)", mark_label(c->m, lb, sizeof lb), c->x, c->z);
+		if (!in) {
+			problem(&b, true, c->arrival ? "exits whose arrival is off the room" : "markers off the room", "%s is "
+			        "outside the room's 50 by 50 cells", what);
+		} else if (t < 0) {
+			problem(&b, true, c->arrival ? "exits whose arrival is off the walk mesh" : "markers off the walk mesh",
+			        "%s is off the walk mesh: the centre of %s cell, X %d, Y %d, is over no walk triangle", what,
+			        c->arrival ? "that" : "its", 4 * c->x + 2, 4 * c->z + 2);
+		} else if (start_t >= 0 && !reached[t]) {
+			problem(&b, true, c->arrival ? "exits whose arrival the start does not reach" : "markers the start does "
+			        "not reach", "%s cannot be reached from the start over the walk mesh", what);
+		}
+	}
+	free(list);
+	int unreached = 0, first = -1;
+	for (int i = 0; i < N * N; i++) {
+		int t = glb->cell_tri[i];
+		if (t < 0)
+			continue;
+		if (start_t < 0 || reached[t]) {
+			reached_floor++;
+		} else if (!unreached++) {
+			first = i;
+		}
+	}
+	free(reached);
+	if (!m->has_exit[0] && !m->has_exit[1] && !m->has_exit[2] && !m->has_exit[3])
+		problem(&b, false, "rooms with no exit", "the room has no exit (an empty exit.N, exit.S, exit.E or exit.W, or "
+		        "the call's exits): the party leaves it only by an object of its quest");
+	if (start_t >= 0 && unreached)
+		problem(&b, false, "floor the start does not reach", "%d of the room's %d floor cells cannot be reached from "
+		        "the start (the first, cell %d,%d at X %d, Y %d): the party never stands there", unreached, floor,
+		        first % N, first / N, 4 * (first % N) + 2, 4 * (first / N) + 2);
+	if (start_t < 0)
+		reached_floor = 0;
+done:
+	report_rest(&b);
+	free(b.kinds);
+	if (floor_out)
+		*floor_out = floor;
+	if (reached_out)
+		*reached_out = reached_floor;
+	return b.nerrors;
+}
+
 void rq_glb_free(struct rq_glb *glb)
 {
 	if (!glb)
 		return;
+	free(glb->marks.spots);
+	free(glb->marks.wide);
+	if (glb->walk)
+		collider_free(glb->walk);
+	free(glb->cell_tri);
 	if (glb->pol)
 		pol_free(glb->pol);
 	if (glb->amt)

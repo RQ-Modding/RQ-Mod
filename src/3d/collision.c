@@ -91,38 +91,105 @@ static void link_neighbors(struct collider *collider, int t1_index, int t2_index
 	}
 }
 
+// RQ MOD: a triangle's edge from its corner at % 3 to the next (at = triangle * 3 + corner), by its
+// two points in order (lo <= hi).
+struct half_edge {
+	uint32_t lo, hi;
+	uint32_t at;
+};
+
+static int half_edge_cmp(const void *p, const void *q)
+{
+	const struct half_edge *a = p, *b = q;
+	if (a->lo != b->lo)
+		return a->lo < b->lo ? -1 : 1;
+	if (a->hi != b->hi)
+		return a->hi < b->hi ? -1 : 1;
+	return a->at < b->at ? -1 : a->at > b->at;
+}
+
+struct edge_link {
+	uint32_t at;  // the half-edge that made the link
+	int t1, t2;
+};
+
+static int edge_link_cmp(const void *p, const void *q)
+{
+	const struct edge_link *a = p, *b = q;
+	return a->at < b->at ? -1 : a->at > b->at;
+}
+
+struct edge_ends {
+	uint32_t v1, v2;
+};
+
+static int edge_ends_cmp(const void *p, const void *q)
+{
+	const struct edge_ends *a = p, *b = q;
+	if (a->v1 != b->v1)
+		return a->v1 < b->v1 ? -1 : 1;
+	return a->v2 < b->v2 ? -1 : a->v2 > b->v2;
+}
+
+// RQ MOD: the half-edges sorted by their two points, in the place of a table of every point by
+// every point (2 bytes each, zeroed at each load: 3.9 MB for the game's largest walk mesh, 128 MB
+// for 8,192 points, and past 46,340 points the size overflowed). Each pair of points is taken in
+// the triangles' order with the table's two entries for it, so the links are the table's, made in
+// its order (each triangle's neighbours in the same order), and the boundary edges are its entries
+// left, in the order it gave them (by their first point, then their second). An edge two triangles
+// run the same way kept only the last in the table but was counted for each; it is counted once.
 static void init_edges(struct collider *collider, struct pol_mesh *mesh)
 {
 	// Link neighboring triangles.
 	if (mesh->nr_triangles >= 65535)
 		ERROR("Too many triangles in collision mesh: %d", mesh->nr_triangles);
-	const int nv = mesh->nr_vertices;
-	const int table_size = nv * nv;
-	uint16_t *table = xcalloc(table_size, sizeof(uint16_t));
-	int nr_edges = 0;
-	for (int i = 0; i < mesh->nr_triangles; i++) {
-		for (int j = 0; j < 3; j++) {
-			int v1 = mesh->triangles[i].vert_index[j];
-			int v2 = mesh->triangles[i].vert_index[(j + 1) % 3];
-			int k = v2 * nv + v1;
-			if (table[k]) {
-				link_neighbors(collider, table[k] - 1, i);
-				table[k] = 0;
-				nr_edges--;
-			} else {
-				table[v1 * nv + v2] = i + 1;
-				nr_edges++;
-			}
+	const uint32_t nh = mesh->nr_triangles * 3;
+	struct half_edge *h = xmalloc((nh ? nh : 1) * sizeof *h);
+	for (uint32_t i = 0; i < mesh->nr_triangles; i++) {
+		for (uint32_t j = 0; j < 3; j++) {
+			uint32_t v1 = mesh->triangles[i].vert_index[j];
+			uint32_t v2 = mesh->triangles[i].vert_index[(j + 1) % 3];
+			h[i * 3 + j] = (struct half_edge){ v1 < v2 ? v1 : v2, v1 < v2 ? v2 : v1, i * 3 + j };
 		}
 	}
+	qsort(h, nh, sizeof *h, half_edge_cmp);
+	struct edge_link *links = xmalloc((nh / 2 + 1) * sizeof *links);
+	struct edge_ends *ends = xmalloc((nh ? nh : 1) * sizeof *ends);
+	int nr_links = 0, nr_edges = 0;
+	for (uint32_t s = 0, e; s < nh; s = e) {
+		// the table's entries v1 * nv + v2 for lo -> hi and hi -> lo: a triangle + 1, or 0
+		int fwd = 0, back = 0;
+		for (e = s; e < nh && h[e].lo == h[s].lo && h[e].hi == h[s].hi; e++) {
+			uint32_t at = h[e].at, i = at / 3;
+			uint32_t v1 = mesh->triangles[i].vert_index[at % 3];
+			uint32_t v2 = mesh->triangles[i].vert_index[(at % 3 + 1) % 3];
+			int *own = v1 == h[s].lo ? &fwd : &back;  // table[v1 * nv + v2]
+			int *rev = v2 == h[s].lo ? &fwd : &back;  // table[v2 * nv + v1]
+			if (*rev) {
+				links[nr_links++] = (struct edge_link){ at, *rev - 1, (int)i };
+				*rev = 0;
+			} else {
+				*own = (int)i + 1;
+			}
+		}
+		if (fwd)
+			ends[nr_edges++] = (struct edge_ends){ h[s].lo, h[s].hi };
+		if (back)
+			ends[nr_edges++] = (struct edge_ends){ h[s].hi, h[s].lo };
+	}
+	free(h);
+	qsort(links, nr_links, sizeof *links, edge_link_cmp);
+	for (int i = 0; i < nr_links; i++)
+		link_neighbors(collider, links[i].t1, links[i].t2);
+	free(links);
 	// Collect boundary edges, i.e., edges that belong to only one triangle.
+	qsort(ends, nr_edges, sizeof *ends, edge_ends_cmp);
 	collider->nr_edges = nr_edges;
-	collider->edges = xcalloc(nr_edges, sizeof(struct collider_edge));
+	collider->edges = xcalloc(nr_edges ? nr_edges : 1, sizeof(struct collider_edge));
 	struct collider_edge* edge = collider->edges;
-	for (int i = 0; i < table_size; i++) {
-		if (!table[i]) continue;
-		int v1 = i / nv;
-		int v2 = i % nv;
+	for (int i = 0; i < nr_edges; i++) {
+		uint32_t v1 = ends[i].v1;
+		uint32_t v2 = ends[i].v2;
 		edge->vertices[0][0] = mesh->vertices[v1].pos[0];
 		edge->vertices[0][1] = mesh->vertices[v1].pos[2];
 		edge->vertices[1][0] = mesh->vertices[v2].pos[0];
@@ -132,7 +199,7 @@ static void init_edges(struct collider *collider, struct pol_mesh *mesh)
 		edge++;
 	}
 	assert(edge == collider->edges + nr_edges);
-	free(table);
+	free(ends);
 }
 
 struct collider *collider_create(struct pol_mesh *mesh)
@@ -192,6 +259,56 @@ static struct collider_triangle* find_triangle(struct collider *collider, vec2 x
 			return t;
 	}
 	return NULL;
+}
+
+// RQ MOD: the walk test of one triangle, as find_triangle makes it (a room's checks, rq_glb.c).
+bool collider_holds(struct collider *collider, int t, vec2 xz)
+{
+	if (t < 0 || (uint32_t)t >= collider->nr_triangles)
+		return false;
+	struct collider_triangle *tr = &collider->triangles[t];
+	return glm_aabb2d_point(tr->aabb, xz) && in_triangle(tr, xz);
+}
+
+// RQ MOD: the triangle the walk test finds under xz, or -1.
+int collider_find(struct collider *collider, vec2 xz)
+{
+	struct collider_triangle *t = find_triangle(collider, xz);
+	return t ? (int)(t - collider->triangles) : -1;
+}
+
+// RQ MOD: triangle t's neighbours, as the path finder takes them (-1 for none).
+void collider_neighbors(struct collider *collider, int t, int out[3])
+{
+	for (int i = 0; i < 3; i++)
+		out[i] = t >= 0 && (uint32_t)t < collider->nr_triangles ? collider->triangles[t].neighbors[i] : -1;
+}
+
+// RQ MOD: triangle t's box in x and z: min x, min z, max x, max z.
+void collider_box(struct collider *collider, int t, float out[4])
+{
+	struct collider_triangle *tr = &collider->triangles[t];
+	out[0] = tr->aabb[0][0];
+	out[1] = tr->aabb[0][1];
+	out[2] = tr->aabb[1][0];
+	out[3] = tr->aabb[1][1];
+}
+
+// RQ MOD: triangle t's three corners (x, y, z).
+void collider_corners(struct collider *collider, int t, float out[3][3])
+{
+	for (int i = 0; i < 3; i++)
+		glm_vec3_copy(collider->triangles[t].vertices[i], out[i]);
+}
+
+// RQ MOD: boundary edge e's two ends in x and z: x0, z0, x1, z1.
+void collider_edge(struct collider *collider, int e, float out[4])
+{
+	struct collider_edge *ed = &collider->edges[e];
+	out[0] = ed->vertices[0][0];
+	out[1] = ed->vertices[0][1];
+	out[2] = ed->vertices[1][0];
+	out[3] = ed->vertices[1][1];
 }
 
 bool collider_height(struct collider *collider, vec2 xz, float *h_out)

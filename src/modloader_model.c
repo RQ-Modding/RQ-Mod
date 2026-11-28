@@ -44,10 +44,6 @@
 /* A room's numbers (rq.dungeon.room, 2.74.0): the map table's rows of the mods' rooms. */
 #define ROOM_LO 30000u
 #define ROOM_HI 49999u
-/* The collider's limits (3d/collision.c): it stops the game at 65,535 triangles, and its edge
- * table takes 2 bytes for each pair of points (128 MB at 8,192 points). */
-#define WALK_TRIANGLES_MAX 65534
-#define WALK_POINTS_MAX 8192
 
 /* A model a mod gave by its file, by its entry's number in the model table or its look's number. */
 struct file_model {
@@ -304,16 +300,21 @@ static void stage_times(uint64_t t0, uint64_t disk_ticks, char ms[32], char disk
 }
 
 static void push_contents(lua_State *L, struct rq_glb *glb, int notes);
+static void push_room_marks(lua_State *L, const struct rq_glb_marks *m);
 
-/* model_file_stage(file, who) -> a table of what the file holds, or nil and the error's text.
- * Reads and checks the file; every problem goes to the log, the first errors to the text. The file
- * waits for model_file_commit (a new stage drops one that waits). The table: animations (their
- * names in the file's order), frames (each one's count), defaults (moment -> the animation's place,
- * 1 on: idle, attack, big_attack, damage, and the figure's walk), notes (how many). */
+/* model_file_stage(file, who[, "room"]) -> a table of what the file holds, or nil and the error's
+ * text. Reads and checks the file (as a room's: rq_glb_open_room); every problem goes to the log,
+ * the first errors to the text. The file waits for model_file_commit, model_file_look or
+ * model_file_room (a new stage drops one that waits). The table: animations (their names in the
+ * file's order), frames (each one's count), defaults (moment -> the animation's place, 1 on: idle,
+ * attack, big_attack, damage, and the figure's walk), notes (how many); a room's, room (its
+ * markers, as model_file_room takes them). */
 static int l_model_file_stage(lua_State *L)
 {
 	const char *rel = luaL_checkstring(L, 1);
 	const char *who = luaL_checkstring(L, 2);
+	const char *kind = luaL_optstring(L, 3, "");
+	bool room = !strcmp(kind, "room");
 	struct read_ctx ctx = { L, 0 };
 	struct rq_glb_report rep = { 0 };
 	struct rq_glb *glb;
@@ -328,7 +329,8 @@ static int l_model_file_stage(lua_State *L)
 	if (!data)
 		return 2;
 	ctx.bytes = size;
-	glb = rq_glb_open(data, size, rel, read_beside, &ctx, &rep);
+	glb = room ? rq_glb_open_room(data, size, rel, read_beside, &ctx, &rep)
+	           : rq_glb_open(data, size, rel, read_beside, &ctx, &rep);
 	free(data);
 	r = stage_report(L, who, rel, &rep, !glb, &notes);
 	rq_glb_report_free(&rep);
@@ -345,12 +347,144 @@ static int l_model_file_stage(lua_State *L)
 	{
 		char ms[32], disk[32];
 		stage_times(t0, t_read - t0, ms, disk);
-		rq_log("model: %s: %s read in %s ms (%s of them reading the file): %d bones, %d meshes, %d triangles, "
-		       "%d pictures, %d animations, %d notes", who, rel, ms, disk, info.bones, info.meshes, info.triangles,
-		       info.pictures, n, notes);
+		if (room)
+			rq_log("model: %s: %s read in %s ms (%s of them reading the file): %d meshes, %d triangles, %d pictures, "
+			       "a walk mesh of %d triangles and %d points (%d points welded, %d triangles of no area left out), "
+			       "%d floor cells, %d notes", who, rel, ms, disk, info.meshes, info.triangles, info.pictures,
+			       info.walk_triangles, info.walk_points, info.walk_joined, info.walk_dropped, info.floor, notes);
+		else
+			rq_log("model: %s: %s read in %s ms (%s of them reading the file): %d bones, %d meshes, %d triangles, "
+			       "%d pictures, %d animations, %d notes", who, rel, ms, disk, info.bones, info.meshes, info.triangles,
+			       info.pictures, n, notes);
 	}
 	push_contents(L, glb, notes);
+	if (room) {
+		push_room_marks(L, rq_glb_room_marks(glb));
+		lua_setfield(L, -2, "room");
+	}
 	return 1;
+}
+
+/* ---- a room's markers, between Lua and the converter ---- */
+
+static const char *const SIDE_KEYS[4] = { "N", "S", "E", "W" };   /* struct rq_glb_marks' order */
+
+static void push_mark(lua_State *L, const struct rq_glb_mark *m)
+{
+	lua_createtable(L, 0, 4);
+	lua_pushinteger(L, m->x);
+	lua_setfield(L, -2, "x");
+	lua_pushinteger(L, m->z);
+	lua_setfield(L, -2, "z");
+	lua_pushstring(L, m->name);
+	lua_setfield(L, -2, "name");
+	lua_pushboolean(L, m->empty);
+	lua_setfield(L, -2, "empty");
+}
+
+/* { start = { x, z, facing, name, empty }, exits = { N = mark, ... }, spots = { mark, ... },
+ * wide = { mark, ... } }: start only when there is one. */
+static void push_room_marks(lua_State *L, const struct rq_glb_marks *m)
+{
+	lua_createtable(L, 0, 4);
+	if (!m)
+		return;
+	if (m->has_start) {
+		char facing[2] = { m->facing, 0 };
+		push_mark(L, &m->start);
+		lua_pushstring(L, facing);
+		lua_setfield(L, -2, "facing");
+		lua_setfield(L, -2, "start");
+	}
+	lua_createtable(L, 0, 4);
+	for (int s = 0; s < 4; s++) {
+		if (!m->has_exit[s])
+			continue;
+		push_mark(L, &m->exits[s]);
+		lua_setfield(L, -2, SIDE_KEYS[s]);
+	}
+	lua_setfield(L, -2, "exits");
+	lua_createtable(L, m->nspots, 0);
+	for (int i = 0; i < m->nspots; i++) {
+		push_mark(L, &m->spots[i]);
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "spots");
+	lua_createtable(L, m->nwide, 0);
+	for (int i = 0; i < m->nwide; i++) {
+		push_mark(L, &m->wide[i]);
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "wide");
+}
+
+/* The mark at the top of the stack (a table: x, z, name, empty), popped; false for no table. */
+static bool pop_mark(lua_State *L, struct rq_glb_mark *m, const char *field)
+{
+	bool ok = lua_istable(L, -1);
+	memset(m, 0, sizeof *m);
+	if (ok) {
+		lua_getfield(L, -1, "x");
+		m->x = (int)luaL_optinteger(L, -1, -1);
+		lua_getfield(L, -2, "z");
+		m->z = (int)luaL_optinteger(L, -1, -1);
+		lua_getfield(L, -3, "name");
+		snprintf(m->name, sizeof m->name, "%s", lua_isstring(L, -1) ? lua_tostring(L, -1) : field);
+		lua_getfield(L, -4, "empty");
+		m->empty = lua_toboolean(L, -1);
+		lua_pop(L, 4);
+	}
+	lua_pop(L, 1);
+	return ok;
+}
+
+/* A list of marks (spots or wide spots) from the table at idx's field. */
+static int read_marks_list(lua_State *L, int idx, const char *field, struct rq_glb_mark **out)
+{
+	int n = 0;
+	*out = NULL;
+	lua_getfield(L, idx, field);
+	if (lua_istable(L, -1)) {
+		int len = (int)lua_rawlen(L, -1);
+		*out = xcalloc(len ? (size_t)len : 1, sizeof **out);
+		for (int i = 1; i <= len; i++) {
+			char name[32];
+			snprintf(name, sizeof name, "%s[%d]", field, i);
+			lua_rawgeti(L, -1, i);
+			if (pop_mark(L, &(*out)[n], name))
+				n++;
+		}
+	}
+	lua_pop(L, 1);
+	return n;
+}
+
+/* The marks table at idx (push_room_marks' shape) as the converter takes them. */
+static void read_room_marks(lua_State *L, int idx, struct rq_glb_marks *m)
+{
+	memset(m, 0, sizeof *m);
+	m->facing = 'S';
+	lua_getfield(L, idx, "start");
+	if (lua_istable(L, -1)) {
+		lua_getfield(L, -1, "facing");
+		const char *f = lua_tostring(L, -1);
+		if (f && (f[0] == 'N' || f[0] == 'E' || f[0] == 'S' || f[0] == 'W') && !f[1])
+			m->facing = f[0];
+		lua_pop(L, 1);
+	}
+	m->has_start = pop_mark(L, &m->start, "start");
+	lua_getfield(L, idx, "exits");
+	if (lua_istable(L, -1)) {
+		for (int s = 0; s < 4; s++) {
+			char name[16];
+			snprintf(name, sizeof name, "exits.%s", SIDE_KEYS[s]);
+			lua_getfield(L, -1, SIDE_KEYS[s]);
+			m->has_exit[s] = pop_mark(L, &m->exits[s], name);
+		}
+	}
+	lua_pop(L, 1);
+	m->nspots = read_marks_list(L, idx, "spots", &m->spots);
+	m->nwide = read_marks_list(L, idx, "wide", &m->wide);
 }
 
 static void push_contents(lua_State *L, struct rq_glb *glb, int notes)
@@ -550,60 +684,48 @@ static int l_room_floor(lua_State *L)
 	return 1;
 }
 
-/* model_file_room(no, who) -> the model's name and { triangles, walk, points, meshes }, or nil and
- * the error's text (the file stays staged: the caller unstages it). The staged file becomes room
- * number `no` (rq.dungeon.room, lua/quests.lua), which the game loads as the map "*g<no>\<stem>"
- * under the rooms' folder: its walk mesh (the mesh the converter names "collision") is the floor
- * the party walks on, the collider of model_load. Refused: no walk mesh, more than one, or one the
- * collider cannot take (WALK_TRIANGLES_MAX, WALK_POINTS_MAX). The room's older file is let go. */
+/* model_file_room(no, who, marks) -> the model's name and { triangles, meshes, walk, points, floor,
+ * reached, welded, dropped }, or nil and the error's text (the file stays staged: the caller
+ * unstages it). The staged file, read as a room (model_file_stage's "room"), becomes room number
+ * `no` (rq.dungeon.room, lua/quests.lua), which the game loads as the map "*g<no>\<stem>" under
+ * the rooms' folder: its walk mesh (the mesh the converter names "collision") is the floor the party
+ * walks on, the collider of model_load. marks (model_file_stage's room table, with the call's in the
+ * place of the file's) are checked against the walk mesh by the game's rules (rq_glb_room_check):
+ * every problem to the log, the first errors to the text. The room's older file is let go. */
 static int l_model_file_room(lua_State *L)
 {
 	unsigned no = (unsigned)luaL_checkinteger(L, 1);
 	const char *who = luaL_checkstring(L, 2);
 	struct rq_glb_info info;
-	struct pol *pol;
-	char name[RQ_PATH_MAX];
-	int walks = 0, walk_tris = 0, walk_points = 0, i;
+	struct rq_glb_marks marks;
+	struct rq_glb_report rep = { 0 };
+	char name[RQ_PATH_MAX], ms[32], unused[32];
+	int floor = 0, reached = 0, errors, notes, r, i;
+	uint64_t t0;
 
+	luaL_checktype(L, 3, LUA_TTABLE);
 	if (!g_staged.glb || no < ROOM_LO || no > ROOM_HI)
 		return 0;
+	if (!rq_glb_room_marks(g_staged.glb)) {
+		lua_pushnil(L);
+		lua_pushfstring(L, "%s: %s: the file was not read as a room", who, g_staged.file);
+		return 2;
+	}
+	read_room_marks(L, 3, &marks);
+	t0 = SDL_GetPerformanceCounter();
+	errors = rq_glb_room_check(g_staged.glb, &marks, &rep, &floor, &reached);
+	stage_times(t0, 0, ms, unused);
+	free(marks.spots);
+	free(marks.wide);
+	r = stage_report(L, who, g_staged.file, &rep, errors > 0, &notes);
+	rq_glb_report_free(&rep);
+	if (errors)
+		return r;
 	rq_glb_info(g_staged.glb, &info);
-	pol = info.walk_mesh ? rq_glb_pol(g_staged.glb) : NULL;
-	for (uint32_t m = 0; pol && m < pol->nr_meshes; m++) {
-		if (!pol->meshes[m] || strcmp(pol->meshes[m]->name, "collision"))
-			continue;
-		if (!walks++) {
-			walk_tris = (int)pol->meshes[m]->nr_triangles;
-			walk_points = (int)pol->meshes[m]->nr_vertices;
-		}
-	}
-	if (pol)
-		pol_free(pol);
-	lua_pushnil(L);
-	if (!walks) {
-		lua_pushfstring(L, "%s: %s: the file has no walk mesh, the floor the party walks on: a mesh whose object has "
-		                "the custom property rq_walk_mesh set to 1, as Rance Browser's export of a game room has it",
-		                who, g_staged.file);
-		return 2;
-	}
-	if (walks > 1) {
-		lua_pushfstring(L, "%s: %s: the file has %d walk meshes: join them into one", who, g_staged.file, walks);
-		return 2;
-	}
-	if (walk_tris > WALK_TRIANGLES_MAX) {
-		lua_pushfstring(L, "%s: %s: its walk mesh has %d triangles: the most is %d", who, g_staged.file, walk_tris,
-		                WALK_TRIANGLES_MAX);
-		return 2;
-	}
-	if (walk_points > WALK_POINTS_MAX) {
-		lua_pushfstring(L, "%s: %s: its walk mesh has %d points: the most is %d", who, g_staged.file, walk_points,
-		                WALK_POINTS_MAX);
-		return 2;
-	}
-	lua_pop(L, 1);
 	snprintf(name, sizeof name, "*g%u\\%s", no, g_staged.stem);
-	rq_log("model: %s: %s is room %u: %d meshes, %d triangles, a walk mesh of %d triangles and %d points", who,
-	       g_staged.file, no, info.meshes, info.triangles, walk_tris, walk_points);
+	rq_log("model: %s: %s is room %u, checked in %s ms: %d meshes, %d triangles, a walk mesh of %d triangles and %d "
+	       "points, %d floor cells (%d of them reached from the start), %d notes", who, g_staged.file, no, ms,
+	       info.meshes, info.triangles, info.walk_triangles, info.walk_points, floor, reached, notes);
 	if ((i = find_model(no)) >= 0)
 		drop_model(i);
 	g_models = xrealloc(g_models, (size_t)(g_nmodels + 1) * sizeof *g_models);
@@ -612,15 +734,23 @@ static int l_model_file_room(lua_State *L)
 	g_nmodels++;
 	memset(&g_staged, 0, sizeof g_staged);
 	lua_pushstring(L, name);
-	lua_createtable(L, 0, 4);
+	lua_createtable(L, 0, 8);
 	lua_pushinteger(L, info.triangles);
 	lua_setfield(L, -2, "triangles");
 	lua_pushinteger(L, info.meshes);
 	lua_setfield(L, -2, "meshes");
-	lua_pushinteger(L, walk_tris);
+	lua_pushinteger(L, info.walk_triangles);
 	lua_setfield(L, -2, "walk");
-	lua_pushinteger(L, walk_points);
+	lua_pushinteger(L, info.walk_points);
 	lua_setfield(L, -2, "points");
+	lua_pushinteger(L, floor);
+	lua_setfield(L, -2, "floor");
+	lua_pushinteger(L, reached);
+	lua_setfield(L, -2, "reached");
+	lua_pushinteger(L, info.walk_joined);
+	lua_setfield(L, -2, "welded");
+	lua_pushinteger(L, info.walk_dropped);
+	lua_setfield(L, -2, "dropped");
 	return 2;
 }
 

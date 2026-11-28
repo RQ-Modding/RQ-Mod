@@ -918,5 +918,14 @@ bool check_collision(struct collider *collider, vec2 p0, vec2 p1, float radius, 
 bool collider_raycast(struct collider *collider, vec3 origin, vec3 direction, vec3 out);
 bool collider_find_path(struct collider *collider, vec3 start, vec3 goal, mat4 vp_transform);
 bool collider_optimize_path(struct collider *collider);
+// RQ MOD: a room's checks (rq_glb.c): the walk test of one triangle, the triangle under a point
+// (-1: none), a triangle's neighbours (-1: none) and its box (min x, min z, max x, max z); for
+// Rance Browser's round trip, a triangle's corners and a boundary edge's ends (x0, z0, x1, z1).
+bool collider_holds(struct collider *collider, int t, vec2 xz);
+int collider_find(struct collider *collider, vec2 xz);
+void collider_neighbors(struct collider *collider, int t, int out[3]);
+void collider_box(struct collider *collider, int t, float out[4]);
+void collider_corners(struct collider *collider, int t, float out[3][3]);
+void collider_edge(struct collider *collider, int e, float out[4]);
 
 #endif /* SYSTEM4_3D_3D_INTERNAL_H */

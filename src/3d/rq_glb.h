@@ -24,6 +24,16 @@
  * An animations file (rq_glb_open_moves) gives a game model new moves instead: its bones are the
  * game model's, found in the file by their names, and only its animations are read.
  *
+ * A room (rq_glb_open_room) is a model whose walk mesh is the floor the party walks on, with its
+ * markers (the start, the exits, the spots) as the file's empties, checked by the game's rules.
+ *
+ * A walk mesh, in any file, is the mesh whose extras say rq_walk_mesh (as Rance Browser's export
+ * writes), or one named "collision" (the engine's name for it, which Blender's export keeps when it
+ * drops the extras), or in a room "walk". Its parts are joined into one mesh named "collision",
+ * which the engine does not draw and makes the collider, its points closer than a millimetre welded
+ * into one (the collider links two triangles only through shared points, and Blender's export
+ * splits a point at each sharp edge), its triangles of no area left out.
+ *
  * Opening a file checks all of it: every problem with its place, in plain words, as an error (the
  * file is refused) or a note (it loads, something is left out). No file access: the caller gives
  * the bytes, and a function that reads the files a .gltf names. Rance Browser keeps a copy
@@ -161,7 +171,67 @@ struct rq_glb_info {
 	int animations;
 	bool walk_mesh;
 	float min[3], max[3];   /* the box around the points at rest, in metres */
+	/* the walk mesh as the engine takes it: its triangles and points, the file's points welded
+	 * into others, and its triangles of no area left out */
+	int walk_triangles, walk_points, walk_joined, walk_dropped;
+	int floor;          /* a room: the cells whose centre is on the walk mesh */
 };
 void rq_glb_info(const struct rq_glb *glb, struct rq_glb_info *out);
+
+/* ---- a room ---- */
+
+/* A room's grid: 50 by 50 cells of 4 m. Cell { x, z } (x 0 west to 49 east, z 0 south to 49
+ * north, as rq.dungeon.grid counts them) has its centre at x = 4x + 2, z = -(4z + 2) in the file
+ * (y up); in Blender (z up), at X = 4x + 2, Y = 4z + 2: the room lies 0 to 200 m on X and Y. */
+#define RQ_GLB_ROOM_CELLS 50
+#define RQ_GLB_ROOM_SPOTS 25        /* the game's spots and wide spots */
+#define RQ_GLB_ROOM_WIDE 5
+#define RQ_GLB_WALK_TRIANGLES 65534 /* the collider stops the game at 65,535 */
+
+struct rq_glb_mark {
+	char name[64];      /* the empty's name (UTF-8), or the field that gave it ("spots[3]") */
+	int x, z;           /* its cell */
+	bool empty;         /* the file's empty (the messages say so) */
+};
+
+/* A room's markers: its start, an exit a side, its spots and its wide spots. */
+struct rq_glb_marks {
+	bool has_start;
+	struct rq_glb_mark start;
+	char facing;                  /* the start's: 'N', 'E', 'S' or 'W' */
+	bool has_exit[4];             /* N, S, E, W */
+	struct rq_glb_mark exits[4];
+	int nspots, nwide;
+	struct rq_glb_mark *spots, *wide;
+};
+
+/*
+ * Reads and checks a room's file, as rq_glb_open: its walk mesh is required, and must be floor the
+ * game can walk on (each triangle facing up and not standing, every point inside the room's
+ * square and above 0, under RQ_GLB_WALK_TRIANGLES triangles, no two over each other); its markers
+ * are its empties (nodes with no mesh): "start", or "start.N", ".E", ".S", ".W" for the way the
+ * party faces (south by default, as the game's), "exit.N", "exit.S", "exit.E", "exit.W", and
+ * names that begin with "spot" or "wide", in any case, each with Blender's ".001" after it, each
+ * the cell under it. Its drawn meshes have no outline unless their extras give rq_edge, as the
+ * game's rooms. Its animations are left out.
+ */
+struct rq_glb *rq_glb_open_room(const void *data, size_t size, const char *name, rq_glb_read_fn read, void *ctx,
+                                struct rq_glb_report *report);
+
+/* The markers of a room's file, as rq_glb_open_room read them (spots and wide spots in the order of
+ * their names); NULL for a file not opened as a room. */
+const struct rq_glb_marks *rq_glb_room_marks(const struct rq_glb *glb);
+
+/*
+ * Checks a room's markers (the file's, or the ones a mod gives in their place) against its walk
+ * mesh, by the game's rules: a start; at most RQ_GLB_ROOM_SPOTS spots and RQ_GLB_ROOM_WIDE wide
+ * spots; one marker a cell; each marker's cell on the walk mesh and reached from the start over
+ * its triangles, and the cell an exit's arrival takes (the cell beside it toward the room) too.
+ * Notes: a room with no exit, floor the start does not reach. The report (may be NULL) gets the
+ * problems; *floor and *reached (may be NULL) the cells on the walk mesh and those of them the
+ * start reaches. The number of errors.
+ */
+int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *marks, struct rq_glb_report *report,
+                      int *floor, int *reached);
 
 #endif /* RQ_GLB_H */

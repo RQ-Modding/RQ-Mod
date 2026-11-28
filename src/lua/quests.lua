@@ -1470,10 +1470,11 @@ end
 
 -- ---- A room of a mod's own (2.74.0): rq.dungeon.room ----
 -- A glTF file of the mod's folder with a walk mesh, read and checked at the call
--- (priv.model_file_stage, then priv.model_file_room), becomes a row of the game's map table
--- (g_sMapInfo.m_asInfo: m_nNo, m_szName, m_nX, m_nY, m_nDir, m_szName2; T_MapInfoManager@loadAcx
--- fills it from Data\MapInfo.acx when the game starts, and it is in no save), after the game's
--- rows, its number from the id. m_szName names the model the registry builds from the file,
+-- (priv.model_file_stage as a room, then priv.model_file_room with its markers: the file's
+-- empties, the call's in their place, checked against the walk mesh), becomes a row of the game's
+-- map table (g_sMapInfo.m_asInfo: m_nNo, m_szName, m_nX, m_nY, m_nDir, m_szName2;
+-- T_MapInfoManager@loadAcx fills it from Data\MapInfo.acx when the game starts, and it is in no
+-- save), after the game's rows, its number from the id. m_szName names the model the registry builds from the file,
 -- "*g<number>\<stem>", which CMapMode::SetMap loads under Data\PolyData\Map; its walk mesh is the
 -- floor the party walks on. The game gives its rooms' start, exits, spots and wide spots in code,
 -- a row of mapd for each room in ＭＡＰ読み込み, after a first call with zeros; a mod's room's row is
@@ -1511,70 +1512,83 @@ do
     return { x = x, z = z }
   end
 
-  -- The room's start, exits, spots and wide spots checked and copied, with the 71 numbers of its
-  -- mapd row; nil and why not.
-  local function room_marks(def, who)
-    if def.start == nil then return nil, who .. ": start: the cell the party starts on, { x, z, facing }" end
-    local start, why = room_cell(def.start, who .. ": start")
-    if not start then return nil, why end
-    local facing = def.start.facing
-    if facing == nil then facing = "S" end
-    if not FACING[facing] then return nil, who .. ': start.facing must be "N", "E", "S" or "W"' end
-    start.facing = facing
-    local exits = {}
+  -- The call's start, exits, spots and wide spots, checked for their shape, each named by its field
+  -- for the converter's messages (exits[side] false: none on that side); nil and why not.
+  local function call_marks(def, who)
+    local out = { exits = {} }
+    if def.start ~= nil then
+      local start, why = room_cell(def.start, who .. ": start")
+      if not start then return nil, why end
+      local facing = def.start.facing
+      if facing == nil then facing = "S" end
+      if not FACING[facing] then return nil, who .. ': start.facing must be "N", "E", "S" or "W"' end
+      start.facing, start.name = facing, "start"
+      out.start = start
+    end
     if def.exits ~= nil then
       if type(def.exits) ~= "table" then return nil, who .. ": exits must be a table { N = cell, S = cell, E = cell, W = cell }" end
       for side, c in pairs(def.exits) do
         if not FACING[side] then return nil, who .. ": exits: no side " .. tostring(side) .. " (N, S, E or W)" end
-        if c ~= false then
+        if c == false then
+          out.exits[side] = false
+        else
           local cell, w = room_cell(c, who .. ": exits." .. side)
           if not cell then return nil, w end
-          exits[side] = cell
+          cell.name = "exits." .. side
+          out.exits[side] = cell
         end
       end
     end
     local function cells(v, name, most)
-      local out = {}
-      if v == nil then return out end
       if type(v) ~= "table" then return nil, who .. ": " .. name .. " must be a list of cells" end
       for k in pairs(v) do
         if not int(k) or k < 1 or k > #v then return nil, who .. ": " .. name .. " must be a list of cells" end
       end
       if #v > most then return nil, string.format("%s: %s: %d cells; the game takes %d", who, name, #v, most) end
+      local list = {}
       for i, c in ipairs(v) do
         local cell, w = room_cell(c, string.format("%s: %s[%d]", who, name, i))
         if not cell then return nil, w end
-        out[i] = cell
+        cell.name = string.format("%s[%d]", name, i)
+        list[i] = cell
       end
-      return out
+      return list
     end
-    local spots, w1 = cells(def.spots, "spots", SPOTS_MAX)
-    if not spots then return nil, w1 end
-    local wide, w2 = cells(def.wide, "wide", WIDE_MAX)
-    if not wide then return nil, w2 end
-    -- One marker a cell: the party, a warp and an object never share one.
-    local seen = {}
-    local function mark(c, what)
-      local k = c.x .. "," .. c.z
-      if seen[k] then return string.format("%s: %s and %s are both on cell %d,%d", who, seen[k], what, c.x, c.z) end
-      seen[k] = what
+    if def.spots ~= nil then
+      local spots, w = cells(def.spots, "spots", SPOTS_MAX)
+      if not spots then return nil, w end
+      out.spots = spots
     end
-    local clash = mark(start, "start")
-    for _, side in ipairs({ "N", "S", "E", "W" }) do
-      if not clash and exits[side] then clash = mark(exits[side], "exits." .. side) end
+    if def.wide ~= nil then
+      local wide, w = cells(def.wide, "wide", WIDE_MAX)
+      if not wide then return nil, w end
+      out.wide = wide
     end
-    for i, c in ipairs(wide) do clash = clash or mark(c, "wide[" .. i .. "]") end
-    for i, c in ipairs(spots) do clash = clash or mark(c, "spots[" .. i .. "]") end
-    if clash then return nil, clash end
-    local row = { start.x + 1, MAP - start.z, FACING[facing] }
+    return out
+  end
+
+  -- The room's markers: the file's empties (priv.model_file_stage's room table), the call's in
+  -- their place: its start for the file's, each side of its exits for that side's, its spots and
+  -- wide spots for the file's lists.
+  local function merge_marks(file, call)
+    local m = { start = call.start or file.start, exits = {}, spots = call.spots or file.spots or {},
+      wide = call.wide or file.wide or {} }
+    for side, c in pairs(file.exits or {}) do m.exits[side] = c end
+    for side, c in pairs(call.exits) do m.exits[side] = c or nil end
+    return m
+  end
+
+  -- The 71 numbers of the room's mapd row from its checked markers.
+  local function room_row(m)
+    local row = { m.start.x + 1, MAP - m.start.z, FACING[m.start.facing] }
     local function put(c)
       row[#row + 1] = c and c.x + 1 or 0
       row[#row + 1] = c and MAP - c.z or 0
     end
-    for _, side in ipairs({ "N", "S", "E", "W" }) do put(exits[side]) end
-    for i = 1, WIDE_MAX do put(wide[i]) end
-    for i = 1, SPOTS_MAX do put(spots[i]) end
-    return { start = start, exits = exits, spots = spots, wide = wide, row = row }
+    for _, side in ipairs({ "N", "S", "E", "W" }) do put(m.exits[side]) end
+    for i = 1, WIDE_MAX do put(m.wide[i]) end
+    for i = 1, SPOTS_MAX do put(m.spots[i]) end
+    return row
   end
 
   -- Writes the rooms' rows after the game's, all of them again (a room called again changes its
@@ -1637,8 +1651,8 @@ do
     end
     local file = def.file
     if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 2) end
-    local marks, why = room_marks(def, who)
-    if not marks then error(why, 2) end
+    local call, why = call_marks(def, who)
+    if not call then error(why, 2) end
     local mod = mod_id()
     local old = room_by_id[id]
     if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
@@ -1647,17 +1661,19 @@ do
     if other and other.id ~= id then
       error(string.format('%s: the ids "%s" (%s) and "%s" share a number; rename one', who, other.id, other.mod, id), 2)
     end
-    -- The file is read and checked now: a refused one changes nothing.
-    local got, ferr = priv.model_file_stage(file, who)
+    -- The file is read and checked now, and its markers with the call's against its walk mesh: a
+    -- refused one changes nothing.
+    local got, ferr = priv.model_file_stage(file, who, "room")
     if not got then error(ferr, 2) end
-    local name, info = priv.model_file_room(no, who)
+    local marks = merge_marks(got.room or {}, call)
+    local name, info = priv.model_file_room(no, who, marks)
     if not name then
       priv.model_file_unstage()
       error(info or (who .. ": the room cannot be made"), 2)
     end
     local r = old or { id = id, no = no, mod = mod }
     r.file, r.name, r.info = file, name, info
-    r.start, r.exits, r.spots, r.wide, r.row = marks.start, marks.exits, marks.spots, marks.wide, marks.row
+    r.start, r.exits, r.spots, r.wide, r.row = marks.start, marks.exits, marks.spots, marks.wide, room_row(marks)
     room_by_id[id], room_by_no[no] = r, r
     hook_rooms()
     local written = write_room_rows()
@@ -1675,7 +1691,7 @@ do
       for i, c in ipairs(r.wide) do wide[i] = copy(c) end
       out[#out + 1] = { id = r.id, mod = r.mod, no = r.no, file = r.file,
         start = { x = r.start.x, z = r.start.z, facing = r.start.facing }, exits = exits, spots = spots, wide = wide,
-        triangles = r.info.triangles, walk = r.info.walk }
+        triangles = r.info.triangles, walk = r.info.walk, floor = r.info.floor }
     end
     table.sort(out, function(a, b) return a.id < b.id end)
     return out
