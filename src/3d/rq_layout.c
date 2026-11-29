@@ -276,11 +276,18 @@ struct rough_tier {
 	float into, spread;
 };
 
+/* A kind of corner's three points (foot, middle, top) and how they go together: the correlations of
+ * foot and middle, middle and top, foot and top (the game's move a corner's whole wall in or out). */
+struct rough_kind {
+	struct rough_tier tier[3];
+	float fm, mt, ft;
+};
+
 /* The rough walls: the middle tier's height (a share of the walls'), its spread, and the points'
  * moves into the solid by the corner (foot, middle, top) and along the wall. */
 struct rough {
 	float mid, mid_spread;
-	struct rough_tier straight[3], outer[3], inner[3];
+	struct rough_kind straight, outer, inner;
 	float along, corner_along;   /* the spread along a straight wall, across a corner's way */
 };
 
@@ -603,9 +610,11 @@ static const struct room_mesh BURNING_FOREST_MESHES[] = {
 
 static const struct rough CAVE_ROUGH = {
 	.mid = 0.5f, .mid_spread = 0.097f,
-	.straight = { { 0.35f, 0.57f }, { 0.91f, 0.71f }, { 1.56f, 0.66f } },
-	.outer = { { -0.68f, 0.73f }, { 0.00f, 0.91f }, { 0.80f, 0.90f } },
-	.inner = { { 1.67f, 0.59f }, { 2.20f, 0.58f }, { 2.50f, 0.47f } },
+	/* over the Cave's ten stock rooms (the Forest's and the Snow's the same): each kind's foot, middle
+	 * and top into the rock along its way, their spreads and correlations */
+	.straight = { { { 0.35f, 0.56f }, { 0.93f, 0.74f }, { 1.66f, 0.76f } }, 0.73f, 0.78f, 0.67f },
+	.outer = { { { -0.63f, 0.69f }, { 0.03f, 0.89f }, { 0.86f, 0.96f } }, 0.78f, 0.81f, 0.75f },
+	.inner = { { { 1.67f, 0.57f }, { 2.48f, 0.75f }, { 3.25f, 0.70f } }, 0.51f, 0.70f, 0.63f },
 	.along = 0.75f, .corner_along = 0.6f,
 };
 
@@ -2694,25 +2703,174 @@ struct rough_corner {
 };
 
 #define CORNERS (GRID + 1)
-/* How far a rough wall's point goes from its corner on each axis at most (m): across a solid strip
- * one cell wide the tops of its two walls stay apart, and a solid cell's top keeps its shape. */
+/* How far a rough wall's point goes from its corner on each axis at most (m). Into a strip of rock one
+ * cell wide the tops of its two walls stay apart (REACH, CORNER_REACH); into rock two cells deep or
+ * more a wall reaches as far as the game's (its straight walls' tops 0.52 to 2.96 m into the rock from
+ * the 5th to the 95th percentile, its inner corners' 3.25 m along the diagonal, 2.3 an axis). */
 #define ROUGH_REACH 1.7f
-#define ROUGH_ALONG 1.2f
+#define ROUGH_REACH_DEEP 3.0f
+#define ROUGH_ALONG 1.6f
 #define ROUGH_CORNER_REACH 1.5f
-#define ROUGH_CORNER_ALONG 0.5f
+#define ROUGH_CORNER_DEEP 3.0f
+#define ROUGH_CORNER_ALONG 1.0f
 /* The spread of each of a corner's points along the wall about the corner's own move (m). */
 #define ROUGH_LEAN 0.15f
+/* A point's draw about its mean: a triangle this many times its spread wide on each side, so its
+ * spread is the game's (a triangle's is 0.41 of its half-width). */
+#define ROUGH_DRAW 2.449f
+/* How far a floor cell's or a top cell's corners turn at each corner at least (the cross of its sides,
+ * m²; a square cell's is 16), and a wall's middle points apart along it (m): no fold, no sliver. */
+#define ROUGH_TURN_MIN 0.5f
+#define ROUGH_APART_MIN 0.5f
+/* How far each of a wall's points stands past the one under it, into the rock, at least (m). */
+#define ROUGH_STEP_MIN 0.05f
+/* How much a cell's points that would fold are drawn back toward its corners at each try. */
+#define ROUGH_DRAW_BACK 0.8f
 
 static float clampf(float v, float lo, float hi)
 {
 	return v < lo ? lo : v > hi ? hi : v;
 }
 
+/* Whether four points (m east, m north; south-west, south-east, north-east, north-west) turn the same
+ * way at each corner by at least ROUGH_TURN_MIN: a cell on them neither folds nor is a sliver. */
+static bool rough_quad_ok(const float pe[4], const float pn[4])
+{
+	for (int k = 0; k < 4; k++) {
+		int a = k, b = (k + 1) & 3, c = (k + 2) & 3;
+		float cr = (pe[b] - pe[a]) * (pn[c] - pn[b]) - (pn[b] - pn[a]) * (pe[c] - pe[b]);
+		if (cr < ROUGH_TURN_MIN)
+			return false;
+	}
+	return true;
+}
+
+/* Whether a rough wall's tier between corners a and b (tier 0 from the foot to the middle, 1 from the
+ * middle to the top; the wall's solid side dx, dz) faces the floor and does not overhang, split along
+ * either diagonal: a wall short between two corners drawn toward each other and leaning unlike at its
+ * two ends twists, and one of its triangles turns over. */
+static bool rough_wall_ok(const struct rough_corner *a, const struct rough_corner *b, int t, float H, int dx, int dz)
+{
+	float ya0 = t ? a->mid_y : 0, yb0 = t ? b->mid_y : 0, ya1 = t ? H : a->mid_y, yb1 = t ? H : b->mid_y;
+	const float q[4][3] = {
+		{ a->e[t], ya0, a->n[t] }, { b->e[t], yb0, b->n[t] }, { b->e[t + 1], yb1, b->n[t + 1] },
+		{ a->e[t + 1], ya1, a->n[t + 1] },
+	};
+	static const int tri[4][3] = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 1, 3 }, { 1, 2, 3 } };
+	float ref = 0;
+	for (int k = 0; k < 4; k++) {
+		const float *p0 = q[tri[k][0]], *p1 = q[tri[k][1]], *p2 = q[tri[k][2]];
+		float u[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+		float v[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+		float c[3] = { u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+		float len = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+		if (len < 1e-4f)
+			continue;
+		/* toward the floor (minus the solid side) and up, by the same turn for all four */
+		float floor_way = -(c[0] * (float)dx + c[2] * (float)dz) / len, up = c[1] / len;
+		if (ref == 0)
+			ref = floor_way < 0 ? -1.0f : 1.0f;
+		if (floor_way * ref < 0.1f || up * ref < -0.05f)
+			return false;
+	}
+	return true;
+}
+
+/* A corner's points drawn back toward the corner itself. */
+static void rough_draw_back(struct rough_corner *rc, int cx, int cz)
+{
+	struct rough_corner *c = &rc[cx + CORNERS * cz];
+	for (int t = 0; t < 3; t++) {
+		c->e[t] = CELL * cx + (c->e[t] - CELL * cx) * ROUGH_DRAW_BACK;
+		c->n[t] = CELL * cz + (c->n[t] - CELL * cz) * ROUGH_DRAW_BACK;
+	}
+}
+
+/* The drawn corners checked as the room uses them: each floor cell on its feet, each top cell of the
+ * room's square on its tops, each wall's middle points in order along it; a cell or a wall whose
+ * points would fold (a wall drawn deep into a corner's way, two moved far along toward each other) has
+ * its corners' points drawn back together until none does. A cell on its corners themselves is a
+ * square, so it ends; in the game's stock rooms' cells it draws back a few corners a room. */
+static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
+{
+	static const int qx[4] = { 0, 1, 1, 0 }, qz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
+	const float H = l->skin->height;
+	for (int round = 0; round < 40; round++) {
+		bool changed = false;
+		for (int z = 0; z < GRID; z++) {
+			for (int x = 0; x < GRID; x++) {
+				bool floor = is_floor(l, x, z);
+				if (!floor && (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1))
+					continue;
+				int t = floor ? 0 : 2;
+				float pe[4], pn[4];
+				for (int k = 0; k < 4; k++) {
+					const struct rough_corner *c = &rc[(x + qx[k]) + CORNERS * (z + qz[k])];
+					pe[k] = c->e[t];
+					pn[k] = c->n[t];
+				}
+				if (!rough_quad_ok(pe, pn)) {
+					for (int k = 0; k < 4; k++)
+						rough_draw_back(rc, x + qx[k], z + qz[k]);
+					changed = true;
+				}
+				if (!floor)
+					continue;
+				/* each wall of the cell: its middle points apart along it, and at each of its two corners
+				 * no point nearer the floor than the one under it (the game's walls never overhang; a
+				 * corner's lean across its way can tip a tier back over one of its two walls) */
+				for (int f = 0; f < 4; f++) {
+					int dx = f == 1 ? 1 : f == 3 ? -1 : 0, dz = f == 2 ? 1 : f == 0 ? -1 : 0;
+					if (is_floor(l, x + dx, z + dz))
+						continue;
+					/* the wall's two corners and its way along: S and N run east, E and W north */
+					int ax = x + (dx > 0), az = z + (dz > 0), bx = ax + (dz != 0), bz = az + (dx != 0);
+					struct rough_corner *a = &rc[ax + CORNERS * az], *b = &rc[bx + CORNERS * bz];
+					float apart = dz != 0 ? b->e[1] - a->e[1] : b->n[1] - a->n[1];
+					if (apart < ROUGH_APART_MIN) {
+						rough_draw_back(rc, ax, az);
+						rough_draw_back(rc, bx, bz);
+						changed = true;
+					}
+					if (!rough_wall_ok(a, b, 0, H, dx, dz) || !rough_wall_ok(a, b, 1, H, dx, dz)) {
+						rough_draw_back(rc, ax, az);
+						rough_draw_back(rc, bx, bz);
+						changed = true;
+					}
+					struct rough_corner *ends[2] = { a, b };
+					for (int k = 0; k < 2; k++) {
+						struct rough_corner *c = ends[k];
+						for (int t = 1; t < 3; t++) {
+							float back = (c->e[t] - c->e[t - 1]) * (float)dx + (c->n[t] - c->n[t - 1]) * (float)dz;
+							/* under half of it (a draw-back keeps 0.8 of it, so the two do not take turns) */
+							if (back < ROUGH_STEP_MIN / 2) {
+								c->e[t] += (ROUGH_STEP_MIN - back) * (float)dx;
+								c->n[t] += (ROUGH_STEP_MIN - back) * (float)dz;
+								changed = true;
+							}
+						}
+					}
+				}
+			}
+		}
+		if (!changed)
+			return;
+	}
+	/* never reached in practice: the cells still folding on their corners themselves */
+	for (int i = 0; i < CORNERS * CORNERS; i++) {
+		for (int t = 0; t < 3; t++) {
+			rc[i].e[t] = CELL * (i % CORNERS);
+			rc[i].n[t] = CELL * (i / CORNERS);
+		}
+	}
+}
+
 /* Each grid corner's rough points (CORNERS by CORNERS, x + CORNERS * z): on a corner of the floor's
  * outline, by its kind (a straight wall, the floor's outer corner, its inner corner), drawn from the
  * skin's means and spreads by a hash of the corner, kept in order (the middle past the foot, the top
- * past the middle), within reach and within the room's square; elsewhere (inside the floor or the
- * solid, a corner two floor cells share across) the corner itself. */
+ * past the middle), within reach (further into rock two cells deep) and within the room's square, then
+ * unfolded (rough_unfold); elsewhere (inside the floor or the solid, a corner two floor cells share
+ * across) the corner itself. */
 static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 {
 	const struct rough *r = l->skin->rough;
@@ -2743,27 +2901,49 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			float len = sqrtf(ie * ie + in * in);
 			ie /= len;
 			in /= len;
-			const struct rough_tier *tier = nf == 2 ? r->straight : nf == 1 ? r->outer : r->inner;
+			const struct rough_kind *rk = nf == 2 ? &r->straight : nf == 1 ? &r->outer : &r->inner;
 			bool straight = nf == 2;
+			/* the rock behind it two cells deep or more: the cells one further into it from each of
+			 * its solid cells all solid (none of the game's stock rooms has a strip one cell wide) */
+			int sx = ie > 0.1f ? 1 : ie < -0.1f ? -1 : 0, sz = in > 0.1f ? 1 : in < -0.1f ? -1 : 0;
+			static const int qd[4][2] = { { -1, -1 }, { 0, -1 }, { 0, 0 }, { -1, 0 } };
+			bool deep = true;
+			for (int k = 0; k < 4 && deep; k++) {
+				if (q[k])
+					continue;
+				int x = cx + qd[k][0], z = cz + qd[k][1];
+				deep = !(sx && is_floor(l, x + sx, z)) && !(sz && is_floor(l, x, z + sz)) &&
+				       !(sx && sz && is_floor(l, x + sx, z + sz));
+			}
 			float into[3], al[3];
 			/* along the wall the corner's three points move together, each a little apart from it, as
 			 * the game's do (from the foot to the middle 0.15 m at the median, from the middle to the
 			 * top 0.1), so a wall stands as a column and its picture is not sheared */
-			float al_all = 2 * (straight ? r->along : r->corner_along) * hash_tri(cx, cz, 20);
+			float al_all = ROUGH_DRAW * (straight ? r->along : r->corner_along) * hash_tri(cx, cz, 20);
+			/* the three into the rock together, as the game's (three draws of spread 1 mixed by the
+			 * kind's correlations) */
+			float z0 = ROUGH_DRAW * hash_tri(cx, cz, 10), z1 = ROUGH_DRAW * hash_tri(cx, cz, 11);
+			float z2 = ROUGH_DRAW * hash_tri(cx, cz, 12);
+			float w1 = sqrtf(1 - rk->fm * rk->fm), wb = (rk->mt - rk->ft * rk->fm) / w1;
+			float wc = sqrtf(fmaxf(0, 1 - rk->ft * rk->ft - wb * wb));
+			into[0] = rk->tier[0].into + rk->tier[0].spread * z0;
+			into[1] = rk->tier[1].into + rk->tier[1].spread * (rk->fm * z0 + w1 * z1);
+			into[2] = rk->tier[2].into + rk->tier[2].spread * (rk->ft * z0 + wb * z1 + wc * z2);
 			for (int t = 0; t < 3; t++) {
-				into[t] = tier[t].into + 2 * tier[t].spread * hash_tri(cx, cz, 10 + (uint32_t)t);
 				al[t] = al_all + 2 * ROUGH_LEAN * hash_tri(cx, cz, 24 + (uint32_t)t);
 				al[t] = clampf(al[t], straight ? -ROUGH_ALONG : -ROUGH_CORNER_ALONG,
 				               straight ? ROUGH_ALONG : ROUGH_CORNER_ALONG);
 			}
-			/* the foot no more than 0.3 m into a straight wall's floor, 1 m into an outer corner's; each
-			 * tier at least 0.1 m past the one under it */
-			into[0] = clampf(into[0], straight ? -0.3f : nf == 1 ? -1.0f : 0.4f, straight ? 1.2f : 2.2f);
+			/* the foot no more than 0.6 m into a straight wall's floor, 1.4 m into an outer corner's
+			 * (the game's 5th percentiles 0.57 and 1.72); each tier at least 0.1 m past the one under it */
+			into[0] = clampf(into[0], straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
+			                 straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
 			into[1] = fmaxf(into[1], into[0] + 0.1f);
 			into[2] = fmaxf(into[2], into[1] + 0.1f);
 			for (int t = 0; t < 3; t++) {
 				float de = into[t] * ie - al[t] * in, dn = into[t] * in + al[t] * ie;
-				float reach = straight ? ROUGH_REACH : ROUGH_CORNER_REACH;
+				float reach = straight ? (deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
+				                       : (deep ? ROUGH_CORNER_DEEP : ROUGH_CORNER_REACH);
 				if (straight) {
 					/* into the solid along one axis, along the wall along the other */
 					float lim_e = ie != 0 ? reach : ROUGH_ALONG, lim_n = in != 0 ? reach : ROUGH_ALONG;
@@ -2779,6 +2959,7 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			c->mid_y = clampf(H * (r->mid + 2 * r->mid_spread * hash_tri(cx, cz, 30)), 0.3f * H, 0.7f * H);
 		}
 	}
+	rough_unfold(l, rc);
 }
 
 /* A face of four points (m east, height, m north; south-west, south-east, north-east, north-west for
@@ -3719,12 +3900,82 @@ static bool exit_beside(const struct rq_glb_marks *m, int x, int z)
 	return false;
 }
 
+/* How far a thing on the top stands at least past the rough walls' top edge (m): the edge as the walls
+ * draw it, up to 3 m into rock two cells deep, further than TOP_MARGIN from the floor. */
+#define TOP_EDGE 0.5f
+
+/* The rough walls' top edges round e, n (m east, m north): for each floor cell within two cells of its
+ * cell and each of its sides toward a solid cell, the edge between the side's two corners' tops. How
+ * far e, n stands past the nearest (into the rock; under 0 over the wall's slope), and the way out of
+ * it into the rock; past an edge's end, the distance from that corner's top. 1e30 with none. */
+static float top_edge_past(const struct rq_layout *l, const struct rough_corner *rc, float e, float n, float *we,
+                           float *wn)
+{
+	int x0 = (int)floorf(e / CELL), z0 = (int)floorf(n / CELL);
+	float best = 1e30f;
+	for (int z = z0 - 2; z <= z0 + 2; z++) {
+		for (int x = x0 - 2; x <= x0 + 2; x++) {
+			if (!is_floor(l, x, z))
+				continue;
+			for (int f = 0; f < 4; f++) {
+				int dx = f == 1 ? 1 : f == 3 ? -1 : 0, dz = f == 2 ? 1 : f == 0 ? -1 : 0;
+				if (is_floor(l, x + dx, z + dz))
+					continue;
+				int ax = x + (dx > 0), az = z + (dz > 0), bx = ax + (dz != 0), bz = az + (dx != 0);
+				const struct rough_corner *a = &rc[ax + CORNERS * az], *b = &rc[bx + CORNERS * bz];
+				float se = b->e[2] - a->e[2], sn = b->n[2] - a->n[2], len2 = se * se + sn * sn;
+				if (len2 < 1e-6f)
+					continue;
+				float t = ((e - a->e[2]) * se + (n - a->n[2]) * sn) / len2, d, oe, on;
+				if (t >= 0 && t <= 1) {
+					float len = sqrtf(len2);
+					oe = sn / len;
+					on = -se / len;
+					if (oe * (float)dx + on * (float)dz < 0) {
+						oe = -oe;
+						on = -on;
+					}
+					d = (e - a->e[2]) * oe + (n - a->n[2]) * on;
+				} else {
+					const struct rough_corner *c = t < 0 ? a : b;
+					float ve = e - c->e[2], vn = n - c->n[2];
+					d = sqrtf(ve * ve + vn * vn);
+					oe = d > 1e-4f ? ve / d : (float)dx;
+					on = d > 1e-4f ? vn / d : (float)dz;
+				}
+				if (d < best) {
+					best = d;
+					*we = oe;
+					*wn = on;
+				}
+			}
+		}
+	}
+	return best;
+}
+
+/* A thing on the top pushed past the rough walls' top edge by TOP_EDGE where it stands short of it. */
+static void top_edge_push(const struct rq_layout *l, const struct rough_corner *rc, float *e, float *n)
+{
+	for (int k = 0; rc && k < 3; k++) {
+		float we = 0, wn = 0, d = top_edge_past(l, rc, *e, *n, &we, &wn);
+		if (d >= TOP_EDGE)
+			return;
+		*e += we * (TOP_EDGE - d + 0.01f);
+		*n += wn * (TOP_EDGE - d + 0.01f);
+	}
+}
+
 /* Whether a thing on the top at e, n (m east, m north) stands clear of the walls' slopes: in a solid
- * cell of the room's square, at least margin from every floor cell round it. */
-static bool top_clear(const struct rq_layout *l, float e, float n, float margin)
+ * cell of the room's square, at least margin from every floor cell round it, and in a natural skin
+ * (rc, the rough corners) TOP_EDGE past the walls' top edge. */
+static bool top_clear(const struct rq_layout *l, const struct rough_corner *rc, float e, float n, float margin)
 {
 	int x = (int)floorf(e / CELL), z = (int)floorf(n / CELL);
 	if (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1 || is_floor(l, x, z))
+		return false;
+	float we, wn;
+	if (rc && top_edge_past(l, rc, e, n, &we, &wn) < TOP_EDGE - 0.02f)
 		return false;
 	for (int dz = -1; dz <= 1; dz++) {
 		for (int dx = -1; dx <= 1; dx++) {
@@ -3793,8 +4044,9 @@ static void floor_rings(const struct rq_layout *l, uint8_t *ring)
 	}
 }
 
-/* How far from the floor a thing on the top stands at least (m): past the walls' slopes, whose tops
- * go up to 1.7 m into the solid (ROUGH_REACH), 2.1 m across a corner. */
+/* How far from the floor's grid line a thing on the top stands at least (m): past most walls' slopes;
+ * where a wall's top reaches further (up to 3 m into rock two cells deep), top_clear keeps the thing
+ * TOP_EDGE past the wall's own top edge. */
 #define TOP_MARGIN 2.2f
 /* A prop this wide or wider takes its solid cell on the top: one in a cell (a tree, a fence, a cow). */
 #define TOP_BIG 3.0f
@@ -3867,7 +4119,7 @@ static void top_place(const struct rq_layout *l, int x, int z, uint32_t salt, fl
  * TOP_MARGIN from the floor; a spaced one (a tree) its rule's space from every other, tried again
  * elsewhere in its cell up to SPACE_TRIES times. */
 static void scatter_top(struct rq_layout *l, const struct scatter *sc, int kind, uint8_t *taken, const uint8_t *ring,
-                        struct spaced *sp)
+                        struct spaced *sp, const struct rough_corner *rc)
 {
 	const uint32_t salt = sc->salt;
 	bool big = l->skin->props[kind].width >= TOP_BIG;
@@ -3884,7 +4136,9 @@ static void scatter_top(struct rq_layout *l, const struct scatter *sc, int kind,
 			bool ok = false;
 			for (int t = 0; t < (sc->space > 0 ? SPACE_TRIES : 1) && !ok; t++) {
 				top_place(l, x, z, salt + 20 * (uint32_t)t, &e, &n);
-				ok = top_clear(l, e, n, TOP_MARGIN - 0.05f) && (sc->space <= 0 || spaced_clear(sp, e, n, sc->space));
+				top_edge_push(l, rc, &e, &n);
+				ok = top_clear(l, rc, e, n, TOP_MARGIN - 0.05f) &&
+				     (sc->space <= 0 || spaced_clear(sp, e, n, sc->space));
 			}
 			if (!ok)
 				continue;
@@ -3926,6 +4180,12 @@ static void place_things(struct rq_layout *l)
 	uint8_t *taken = xcalloc(GRID * GRID, 1);
 	uint8_t *ring = NULL;
 	struct spaced sp = { 0 };
+	/* a natural skin's walls as build_rough draws them, for the things on the top to stand past */
+	struct rough_corner *rc = NULL;
+	if (s->rough && l->scatter) {
+		rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
+		rough_corners(l, rc);
+	}
 	l->things = xmalloc((size_t)most * sizeof *l->things);
 	for (int i = 0; i < l->nprops; i++) {
 		const struct placed *pl = &l->props[i];
@@ -3971,7 +4231,7 @@ static void place_things(struct rq_layout *l)
 				ring = xmalloc(GRID * GRID);
 				floor_rings(l, ring);
 			}
-			scatter_top(l, sc, kind, taken, ring, &sp);
+			scatter_top(l, sc, kind, taken, ring, &sp, rc);
 			continue;
 		}
 		bool big = sc->top && s->props[kind].width >= TOP_BIG;
@@ -4026,8 +4286,9 @@ static void place_things(struct rq_layout *l)
 				}
 				if (sc->top) {
 					/* on the top behind the wall, clear of its slope; a large one in a cell of its own */
+					top_edge_push(l, rc, &t->e, &t->n);
 					int ci = cell_at((int)floorf(t->e / CELL), (int)floorf(t->n / CELL));
-					if (!top_clear(l, t->e, t->n, TOP_MARGIN - 0.3f) || (big && taken[ci])) {
+					if (!top_clear(l, rc, t->e, t->n, TOP_MARGIN - 0.3f) || (big && taken[ci])) {
 						l->nthings--;
 						continue;
 					}
@@ -4043,6 +4304,7 @@ static void place_things(struct rq_layout *l)
 	free(sp.at);
 	free(ring);
 	free(taken);
+	free(rc);
 	l->shades = xmalloc((size_t)(l->nthings ? l->nthings : 1) * sizeof *l->shades);
 	for (int i = 0; i < l->nthings; i++) {
 		const struct thing *t = &l->things[i];
