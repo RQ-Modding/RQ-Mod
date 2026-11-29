@@ -539,7 +539,7 @@ static int l_model_layout_stage(lua_State *L)
 	const uint8_t *built;
 	uint8_t *data;
 	size_t size = 0, built_size = 0;
-	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX];
+	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[160];
 	int notes, r, more = 0;
 	uint64_t t0 = SDL_GetPerformanceCounter(), t_read, t_built;
 
@@ -587,12 +587,16 @@ static int l_model_layout_stage(lua_State *L)
 	g_staged.bytes = built_size;
 	stage_times(t0, t_read - t0, ms, disk);
 	snprintf(build_ms, sizeof build_ms, "%.1f", (double)(t_built - t_read) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+	heights[0] = '\0';
+	if (li.raised || li.ramps || li.stairs)
+		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
+		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
-	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes", who, rel,
-	       ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, li.props, li.tile_props, li.prop_meshes,
+	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes%s", who,
+	       rel, ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, li.props, li.tile_props, li.prop_meshes,
 	       li.prop_triangles, li.torches, info.triangles, li.points, info.walk_triangles, li.light_side, li.light_side,
-	       li.pictures, notes);
+	       li.pictures, notes, heights);
 	push_contents(L, glb, notes);
 	push_room_marks(L, rq_layout_marks(layout));
 	lua_setfield(L, -2, "room");

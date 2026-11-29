@@ -49,6 +49,22 @@
  *   the foot. Here the floor takes a light map made from the cells and the torches (make_light), and
  *   the walls, the top and the skirt their light from their points' colours, with a light map's white
  *   border under them: the game's walls' colours at their feet and tops, as its light map gives them.
+ *
+ * Heights, measured on the Castle's fixed maps (mapE_0a, mapE_0c, mapE_etc04: its stock rooms are
+ * flat) and Malgrid's mapO_etc08:
+ *
+ * - A floor at 0 to 9 m (the game's built rooms rise in storeys of 4 m); a ramp between two floors,
+ *   2 m a cell at most (Malgrid's stairs are a ramp of its flagstones, 4 m over 2 cells).
+ * - A solid cell's top 4 m over the floor beside it (the highest of them; a ramp counts its low
+ *   end's, so the top beside it ends at its high end, as beside the game's stairs), never under the
+ *   floor beside it; a solid cell with no floor beside it takes the nearest tops'. Where two tops
+ *   meet at two heights, an upright face of the top's square, black, between them.
+ * - A wall from its floor (a ramp's lowest point beside it) up to the top, in bands of 4 m from its
+ *   foot, each with the wall's square (a prop's on the first); a face of the wall's middle square
+ *   between two floors of two heights, from the lower floor to the higher.
+ * - The Castle's stairs: the game's piece in mapE_0c (staier), two cells along, two across, rising
+ *   4 m between low walls a half metre thick, copied as the props are, lower for a rise under 4 m.
+ *   Its walk mesh, as the game's there: between the low walls, through the middle of its steps.
  */
 
 #include <math.h>
@@ -99,6 +115,7 @@ enum tile_kind {
 	TILE_NINE,             /* a nine-patch of 3 by 3 squares (the Castle's carpet) */
 	TILE_CHECKER,          /* two squares by turns, as a chessboard's */
 	TILE_MIX,              /* one of several squares a cell, by their weights and the cell */
+	TILE_STAIRS,           /* the skin's stairs: no square, the game's piece over 2 by 2 cells */
 };
 
 struct tile {
@@ -154,6 +171,11 @@ struct skin {
 	float corner;          /* how much a second wall darkens the floor (a corner, a corridor) */
 	const struct prop_kind *props;
 	int nprops;
+	/* the stairs (a floor tile of pattern "stairs"): the game's piece in another stock room's model,
+	 * the copy whose box's middle is nearest stairs_e, stairs_n there, rising toward stairs_rise */
+	const char *stairs_folder, *stairs_mesh;
+	float stairs_e, stairs_n;
+	char stairs_rise;
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -166,6 +188,7 @@ static const struct tile CASTLE_FLOORS[] = {
 	{ "bricks", TILE_ONE, 2, 3 },
 	{ "inlay", TILE_ONE, 3, 1 },
 	{ "carpet", TILE_NINE, 0, 0 },
+	{ "stairs", TILE_STAIRS, 0, 0 },
 };
 
 static const struct prop_kind CASTLE_PROPS[] = {
@@ -246,6 +269,8 @@ static const struct skin SKINS[] = {
 		.wall_foot = { 159, 134, 93 }, .wall_top = { 227, 217, 199 }, .rim = { 225, 214, 196 },
 		.corner = 0.4f,
 		.props = CASTLE_PROPS, .nprops = COUNT(CASTLE_PROPS),
+		.stairs_folder = "Data\\PolyData\\Map\\mapE_0c", .stairs_mesh = "staier", .stairs_e = 80.0f,
+		.stairs_n = 60.0f, .stairs_rise = 'E',
 	},
 	{
 		MALGRID_SKIN("malgrid", 14, "mapO_news01"),
@@ -297,6 +322,8 @@ bool rq_layout_skin(int i, struct rq_layout_skin *out)
 	out->nprops = s->nprops;
 	for (int k = 0; k < s->nprops; k++)
 		out->mesh_props |= s->props[k].how == PROP_MESH;
+	out->stairs_folder = s->stairs_folder;
+	out->stairs_model = s->stairs_folder ? strrchr(s->stairs_folder, '\\') + 1 : NULL;
 	return true;
 }
 
@@ -304,7 +331,7 @@ bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out)
 {
 	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nfloors)
 		return false;
-	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix" };
+	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix", "stairs" };
 	const struct tile *t = &SKINS[i].floors[k];
 	out->name = t->name;
 	out->pattern = PATTERNS[t->kind];
@@ -351,17 +378,43 @@ struct torch {
 	float e, n;            /* the pool's middle on the floor (m east, m north) */
 };
 
+/* A piece of the skin's stairs: its south-west cell of the 2 by 2 it takes, the way it rises, its
+ * foot's height and how much it rises (m). */
+struct stairs {
+	int x, z;
+	char rise;
+	float lo, height;
+};
+
+/* A floor cell's sides the walk mesh crosses (struct rq_layout's open), by FACES' order. */
+#define OPEN_N 1
+#define OPEN_E 2
+#define OPEN_S 4
+#define OPEN_W 8
+
 struct rq_layout {
 	const struct skin *skin;
 	const struct rq_layout_game *game;
 	uint8_t cells[GRID * GRID];   /* x + GRID * z */
 	int8_t tile_of[128];          /* a cell's character -> its floor tile's place in the skin's list */
 	struct square face_tile[GRID * GRID * 4];   /* a prop's wall square on a face, col -1 when none */
+	/* the heights: a floor cell's ramp (the way it rises, 'N', 'E', 'S', 'W'; 0 flat), its corners'
+	 * heights (south-west, south-east, north-east, north-west), its height (a ramp's low end's), the
+	 * sides its walk mesh crosses, its piece of stairs (-1 none); a solid cell's top */
+	char ramp[GRID * GRID];
+	float ch[GRID * GRID][4];
+	float base[GRID * GRID];
+	uint8_t open[GRID * GRID];
+	int16_t piece[GRID * GRID];
+	float top[GRID * GRID];
+	struct stairs *pieces;
+	int npieces;
 	struct placed *props;
 	int nprops;
 	struct torch *torches;
 	int ntorches;
 	char **images;                /* the game's pictures the props' materials name, in the file's order */
+	char **image_folders;         /* and the folder each is in */
 	int nimages;
 	int x0, z0, x1, z1;           /* the room's square */
 	struct light_map light;
@@ -613,8 +666,444 @@ static void read_marks(struct ctx *c, const cJSON *root, struct rq_glb_marks *m)
 	m->nwide = read_cells(c, cJSON_GetObjectItemCaseSensitive(root, "wide"), "wide", &m->wide);
 }
 
-static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "tiles", "props", "start", "exits", "spots",
-                                    "wide" };
+static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "levels", "tiles", "props", "start", "exits",
+                                    "spots", "wide" };
+
+/* ---- the heights ---- */
+
+/* A ramp's rise a cell at most (m): the game's stairs', 4 m over 2 cells. */
+#define RAMP_MAX 2.0f
+/* The highest floor (m): a level is one digit. */
+#define LEVEL_MAX 9
+
+static char arrow_rise(unsigned ch)
+{
+	return ch == '^' ? 'N' : ch == '>' ? 'E' : ch == 'v' ? 'S' : ch == '<' ? 'W' : 0;
+}
+
+static char rise_arrow(char d)
+{
+	return d == 'N' ? '^' : d == 'E' ? '>' : d == 'S' ? 'v' : '<';
+}
+
+static const char *way_name(char d)
+{
+	return d == 'N' ? "north" : d == 'E' ? "east" : d == 'S' ? "south" : "west";
+}
+
+static char opposite(char f)
+{
+	return f == 'N' ? 'S' : f == 'S' ? 'N' : f == 'E' ? 'W' : 'E';
+}
+
+static void step_of(char d, int *dx, int *dz)
+{
+	*dx = (d == 'E') - (d == 'W');
+	*dz = (d == 'N') - (d == 'S');
+}
+
+static int cell_at(int x, int z)
+{
+	return x + GRID * z;
+}
+
+/* The heights of cell i's edge on face f: from its west end to its east end on a north or south
+ * face, from its south end to its north end on an east or west face (its neighbour's edge across
+ * it, on the opposite face, in the same order). */
+static void edge_heights(const struct rq_layout *l, int i, char f, float *h0, float *h1)
+{
+	const float *c = l->ch[i];
+	switch (f) {
+	case 'N': *h0 = c[3]; *h1 = c[2]; break;
+	case 'S': *h0 = c[0]; *h1 = c[1]; break;
+	case 'E': *h0 = c[1]; *h1 = c[2]; break;
+	default: *h0 = c[0]; *h1 = c[3]; break;
+	}
+}
+
+static float cell_high(const struct rq_layout *l, int i)
+{
+	const float *c = l->ch[i];
+	return fmaxf(fmaxf(c[0], c[1]), fmaxf(c[2], c[3]));
+}
+
+/* A character of a row in the messages. */
+static void char_name(char *out, size_t n, unsigned ch)
+{
+	if (ch > ' ' && ch < 127)
+		snprintf(out, n, "'%c'", (int)ch);
+	else if (ch == ' ')
+		snprintf(out, n, "a space");
+	else
+		snprintf(out, n, "a character outside ASCII");
+}
+
+/* The layout's levels: a row for each row of its cells, '#' on a solid cell, on a floor cell its
+ * height in metres (a digit) or a ramp's arrow, the way it rises ('^' north, '>' east, 'v' south, '<'
+ * west). False after an error. */
+static bool read_levels(struct ctx *c, struct rq_layout *l, const cJSON *jl, const cJSON *jc, int ax, int az, int w,
+                        int h)
+{
+	int errors = c->nerrors;
+	int n = cJSON_IsArray(jl) ? cJSON_GetArraySize(jl) : -1;
+	if (n < 0) {
+		problem(c, true, "levels of another shape", "levels must be rows as the cells are: [\"#00#\", \"#^1#\"], on each "
+		        "floor cell its height in metres (0 to %d) or a ramp's arrow, the way it rises (^ north, > east, v south, "
+		        "< west), '#' on each solid cell", LEVEL_MAX);
+		return false;
+	}
+	if (n != h) {
+		problem(c, true, "levels of another shape", "levels has %d rows and cells %d: a row of levels for each row of "
+		        "cells", n, h);
+		return false;
+	}
+	for (int r = 0; r < h; r++) {
+		const cJSON *row = cJSON_GetArrayItem(jl, r);
+		if (!cJSON_IsString(row)) {
+			problem(c, true, "levels of another shape", "levels, row %d: a row must be a text of levels", r + 1);
+			continue;
+		}
+		int len = (int)strlen(row->valuestring);
+		if (len != w) {
+			problem(c, true, "levels of another shape", "levels, row %d has %d levels and the cells' rows %d: a level "
+			        "for each cell", r + 1, len, w);
+			continue;
+		}
+		const unsigned char *cr = (const unsigned char *)cJSON_GetArrayItem(jc, r)->valuestring;
+		const unsigned char *lr = (const unsigned char *)row->valuestring;
+		for (int col = 0; col < w; col++) {
+			int x = ax + col, z = az - r, i = cell_at(x, z);
+			unsigned ch = lr[col];
+			char what[32];
+			char_name(what, sizeof what, ch);
+			if (cr[col] == '#') {
+				if (ch != '#')
+					problem(c, true, "levels on solid cells", "levels, row %d, column %d (cell %d,%d): the cell is solid "
+					        "('#' in cells), so its level is '#', not %s", r + 1, col + 1, x, z, what);
+				continue;
+			}
+			if (ch >= '0' && ch <= '0' + LEVEL_MAX) {
+				for (int k = 0; k < 4; k++)
+					l->ch[i][k] = (float)(ch - '0');
+				l->base[i] = (float)(ch - '0');
+			} else if (arrow_rise(ch)) {
+				l->ramp[i] = arrow_rise(ch);
+			} else {
+				problem(c, true, "levels a floor cell cannot take", "levels, row %d, column %d (cell %d,%d): %s is no "
+				        "level of a floor cell: its height in metres (0 to %d) or a ramp's arrow, the way it rises (^ north, "
+				        "> east, v south, < west)", r + 1, col + 1, x, z, what, LEVEL_MAX);
+			}
+		}
+	}
+	return c->nerrors == errors;
+}
+
+/* Why cell x, z is no flat floor a ramp ends on. */
+static const char *not_flat(const struct rq_layout *l, int x, int z)
+{
+	if (x < 0 || x >= GRID || z < 0 || z >= GRID)
+		return "is off the grid";
+	if (!is_floor(l, x, z))
+		return "is solid";
+	static char text[48];
+	snprintf(text, sizeof text, "is a ramp rising %s", way_name(l->ramp[cell_at(x, z)]));
+	return text;
+}
+
+/* Cell x, z's ramp: the first cell of its run (the lowest), its length, the floors it runs between
+ * (before the first, after the last). */
+static void ramp_run(const struct rq_layout *l, int x, int z, int *x0, int *z0, int *len)
+{
+	char d = l->ramp[cell_at(x, z)];
+	int dx, dz;
+	step_of(d, &dx, &dz);
+	while (is_floor(l, x - dx, z - dz) && l->ramp[cell_at(x - dx, z - dz)] == d) {
+		x -= dx;
+		z -= dz;
+	}
+	*x0 = x;
+	*z0 = z;
+	*len = 0;
+	while (is_floor(l, x, z) && l->ramp[cell_at(x, z)] == d) {
+		(*len)++;
+		x += dx;
+		z += dz;
+	}
+}
+
+static bool is_stairs_cell(const struct rq_layout *l, int x, int z)
+{
+	return is_floor(l, x, z) && l->skin->floors[l->tile_of[l->cells[cell_at(x, z)]]].kind == TILE_STAIRS;
+}
+
+/* The ramps' corners from their runs, the stairs' pieces, the sides the walk mesh crosses and the
+ * solid cells' tops. False after an error. */
+static bool resolve_levels(struct ctx *c, struct rq_layout *l)
+{
+	int errors = c->nerrors;
+	const float H = l->skin->height;
+	for (int i = 0; i < GRID * GRID; i++)
+		l->piece[i] = -1;
+
+	/* a flat layout (every floor cell at 0 m, no stairs): every side between two floor cells crossed
+	 * and every top at the skin's height, what the passes below give it, in a few microseconds
+	 * instead of tens */
+	bool flat = true;
+	for (int i = 0; i < GRID * GRID && flat; i++) {
+		if (l->cells[i] != SOLID)
+			flat = !l->ramp[i] && l->base[i] == 0 && l->skin->floors[l->tile_of[l->cells[i]]].kind != TILE_STAIRS;
+	}
+	if (flat) {
+		for (int z = 0; z < GRID; z++) {
+			for (int x = 0; x < GRID; x++) {
+				int i = cell_at(x, z);
+				if (!is_floor(l, x, z)) {
+					l->top[i] = H;
+					continue;
+				}
+				for (int k = 0; k < 4; k++) {
+					char f = FACES[k];
+					if (is_floor(l, x + (f == 'E') - (f == 'W'), z + (f == 'N') - (f == 'S')))
+						l->open[i] |= (uint8_t)(1 << k);
+				}
+			}
+		}
+		return true;
+	}
+
+	/* each ramp: a run of one arrow from a flat floor to a higher one */
+	uint8_t *seen = xcalloc(GRID * GRID, 1);
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			char d = l->ramp[i];
+			if (!d || seen[i] || !is_floor(l, x, z))
+				continue;
+			int x0, z0, len, dx, dz;
+			ramp_run(l, x, z, &x0, &z0, &len);
+			step_of(d, &dx, &dz);
+			for (int k = 0; k < len; k++)
+				seen[cell_at(x0 + dx * k, z0 + dz * k)] = 1;
+			int bx = x0 - dx, bz = z0 - dz, ex = x0 + dx * len, ez = z0 + dz * len;
+			char span[80];
+			if (len == 1)
+				snprintf(span, sizeof span, "the ramp on cell %d,%d", x0, z0);
+			else
+				snprintf(span, sizeof span, "the ramp from cell %d,%d to %d,%d", x0, z0, ex - dx, ez - dz);
+			bool before = is_floor(l, bx, bz) && !l->ramp[cell_at(bx, bz)];
+			bool after = is_floor(l, ex, ez) && !l->ramp[cell_at(ex, ez)];
+			if (!before || !after) {
+				problem(c, true, "ramps that do not end on flat floor", "levels: %s rises %s ('%c'): a ramp runs from a "
+				        "flat floor %s of it to a higher one %s of it, and cell %d,%d %s", span, way_name(d),
+				        rise_arrow(d), way_name(opposite(d)), way_name(d), !before ? bx : ex, !before ? bz : ez,
+				        !before ? not_flat(l, bx, bz) : not_flat(l, ex, ez));
+				continue;
+			}
+			float lo = l->base[cell_at(bx, bz)], hi = l->base[cell_at(ex, ez)];
+			if (hi <= lo) {
+				problem(c, true, "ramps that do not rise toward their arrow", "levels: %s rises %s ('%c') from the floor at "
+				        "%g m on cell %d,%d to the floor at %g m on cell %d,%d: the floor it rises to must be higher (or "
+				        "the arrow the other way)", span, way_name(d), rise_arrow(d), lo, bx, bz, hi, ex, ez);
+				continue;
+			}
+			if (hi - lo > RAMP_MAX * (float)len + 1e-4f) {
+				problem(c, true, "ramps too steep", "levels: %s rises %g m over %d cell%s: a ramp rises %g m a cell at most "
+				        "(make it longer, or its floors nearer in height)", span, hi - lo, len, len > 1 ? "s" : "",
+				        RAMP_MAX);
+				continue;
+			}
+			float step = (hi - lo) / (float)len;
+			for (int k = 0; k < len; k++) {
+				int ci = cell_at(x0 + dx * k, z0 + dz * k);
+				float a = lo + step * (float)k, b = lo + step * (float)(k + 1);
+				float *q = l->ch[ci];
+				q[0] = q[1] = q[2] = q[3] = a;
+				switch (d) {
+				case 'N': q[2] = q[3] = b; break;
+				case 'S': q[0] = q[1] = b; break;
+				case 'E': q[1] = q[2] = b; break;
+				default: q[0] = q[3] = b; break;
+				}
+				l->base[ci] = lo;
+			}
+		}
+	}
+	free(seen);
+	if (c->nerrors != errors)
+		return false;
+
+	/* the stairs: pieces of 2 cells along their rise by 2 across, the west (or south) column first */
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			if (is_stairs_cell(l, x, z) && !l->ramp[cell_at(x, z)])
+				problem(c, true, "stairs with no way up", "levels: the stairs on cell %d,%d need a ramp's arrow in "
+				        "levels, the way they rise (^ north, > east, v south, < west)", x, z);
+		}
+	}
+	if (c->nerrors != errors)
+		return false;
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			if (l->piece[i] != -1 || !is_stairs_cell(l, x, z))
+				continue;
+			char d = l->ramp[i];
+			int x0, z0, len, dx, dz;
+			ramp_run(l, x, z, &x0, &z0, &len);
+			step_of(d, &dx, &dz);
+			int ax = d == 'N' || d == 'S', az = !ax;   /* across: east, or north */
+			bool all = true;
+			for (int k = 0; k < len; k++)
+				all &= is_stairs_cell(l, x0 + dx * k, z0 + dz * k);
+			const char *why = NULL;
+			char text[160];
+			if (!all) {
+				why = "is stairs on some cells and floor on others: stairs take a whole ramp";
+			} else if (len != 2) {
+				snprintf(text, sizeof text, "runs %d cell%s: the game's stairs rise over 2 cells and are 2 cells across",
+				         len, len > 1 ? "s" : "");
+				why = text;
+			} else {
+				int ox = x0 + ax, oz = z0 + az, ox0 = -1, oz0 = -1, olen = 0;
+				bool beside = is_stairs_cell(l, ox, oz) && l->ramp[cell_at(ox, oz)] == d && l->piece[cell_at(ox, oz)] == -1;
+				if (beside)
+					ramp_run(l, ox, oz, &ox0, &oz0, &olen);
+				if (!beside || ox0 != ox || oz0 != oz || olen != 2 ||
+				    fabsf(l->base[cell_at(ox, oz)] - l->base[i]) > 1e-4f ||
+				    fabsf(cell_high(l, cell_at(ox + dx, oz + dz)) - cell_high(l, cell_at(x0 + dx, z0 + dz))) > 1e-4f) {
+					snprintf(text, sizeof text, "has no second column %s of it, rising %s from the same row and as high: "
+					         "the game's stairs are 2 cells across", ax ? "east" : "north", way_name(d));
+					why = text;
+				}
+			}
+			if (why) {
+				char span[64];
+				if (len == 1)
+					snprintf(span, sizeof span, "on cell %d,%d", x0, z0);
+				else
+					snprintf(span, sizeof span, "from cell %d,%d to %d,%d", x0, z0, x0 + dx * (len - 1), z0 + dz * (len - 1));
+				problem(c, true, "stairs of another size", "levels: the stairs %s (rising %s) %s", span, way_name(d), why);
+				for (int k = 0; k < len; k++)
+					l->piece[cell_at(x0 + dx * k, z0 + dz * k)] = -2;
+				continue;
+			}
+			l->pieces = xrealloc(l->pieces, (l->npieces + 1) * sizeof *l->pieces);
+			struct stairs *p = &l->pieces[l->npieces];
+			int sx = x0 < x0 + dx ? x0 : x0 + dx, sz = z0 < z0 + dz ? z0 : z0 + dz;
+			p->x = sx;
+			p->z = sz;
+			p->rise = d;
+			p->lo = l->base[i];
+			p->height = cell_high(l, cell_at(x0 + dx, z0 + dz)) - p->lo;
+			for (int a = 0; a < 2; a++) {
+				for (int b = 0; b < 2; b++)
+					l->piece[cell_at(sx + a, sz + b)] = (int16_t)l->npieces;
+			}
+			l->npieces++;
+		}
+	}
+	for (int i = 0; i < GRID * GRID; i++) {
+		if (l->piece[i] == -2)
+			l->piece[i] = -1;
+	}
+	if (c->nerrors != errors)
+		return false;
+
+	/* the sides the walk mesh crosses: the same heights on both sides of the edge; a piece of stairs
+	 * only at its ends, between its low walls */
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			if (!is_floor(l, x, z))
+				continue;
+			for (int k = 0; k < 4; k++) {
+				char f = FACES[k];
+				int nx = x + (f == 'E') - (f == 'W'), nz = z + (f == 'N') - (f == 'S');
+				if (!is_floor(l, nx, nz))
+					continue;
+				int ni = cell_at(nx, nz);
+				float a0, a1, b0, b1;
+				edge_heights(l, i, f, &a0, &a1);
+				edge_heights(l, ni, opposite(f), &b0, &b1);
+				if (fabsf(a0 - b0) > 1e-4f || fabsf(a1 - b1) > 1e-4f)
+					continue;
+				int p = l->piece[i], q = l->piece[ni];
+				if (p != q) {
+					if (p >= 0 && q >= 0)
+						continue;
+					char r = l->pieces[p >= 0 ? p : q].rise;
+					if ((f == 'N' || f == 'S') != (r == 'N' || r == 'S'))
+						continue;
+				}
+				l->open[i] |= (uint8_t)(1 << k);
+			}
+		}
+	}
+
+	/* the tops: 4 m over the floor beside a solid cell (a ramp's low end), never under it; the rest
+	 * from the nearest tops, the highest of those reaching it first */
+	uint8_t *stage = xcalloc(GRID * GRID, 1);   /* 2 set, 1 in the next wave */
+	int *cur = xmalloc(GRID * GRID * sizeof *cur), *next = xmalloc(GRID * GRID * sizeof *next), ncur = 0;
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			if (is_floor(l, x, z))
+				continue;
+			float best = -1, high = -1;
+			for (int k = 0; k < 4; k++) {
+				char f = FACES[k];
+				int nx = x + (f == 'E') - (f == 'W'), nz = z + (f == 'N') - (f == 'S');
+				if (!is_floor(l, nx, nz))
+					continue;
+				float h0, h1;
+				edge_heights(l, cell_at(nx, nz), opposite(f), &h0, &h1);
+				best = fmaxf(best, l->base[cell_at(nx, nz)]);
+				high = fmaxf(high, fmaxf(h0, h1));
+			}
+			if (best >= 0) {
+				l->top[i] = fmaxf(best + H, high);
+				stage[i] = 2;
+				cur[ncur++] = i;
+			}
+		}
+	}
+	while (ncur) {
+		int nnext = 0;
+		for (int j = 0; j < ncur; j++) {
+			int i = cur[j], x = i % GRID, z = i / GRID;
+			static const int sx[4] = { 1, -1, 0, 0 }, sz[4] = { 0, 0, 1, -1 };
+			for (int k = 0; k < 4; k++) {
+				int nx = x + sx[k], nz = z + sz[k];
+				if (nx < 0 || nx >= GRID || nz < 0 || nz >= GRID || is_floor(l, nx, nz))
+					continue;
+				int ni = cell_at(nx, nz);
+				if (stage[ni] == 2)
+					continue;
+				if (stage[ni] == 0) {
+					stage[ni] = 1;
+					l->top[ni] = l->top[i];
+					next[nnext++] = ni;
+				} else {
+					l->top[ni] = fmaxf(l->top[ni], l->top[i]);
+				}
+			}
+		}
+		for (int j = 0; j < nnext; j++)
+			stage[next[j]] = 2;
+		int *t = cur;
+		cur = next;
+		next = t;
+		ncur = nnext;
+	}
+	for (int i = 0; i < GRID * GRID; i++) {
+		if (!stage[i] && l->cells[i] == SOLID)
+			l->top[i] = H;
+	}
+	free(stage);
+	free(cur);
+	free(next);
+	return true;
+}
 
 /* The layout's keys, its skin, its tiles, its cells and their place; false after an error. */
 static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
@@ -625,7 +1114,7 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 			known |= !strcmp(k->string, KEYS[i]);
 		if (!known)
 			problem(c, true, "keys a layout does not have", "the layout has a key \"%.40s\" RQ MOD does not know (a "
-			        "layout's keys: skin, cells, at, tiles, props, start, exits, spots, wide)", k->string);
+			        "layout's keys: skin, cells, at, levels, tiles, props, start, exits, spots, wide)", k->string);
 		for (const cJSON *p = root->child; p != k; p = p->next) {
 			if (!strcmp(p->string, k->string)) {
 				problem(c, true, "keys given twice", "the key \"%.40s\" is given twice", k->string);
@@ -759,7 +1248,14 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 	}
 	if (!c->nerrors && !nfloor)
 		problem(c, true, "layouts with no floor", "the layout has no floor cell ('.', or a character tiles gives)");
-	return !c->nerrors;
+	if (c->nerrors)
+		return false;
+
+	/* the heights: the floor at 0 m without levels */
+	const cJSON *jl = cJSON_GetObjectItemCaseSensitive(root, "levels");
+	if (jl && !read_levels(c, l, jl, jc, ax, az, w, h))
+		return false;
+	return resolve_levels(c, l);
 }
 
 /* ---- the props ---- */
@@ -908,12 +1404,26 @@ static bool read_props(struct ctx *c, struct rq_layout *l, const cJSON *root)
 			        "cell beside it is floor): a prop stands against a wall", field, pk->name, x, z, FACE_NAMES[fi]);
 			continue;
 		}
+		int ci = cell_at(x, z);
+		if (l->ramp[ci]) {
+			problem(c, true, "props on ramps", "%s (a %s) is on cell %d,%d, which is %s: a prop stands on flat floor",
+			        field, pk->name, x, z, l->piece[ci] >= 0 ? "stairs" : "a ramp");
+			continue;
+		}
 		int dx, dz;
 		along(face, &dx, &dz);
 		if (pk->how == PROP_TILE) {
 			bool placed = true;
 			for (int t = 0; t < pk->ntiles && placed; t++) {
 				int cx = x + dx * t, cz = z + dz * t;
+				if (t && face_is_wall(l, cx, cz, face) &&
+				    (l->ramp[cell_at(cx, cz)] || fabsf(l->ch[cell_at(cx, cz)][0] - l->ch[ci][0]) > 1e-3f)) {
+					problem(c, true, "props over floor of two heights", "%s (a %s) takes cell %d,%d's %s side too, whose "
+					        "floor is not as high as its own cell's: its two faces stand on floor of one height", field,
+					        pk->name, cx, cz, FACE_NAMES[fi]);
+					placed = false;
+					break;
+				}
 				if (!face_is_wall(l, cx, cz, face)) {
 					problem(c, true, "props with no wall behind them", "%s (a %s) takes cell %d,%d's %s side too, which "
 					        "has no wall: it covers its cell's face and the next one %s", field, pk->name, cx, cz,
@@ -951,6 +1461,12 @@ static bool read_props(struct ctx *c, struct rq_layout *l, const cJSON *root)
 					problem(c, true, "props with no wall behind them", "%s (a %s, %.1f m wide) covers cell %d,%d's %s "
 					        "side too, which is open floor: move it along the wall (its shift) or give it a wall there",
 					        field, pk->name, pk->width, cx, cz, FACE_NAMES[fi]);
+					placed = false;
+				} else if (is_floor(l, cx, cz) && (l->ramp[cell_at(cx, cz)] ||
+				                                   fabsf(l->ch[cell_at(cx, cz)][0] - l->ch[ci][0]) > 1e-3f)) {
+					problem(c, true, "props over floor of two heights", "%s (a %s, %.1f m wide) covers cell %d,%d's %s "
+					        "side too, whose floor is not as high as its own cell's: move it along the wall (its shift) "
+					        "or give the floor under it one height", field, pk->name, pk->width, cx, cz, FACE_NAMES[fi]);
 					placed = false;
 				}
 			}
@@ -1114,6 +1630,160 @@ static void upright_quad(struct geo *g, const struct rq_layout *l, const float l
 	quad(g, p, n, uv, luv, col);
 }
 
+/* A convex polygon of its own points, facing n: a quad as quad() makes it, more points as a fan. */
+static void polygon(struct geo *g, float p[][3], const float n[3], float uv[][2], float luv[][2], float col[][4], int m)
+{
+	if (m == 4) {
+		quad(g, p, n, uv, luv, col);
+		return;
+	}
+	uint32_t at[8];
+	for (int k = 0; k < m; k++)
+		at[k] = geo_point(g, p[k], n, uv[k], luv[k], col[k]);
+	float e1[3], e2[3];
+	for (int k = 0; k < 3; k++) {
+		e1[k] = p[1][k] - p[0][k];
+		e2[k] = p[2][k] - p[0][k];
+	}
+	float cr[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+	bool fwd = cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] >= 0;
+	for (int k = 1; k + 1 < m; k++) {
+		if (fwd)
+			geo_tri(g, at[0], at[k], at[k + 1]);
+		else
+			geo_tri(g, at[0], at[k + 1], at[k]);
+	}
+}
+
+/* A polygon in (t, y) cut to y >= y0 (above) or y <= y0. */
+static int clip_y(float in[][2], int n, float y0, bool above, float out[][2])
+{
+	int m = 0;
+	for (int k = 0; k < n; k++) {
+		const float *a = in[k], *b = in[(k + 1) % n];
+		bool ina = above ? a[1] >= y0 : a[1] <= y0, inb = above ? b[1] >= y0 : b[1] <= y0;
+		if (ina) {
+			out[m][0] = a[0];
+			out[m][1] = a[1];
+			m++;
+		}
+		if (ina != inb) {
+			float s = (y0 - a[1]) / (b[1] - a[1]);
+			out[m][0] = a[0] + (b[0] - a[0]) * s;
+			out[m][1] = y0;
+			m++;
+		}
+	}
+	return m;
+}
+
+/* A polygon in (t, y) without points twice over or on a straight side. */
+static int tidy(float p[][2], int m)
+{
+	int n = 0;
+	for (int k = 0; k < m; k++) {
+		if (n && fabsf(p[k][0] - p[n - 1][0]) < 1e-6f && fabsf(p[k][1] - p[n - 1][1]) < 1e-5f)
+			continue;
+		p[n][0] = p[k][0];
+		p[n][1] = p[k][1];
+		n++;
+	}
+	while (n > 1 && fabsf(p[n - 1][0] - p[0][0]) < 1e-6f && fabsf(p[n - 1][1] - p[0][1]) < 1e-5f)
+		n--;
+	for (bool again = true; again && n >= 3;) {
+		again = false;
+		for (int k = 0; k < n; k++) {
+			const float *a = p[(k + n - 1) % n], *b = p[k], *c = p[(k + 1) % n];
+			float cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+			if (fabsf(cr) < 1e-7f) {
+				memmove(p[k], p[k + 1], (size_t)(n - k - 1) * sizeof p[0]);
+				n--;
+				again = true;
+				break;
+			}
+		}
+	}
+	return n;
+}
+
+/* An upright face from the ground point left to right (x, z in the file's terms) as seen from its
+ * front, facing n, from its foot (b0 at the left, b1 at the right) to its top (t0, t1, never under
+ * its foot): in bands of the skin's height from its lowest point, each with a square (the first band
+ * first's, a prop's, the others rest's), the square's foot at the band's foot; its points' light from
+ * foot (at the face's foot) to top over the first 4 m. The bands drawn. */
+static int upright_face(struct geo *g, const struct rq_layout *l, const float left[2], const float right[2], float b0,
+                        float b1, float t0, float t1, const float n[3], struct rect first, struct rect rest,
+                        const float foot[4], const float top[4])
+{
+	const float H = l->skin->height;
+	float lo = fminf(b0, b1), hi = fmaxf(t0, t1);
+	int bands = 0;
+	for (int band = 0;; band++) {
+		float y0 = lo + H * (float)band, y1 = y0 + H;
+		if (y0 >= hi - 1e-4f)
+			break;
+		float face[4][2] = { { 0, b0 }, { 1, b1 }, { 1, t1 }, { 0, t0 } }, cut[8][2], pt[8][2];
+		int m = clip_y(face, 4, y0, true, cut);
+		m = clip_y(cut, m, y1, false, pt);
+		m = tidy(pt, m);
+		if (m < 3)
+			continue;
+		struct rect r = band ? rest : first;
+		float p[8][3], uv[8][2], luv[8][2], col[8][4];
+		for (int k = 0; k < m; k++) {
+			float t = pt[k][0], y = pt[k][1];
+			p[k][0] = left[0] + (right[0] - left[0]) * t;
+			p[k][1] = y;
+			p[k][2] = left[1] + (right[1] - left[1]) * t;
+			uv[k][0] = r.u0 + r.w * t;
+			uv[k][1] = r.v0 + r.h * (1 - (y - y0) / H);
+			white_spot(&l->light, luv[k]);
+			float f = (y - (b0 + (b1 - b0) * t)) / H;
+			f = f < 0 ? 0 : f > 1 ? 1 : f;
+			for (int q = 0; q < 4; q++)
+				col[k][q] = foot[q] + (top[q] - foot[q]) * f;
+		}
+		polygon(g, p, n, uv, luv, col, m);
+		bands++;
+	}
+	return bands;
+}
+
+/* A cell's floor over cell x, z with its corners' heights h (south-west, south-east, north-east,
+ * north-west), lying on them: a flat one facing up, a ramp's facing up its slope. */
+static void cell_quad(struct geo *g, const struct rq_layout *l, int x, int z, const float h[4], struct rect r,
+                      float col[4][4], bool lit)
+{
+	float p[4][3] = {
+		{ CELL * x, h[0], -CELL * z }, { CELL * x + CELL, h[1], -CELL * z },
+		{ CELL * x + CELL, h[2], -CELL * z - CELL }, { CELL * x, h[3], -CELL * z - CELL },
+	};
+	float uv[4][2] = { { r.u0, r.v0 + r.h }, { r.u0 + r.w, r.v0 + r.h }, { r.u0 + r.w, r.v0 }, { r.u0, r.v0 } };
+	float luv[4][2];
+	for (int k = 0; k < 4; k++) {
+		if (lit)
+			project(&l->light, p[k], luv[k]);
+		else
+			white_spot(&l->light, luv[k]);
+	}
+	float n[3] = { 0, 1, 0 };
+	if (h[0] != h[1] || h[0] != h[2] || h[0] != h[3]) {
+		float e1[3], e2[3];
+		for (int k = 0; k < 3; k++) {
+			e1[k] = p[1][k] - p[0][k];
+			e2[k] = p[3][k] - p[0][k];
+		}
+		n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+		n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+		n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+		float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+		float s = (n[1] < 0 ? -1.0f : 1.0f) / (len > 0 ? len : 1);
+		for (int k = 0; k < 3; k++)
+			n[k] *= s;
+	}
+	quad(g, p, n, uv, luv, col);
+}
+
 static bool same_cell(const struct rq_layout *l, int x, int z, uint8_t me)
 {
 	return x >= 0 && x < GRID && z >= 0 && z < GRID && l->cells[x + GRID * z] == me;
@@ -1173,20 +1843,52 @@ static struct rect floor_rect(const struct rq_layout *l, int x, int z)
 	return tile_rect(s, tl->col + col, tl->row + row);
 }
 
-/* The square of cell x, z's wall on face f: a prop's, else the skin's by the wall's place in its
- * straight wall seen from the floor (its left end, its middle, its right end, a wall of one cell). */
-static struct rect wall_rect(const struct rq_layout *l, int x, int z, char f)
+/* The foot of cell x, z's wall on face f: its floor's lowest point there. */
+static float wall_foot(const struct rq_layout *l, int x, int z, char f)
+{
+	float h0, h1;
+	edge_heights(l, cell_at(x, z), f, &h0, &h1);
+	return fminf(h0, h1);
+}
+
+/* Whether the wall on face f of cell x, z goes on into cell x2, z2's: a wall there too, its foot as
+ * high. */
+static bool wall_goes_on(const struct rq_layout *l, int x, int z, int x2, int z2, char f)
+{
+	return face_is_wall(l, x2, z2, f) && fabsf(wall_foot(l, x2, z2, f) - wall_foot(l, x, z, f)) < 1e-3f;
+}
+
+/* The skin's square of cell x, z's wall on face f by the wall's place in its straight wall seen from
+ * the floor (its left end, its middle, its right end, a wall of one cell). */
+static struct rect wall_plain(const struct rq_layout *l, int x, int z, char f)
 {
 	const struct skin *s = l->skin;
-	const struct square *o = &l->face_tile[(x + GRID * z) * 4 + face_index(f)];
-	if (o->col >= 0)
-		return tile_rect(s, o->col, o->row);
 	/* the step to the left seen from the floor: looking north the west, south the east, east the
 	 * north, west the south */
 	int lx = f == 'N' ? -1 : f == 'S' ? 1 : 0, lz = f == 'E' ? 1 : f == 'W' ? -1 : 0;
-	bool left = face_is_wall(l, x + lx, z + lz, f), right = face_is_wall(l, x - lx, z - lz, f);
+	bool left = wall_goes_on(l, x, z, x + lx, z + lz, f), right = wall_goes_on(l, x, z, x - lx, z - lz, f);
 	struct square q = left && right ? s->wall_mid : left ? s->wall_right : right ? s->wall_left : s->wall_one;
 	return tile_rect(s, q.col, q.row);
+}
+
+/* The square of cell x, z's wall on face f at its foot: a prop's, else the skin's. */
+static struct rect wall_rect(const struct rq_layout *l, int x, int z, char f)
+{
+	const struct square *o = &l->face_tile[(x + GRID * z) * 4 + face_index(f)];
+	if (o->col >= 0)
+		return tile_rect(l->skin, o->col, o->row);
+	return wall_plain(l, x, z, f);
+}
+
+/* Whether the edge between floor cells i and ni (across face f of i) is a side of a piece of stairs
+ * across its rise, where its low wall stands. */
+static bool stairs_side(const struct rq_layout *l, int i, int ni, char f)
+{
+	int p = l->piece[i] >= 0 ? l->piece[i] : l->piece[ni];
+	if (p < 0 || l->piece[i] == l->piece[ni])
+		return false;
+	char r = l->pieces[p].rise;
+	return (f == 'N' || f == 'S') != (r == 'N' || r == 'S');
 }
 
 /* Whether the corner between cells (cx - 1 .. cx, cz - 1 .. cz) touches a floor cell. */
@@ -1195,7 +1897,58 @@ static bool corner_on_floor(const struct rq_layout *l, int cx, int cz)
 	return is_floor(l, cx - 1, cz - 1) || is_floor(l, cx, cz - 1) || is_floor(l, cx - 1, cz) || is_floor(l, cx, cz);
 }
 
-static void build_geometry(struct rq_layout *l, struct geo *g, int *nfloor, int *nwalls, int *ntop, int *nskirt)
+/* The ground point at t along cell x, z's edge on face f, from its west end to its east end (a north
+ * or south face) or its south end to its north end (an east or west face), in the file's terms. */
+static void edge_point(int x, int z, char f, float t, float out[2])
+{
+	float X0 = CELL * x, X1 = CELL * x + CELL, S = -CELL * z, Nn = -CELL * z - CELL;
+	switch (f) {
+	case 'N': out[0] = X0 + CELL * t; out[1] = Nn; break;
+	case 'S': out[0] = X0 + CELL * t; out[1] = S; break;
+	case 'E': out[0] = X1; out[1] = S - CELL * t; break;
+	default: out[0] = X0; out[1] = S - CELL * t; break;
+	}
+}
+
+/* An upright face on cell x, z's edge on face f, from ta to tb along it (edge_point's way), from its
+ * foot (fa at ta, fb at tb) to its top (ha, hb): facing out of the cell over the face (out), else
+ * into it. The bands drawn. */
+static int edge_face(struct geo *g, const struct rq_layout *l, int x, int z, char f, float ta, float tb, float fa,
+                     float fb, float ha, float hb, bool out, struct rect first, struct rect rest, const float foot[4],
+                     const float top[4])
+{
+	float pa[2], pb[2], n[3] = { 0, 0, 0 };
+	edge_point(x, z, f, ta, pa);
+	edge_point(x, z, f, tb, pb);
+	float s = out ? 1.0f : -1.0f;
+	switch (f) {
+	case 'N': n[2] = -s; break;   /* the file's z is minus the metres north */
+	case 'S': n[2] = s; break;
+	case 'E': n[0] = s; break;
+	default: n[0] = -s; break;
+	}
+	/* the face's left seen from its front: the edge's east or north end (tb) when its front looks
+	 * south (out of a north face, into a south one), west (into an east face, out of a west one) */
+	bool rev = out ? (f == 'N' || f == 'W') : (f == 'S' || f == 'E');
+	return upright_face(g, l, rev ? pb : pa, rev ? pa : pb, rev ? fb : fa, rev ? fa : fb, rev ? hb : ha, rev ? ha : hb,
+	                    n, first, rest, foot, top);
+}
+
+/* What the drawn mesh holds, counted. */
+struct counts {
+	int floor, walls, top, skirt;   /* quads (a wall each face toward a solid cell, its bands one) */
+	int ledges, steps;              /* edges between floors of two heights, between tops of two heights */
+};
+
+/* The top of the square's edge cell x, z, where the skirt reaches: a solid cell's, else 4 m over the
+ * floor's highest point. */
+static float edge_top(const struct rq_layout *l, int x, int z)
+{
+	int i = cell_at(x, z);
+	return is_floor(l, x, z) ? cell_high(l, i) + l->skin->height : l->top[i];
+}
+
+static void build_geometry(struct rq_layout *l, struct geo *g, struct counts *k)
 {
 	const struct skin *s = l->skin;
 	float white[4] = { 1, 1, 1, 1 }, black[4] = { 0, 0, 0, 1 }, foot[4], wtop[4], rim[4];
@@ -1204,114 +1957,329 @@ static void build_geometry(struct rq_layout *l, struct geo *g, int *nfloor, int 
 	colour(rim, s->rim);
 	struct rect skirt = tile_rect(s, s->skirt.col, s->skirt.row);
 	struct rect top = tile_rect(s, s->top.col, s->top.row);
+	struct rect mid = tile_rect(s, s->wall_mid.col, s->wall_mid.row);
 	const float H = s->height;
-	*nfloor = *nwalls = *ntop = *nskirt = 0;
+	memset(k, 0, sizeof *k);
 
-	/* the floor, and a wall on each side toward a solid cell */
+	/* the floor (the stairs' pieces apart, the game's piece in their place), a wall on each side
+	 * toward a solid cell, a face between two floors of two heights */
 	for (int z = 0; z < GRID; z++) {
 		for (int x = 0; x < GRID; x++) {
 			if (!is_floor(l, x, z))
 				continue;
-			float col[4][4];
-			for (int k = 0; k < 4; k++)
-				memcpy(col[k], white, sizeof white);
-			flat_quad(g, l, x, z, 0, floor_rect(l, x, z), col, true);
-			(*nfloor)++;
-			float X0 = CELL * x, X1 = CELL * x + CELL, S = -CELL * z, Nn = -CELL * z - CELL;   /* file's z */
-			if (!is_floor(l, x, z + 1)) {   /* north wall, facing south */
-				float a[2] = { X0, Nn }, b[2] = { X1, Nn }, n[3] = { 0, 0, 1 };
-				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'N'), foot, wtop);
-				(*nwalls)++;
+			int i = cell_at(x, z);
+			if (l->piece[i] < 0) {
+				float col[4][4];
+				for (int q = 0; q < 4; q++)
+					memcpy(col[q], white, sizeof white);
+				cell_quad(g, l, x, z, l->ch[i], floor_rect(l, x, z), col, true);
+				k->floor++;
 			}
-			if (!is_floor(l, x, z - 1)) {   /* south wall, facing north */
-				float a[2] = { X1, S }, b[2] = { X0, S }, n[3] = { 0, 0, -1 };
-				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'S'), foot, wtop);
-				(*nwalls)++;
-			}
-			if (!is_floor(l, x + 1, z)) {   /* east wall, facing west */
-				float a[2] = { X1, Nn }, b[2] = { X1, S }, n[3] = { -1, 0, 0 };
-				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'E'), foot, wtop);
-				(*nwalls)++;
-			}
-			if (!is_floor(l, x - 1, z)) {   /* west wall, facing east */
-				float a[2] = { X0, S }, b[2] = { X0, Nn }, n[3] = { 1, 0, 0 };
-				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'W'), foot, wtop);
-				(*nwalls)++;
+			static const char ORDER[] = "NSEW";
+			for (int q = 0; q < 4; q++) {
+				char f = ORDER[q];
+				int nx = x + (f == 'E') - (f == 'W'), nz = z + (f == 'N') - (f == 'S');
+				float h0, h1;
+				edge_heights(l, i, f, &h0, &h1);
+				if (!is_floor(l, nx, nz)) {
+					bool in = nx >= 0 && nx < GRID && nz >= 0 && nz < GRID;
+					float T = in ? l->top[cell_at(nx, nz)] : fmaxf(h0, h1) + H, b = fminf(h0, h1);
+					edge_face(g, l, x, z, f, 0, 1, b, b, T, T, false, wall_rect(l, x, z, f), wall_plain(l, x, z, f), foot,
+					          wtop);
+					k->walls++;
+					continue;
+				}
+				int ni = cell_at(nx, nz);
+				if ((f != 'N' && f != 'E') || l->open[i] & (1 << face_index(f)) || stairs_side(l, i, ni, f))
+					continue;
+				float g0, g1;
+				edge_heights(l, ni, opposite(f), &g0, &g1);
+				float d0 = h0 - g0, d1 = h1 - g1;
+				float ts[3] = { 0, 1, 1 };
+				int nseg = 1;
+				if (d0 * d1 < 0) {
+					ts[1] = d0 / (d0 - d1);
+					nseg = 2;
+				}
+				bool drawn = false;
+				for (int sg = 0; sg < nseg; sg++) {
+					float ta = ts[sg], tb = ts[sg + 1];
+					if (tb - ta < 1e-4f)
+						continue;
+					float ma = h0 + (h1 - h0) * ta, mb = h0 + (h1 - h0) * tb;
+					float oa = g0 + (g1 - g0) * ta, ob = g0 + (g1 - g0) * tb;
+					if (fabsf(ma - oa) < 1e-4f && fabsf(mb - ob) < 1e-4f)
+						continue;
+					if ((ma - oa) + (mb - ob) > 0)
+						edge_face(g, l, x, z, f, ta, tb, oa, ob, ma, mb, true, mid, mid, foot, wtop);
+					else
+						edge_face(g, l, x, z, f, ta, tb, ma, mb, oa, ob, false, mid, mid, foot, wtop);
+					drawn = true;
+				}
+				k->ledges += drawn;
 			}
 		}
 	}
-	/* the top over the square's solid cells, its rim lit */
+	/* the top over the square's solid cells, its rim lit, and a face where two tops meet at two
+	 * heights */
 	for (int z = l->z0; z <= l->z1; z++) {
 		for (int x = l->x0; x <= l->x1; x++) {
 			if (is_floor(l, x, z))
 				continue;
+			int i = cell_at(x, z);
 			static const int cx[4] = { 0, 1, 1, 0 }, cz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
 			float col[4][4];
-			for (int k = 0; k < 4; k++)
-				memcpy(col[k], corner_on_floor(l, x + cx[k], z + cz[k]) ? rim : black, sizeof col[k]);
-			flat_quad(g, l, x, z, H, top, col, false);
-			(*ntop)++;
+			for (int q = 0; q < 4; q++)
+				memcpy(col[q], corner_on_floor(l, x + cx[q], z + cz[q]) ? rim : black, sizeof col[q]);
+			flat_quad(g, l, x, z, l->top[i], top, col, false);
+			k->top++;
+			for (int q = 0; q < 2; q++) {
+				char f = q ? 'E' : 'N';
+				int nx = x + (f == 'E'), nz = z + (f == 'N');
+				if (nx > l->x1 || nz > l->z1 || is_floor(l, nx, nz))
+					continue;
+				float a = l->top[i], b = l->top[cell_at(nx, nz)];
+				if (fabsf(a - b) < 1e-4f)
+					continue;
+				float lo = fminf(a, b), hi = fmaxf(a, b);
+				edge_face(g, l, x, z, f, 0, 1, lo, lo, hi, hi, a > b, top, top, black, black);
+				k->steps++;
+			}
 		}
 	}
-	/* the skirt round the square, facing out */
+	/* the skirt round the square, facing out, up to the top beside it */
 	float W0 = CELL * l->x0, E1 = CELL * (l->x1 + 1), S0 = -CELL * l->z0, N1 = -CELL * (l->z1 + 1);
 	for (int x = l->x0; x <= l->x1; x++) {
 		float X0 = CELL * x, X1 = CELL * x + CELL;
 		float a[2] = { X1, N1 }, b[2] = { X0, N1 }, n[3] = { 0, 0, -1 };   /* north, facing north */
-		upright_quad(g, l, a, b, -H, H, n, skirt, black, black);
+		upright_quad(g, l, a, b, -H, edge_top(l, x, l->z1), n, skirt, black, black);
 		float c2[2] = { X0, S0 }, d2[2] = { X1, S0 }, m[3] = { 0, 0, 1 };   /* south, facing south */
-		upright_quad(g, l, c2, d2, -H, H, m, skirt, black, black);
-		*nskirt += 2;
+		upright_quad(g, l, c2, d2, -H, edge_top(l, x, l->z0), m, skirt, black, black);
+		k->skirt += 2;
 	}
 	for (int z = l->z0; z <= l->z1; z++) {
 		float Z0 = -CELL * z, Z1 = -CELL * z - CELL;
 		float a[2] = { E1, Z0 }, b[2] = { E1, Z1 }, n[3] = { 1, 0, 0 };   /* east, facing east */
-		upright_quad(g, l, a, b, -H, H, n, skirt, black, black);
+		upright_quad(g, l, a, b, -H, edge_top(l, l->x1, z), n, skirt, black, black);
 		float c2[2] = { W0, Z1 }, d2[2] = { W0, Z0 }, m[3] = { -1, 0, 0 };   /* west, facing west */
-		upright_quad(g, l, c2, d2, -H, H, m, skirt, black, black);
-		*nskirt += 2;
+		upright_quad(g, l, c2, d2, -H, edge_top(l, l->x0, z), m, skirt, black, black);
+		k->skirt += 2;
 	}
 }
 
-/* The walk mesh: two triangles a floor cell, the corners shared. */
+/* The walk mesh being built: its points, each once (by its place to the millimetre), its triangles. */
+struct walk {
+	float *pos;
+	int32_t *key;          /* each point's place in millimetres */
+	int n, cap;
+	uint32_t *idx;
+	int ni, icap;
+	int32_t *slot;         /* a hash of the places: a point, -1 */
+	int nslot;
+};
+
+static uint32_t walk_point(struct walk *w, float e, float y, float n)
+{
+	int32_t q[3] = { (int32_t)lroundf(e * 1000), (int32_t)lroundf(y * 1000), (int32_t)lroundf(n * 1000) };
+	uint32_t h = (uint32_t)q[0] * 73856093u ^ (uint32_t)q[1] * 19349663u ^ (uint32_t)q[2] * 83492791u;
+	for (uint32_t k = h & (uint32_t)(w->nslot - 1);; k = (k + 1) & (uint32_t)(w->nslot - 1)) {
+		int32_t s = w->slot[k];
+		if (s >= 0) {
+			if (!memcmp(&w->key[s * 3], q, sizeof q))
+				return (uint32_t)s;
+			continue;
+		}
+		if (w->n == w->cap) {
+			w->cap = w->cap ? w->cap * 2 : 4096;
+			w->pos = xrealloc(w->pos, (size_t)w->cap * 3 * sizeof *w->pos);
+			w->key = xrealloc(w->key, (size_t)w->cap * 3 * sizeof *w->key);
+		}
+		w->pos[w->n * 3] = e;
+		w->pos[w->n * 3 + 1] = y;
+		w->pos[w->n * 3 + 2] = -n;
+		memcpy(&w->key[w->n * 3], q, sizeof q);
+		w->slot[k] = w->n;
+		return (uint32_t)w->n++;
+	}
+}
+
+/* A triangle of the walk mesh, its points counterclockwise seen from above (facing up). */
+static void walk_tri(struct walk *w, uint32_t a, uint32_t b, uint32_t c)
+{
+	const float *p = w->pos;
+	float cr = (p[b * 3] - p[a * 3]) * -(p[c * 3 + 2] - p[a * 3 + 2]) + (p[b * 3 + 2] - p[a * 3 + 2]) * (p[c * 3] - p[a * 3]);
+	if (cr < 0) {
+		uint32_t t = b;
+		b = c;
+		c = t;
+	}
+	if (w->ni + 3 > w->icap) {
+		w->icap = w->icap ? w->icap * 2 : 8192;
+		w->idx = xrealloc(w->idx, (size_t)w->icap * sizeof *w->idx);
+	}
+	w->idx[w->ni++] = a;
+	w->idx[w->ni++] = b;
+	w->idx[w->ni++] = c;
+}
+
+/* The game's stairs' walk mesh, as its rooms have it: between the piece's low walls (half a metre
+ * in from each side), from its foot to its first step at the steps' slope, through the middle of each
+ * step's tread, flat over its last tread. Across and along the piece (m), from its foot's middle. */
+#define STAIRS_INSET 0.5f
+static const float STAIRS_U[4] = { 0, 0.5f, 7.5f, 8 };
+static const float STAIRS_V[3] = { STAIRS_INSET, 4, 8 - STAIRS_INSET };
+
+/* A point of piece p, u along its rise from its foot and v across it from its west (or south) side,
+ * in metres east and north. */
+static void piece_point(const struct stairs *p, float u, float v, float *e, float *n)
+{
+	float ex0 = CELL * p->x, nx0 = CELL * p->z;
+	switch (p->rise) {
+	case 'E': *e = ex0 + u; *n = nx0 + v; break;
+	case 'W': *e = ex0 + 2 * CELL - u; *n = nx0 + v; break;
+	case 'N': *e = ex0 + v; *n = nx0 + u; break;
+	default: *e = ex0 + v; *n = nx0 + 2 * CELL - u; break;
+	}
+}
+
+/* The height of piece p's walk mesh at u along it. */
+static float piece_height(const struct stairs *p, int k)
+{
+	static const float STEPS[4] = { 0, 0.5f, 4, 4 };   /* the game's piece: 8 risers of 0.5 m */
+	return p->lo + STEPS[k] * p->height / 4.0f;
+}
+
+/* Whether cell x, z's face f is the floor before or after a piece of stairs: its point there (where
+ * the piece's walk mesh meets the cell's edge, inside the low wall), in metres east, up and north. */
+static bool piece_end_point(const struct rq_layout *l, int x, int z, char f, float out[3])
+{
+	for (int i = 0; i < l->npieces; i++) {
+		const struct stairs *p = &l->pieces[i];
+		int dx, dz;
+		step_of(p->rise, &dx, &dz);
+		for (int end = 0; end < 2; end++) {
+			for (int col = 0; col < 2; col++) {
+				/* the piece's cell in this column at this end, then the floor cell beyond it */
+				int cx = p->x, cz = p->z;
+				if (dx) {
+					cx += (dx > 0) == !end ? 0 : 1;
+					cz += col;
+				} else {
+					cx += col;
+					cz += (dz > 0) == !end ? 0 : 1;
+				}
+				int sgn = end ? 1 : -1;
+				int ox = cx + dx * sgn, oz = cz + dz * sgn;
+				char face = end ? opposite(p->rise) : p->rise;
+				if (ox != x || oz != z || face != f)
+					continue;
+				int k = end ? 3 : 0;
+				piece_point(p, STAIRS_U[k], STAIRS_V[col ? 2 : 0], &out[0], &out[2]);
+				out[1] = piece_height(p, k);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* The walk mesh: two triangles a floor cell, the points shared where the heights meet (a cell before
+ * or after stairs a fan round its middle, with the stairs' points on its edge); each piece of stairs
+ * its own. */
 static void build_walk(const struct rq_layout *l, float **pos_out, int *np, uint32_t **idx_out, int *ni)
 {
-	int *at = xmalloc((GRID + 1) * (GRID + 1) * sizeof *at);
-	for (int i = 0; i < (GRID + 1) * (GRID + 1); i++)
-		at[i] = -1;
-	float *pos = xmalloc((size_t)(GRID + 1) * (GRID + 1) * 3 * sizeof *pos);
-	uint32_t *idx = xmalloc((size_t)GRID * GRID * 6 * sizeof *idx);
-	int n = 0, m = 0;
+	/* the table sized by the points there can be (9 a cell in a fan, 12 a piece of stairs), at most
+	 * half full; the arrays start at what a room without stairs needs */
+	int nfloor = 0;
+	for (int i = 0; i < GRID * GRID; i++)
+		nfloor += l->cells[i] != SOLID;
+	struct walk w = { 0 };
+	int most = 9 * nfloor + 12 * l->npieces + 16;
+	w.nslot = 64;
+	while (w.nslot < 2 * most)
+		w.nslot *= 2;
+	w.cap = 4 * nfloor + 12 * l->npieces + 16;
+	w.pos = xmalloc((size_t)w.cap * 3 * sizeof *w.pos);
+	w.key = xmalloc((size_t)w.cap * 3 * sizeof *w.key);
+	w.icap = 6 * nfloor + 36 * l->npieces + 6;
+	w.idx = xmalloc((size_t)w.icap * sizeof *w.idx);
+	w.slot = xmalloc((size_t)w.nslot * sizeof *w.slot);
+	for (int i = 0; i < w.nslot; i++)
+		w.slot[i] = -1;
+	const float wy = l->skin->walk_y;
+	bool *done = xcalloc((size_t)(l->npieces ? l->npieces : 1), sizeof *done);
 	for (int z = 0; z < GRID; z++) {
 		for (int x = 0; x < GRID; x++) {
 			if (!is_floor(l, x, z))
 				continue;
-			static const int cx[4] = { 0, 1, 1, 0 }, cz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
-			uint32_t c[4];
-			for (int k = 0; k < 4; k++) {
-				int i = (x + cx[k]) + (GRID + 1) * (z + cz[k]);
-				if (at[i] < 0) {
-					at[i] = n;
-					pos[n * 3] = CELL * (x + cx[k]);
-					pos[n * 3 + 1] = l->skin->walk_y;
-					pos[n * 3 + 2] = -CELL * (z + cz[k]);
-					n++;
+			int i = cell_at(x, z);
+			int p = l->piece[i];
+			if (p >= 0) {
+				if (done[p])
+					continue;
+				done[p] = true;
+				const struct stairs *st = &l->pieces[p];
+				uint32_t at[4][3];
+				for (int u = 0; u < 4; u++) {
+					for (int v = 0; v < 3; v++) {
+						float e, n;
+						piece_point(st, STAIRS_U[u], STAIRS_V[v], &e, &n);
+						at[u][v] = walk_point(&w, e, piece_height(st, u) + wy, n);
+					}
 				}
-				c[k] = (uint32_t)at[i];
+				for (int u = 0; u < 3; u++) {
+					for (int v = 0; v < 2; v++) {
+						walk_tri(&w, at[u][v], at[u + 1][v], at[u + 1][v + 1]);
+						walk_tri(&w, at[u][v], at[u + 1][v + 1], at[u][v + 1]);
+					}
+				}
+				continue;
 			}
-			idx[m++] = c[0];
-			idx[m++] = c[1];
-			idx[m++] = c[2];
-			idx[m++] = c[0];
-			idx[m++] = c[2];
-			idx[m++] = c[3];
+			static const int cx[4] = { 0, 1, 1, 0 }, cz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
+			static const char AFTER[4] = { 'S', 'E', 'N', 'W' };   /* the edge from each corner to the next */
+			float ring[8][3];
+			int nring = 0;
+			bool extra = false;
+			for (int k = 0; k < 4; k++) {
+				ring[nring][0] = CELL * (x + cx[k]);
+				ring[nring][1] = l->ch[i][k] + wy;
+				ring[nring][2] = CELL * (z + cz[k]);
+				nring++;
+				float e[3];
+				if (l->npieces && piece_end_point(l, x, z, AFTER[k], e)) {
+					ring[nring][0] = e[0];
+					ring[nring][1] = e[1] + wy;
+					ring[nring][2] = e[2];
+					nring++;
+					extra = true;
+				}
+			}
+			uint32_t c[8];
+			for (int k = 0; k < nring; k++)
+				c[k] = walk_point(&w, ring[k][0], ring[k][1], ring[k][2]);
+			if (!extra) {
+				walk_tri(&w, c[0], c[1], c[2]);
+				walk_tri(&w, c[0], c[2], c[3]);
+				continue;
+			}
+			/* a fan round its middle: no triangle of no area over the points on its edge */
+			float me = 0, mn = 0;
+			for (int k = 0; k < nring; k++) {
+				me += ring[k][0];
+				mn += ring[k][2];
+			}
+			uint32_t mid = walk_point(&w, me / nring, l->ch[i][0] + wy, mn / nring);
+			for (int k = 0; k < nring; k++)
+				walk_tri(&w, mid, c[k], c[(k + 1) % nring]);
 		}
 	}
-	free(at);
-	*pos_out = pos;
-	*np = n;
-	*idx_out = idx;
-	*ni = m;
+	free(done);
+	free(w.slot);
+	free(w.key);
+	*pos_out = w.pos ? w.pos : xmalloc(3 * sizeof(float));
+	*np = w.n;
+	*idx_out = w.idx ? w.idx : xmalloc(3 * sizeof(uint32_t));
+	*ni = w.ni;
 }
 
 /* ---- the props' meshes ---- */
@@ -1462,15 +2430,25 @@ static void copy_anchor(const struct pol_mesh *m, char f, float *e, float *n)
 	}
 }
 
-static int add_image(struct rq_layout *l, const char *name)
+/* A picture of the file by its name, read from folder in the game's archive (the folder of its
+ * first; the file names its pictures by name alone). */
+static int add_image(struct rq_layout *l, const char *folder, const char *name)
 {
 	for (int i = 0; i < l->nimages; i++) {
 		if (!strcmp(l->images[i], name))
 			return i;
 	}
 	l->images = xrealloc(l->images, (l->nimages + 1) * sizeof *l->images);
+	l->image_folders = xrealloc(l->image_folders, (l->nimages + 1) * sizeof *l->image_folders);
 	l->images[l->nimages] = xstrdup(name);
+	l->image_folders[l->nimages] = xstrdup(folder);
 	return l->nimages++;
+}
+
+/* A prim's kind's name: a prop's, the stairs' past the skin's props. */
+static const char *kind_name(const struct rq_layout *l, int kind)
+{
+	return kind < l->skin->nprops ? l->skin->props[kind].name : "stairs";
 }
 
 static char *utf8_name(const char *sjis)
@@ -1495,9 +2473,9 @@ static const struct pol_material *triangle_material(const struct pol *pol, const
 }
 
 /* The prim of kind's part on material mat, made when it is the first (a note when the player's copy
- * lacks its picture, which leaves it out). */
+ * lacks its picture, which leaves it out); its pictures in folder. */
 static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct prop_prim **prims, int *nprims, int kind,
-                                  int part, const struct pol_mesh *m, const struct pol_material *mat)
+                                  int part, const struct pol_mesh *m, const struct pol_material *mat, const char *folder)
 {
 	for (int i = 0; i < *nprims; i++) {
 		if ((*prims)[i].kind == kind && (*prims)[i].part == part && (*prims)[i].mat == mat)
@@ -1521,19 +2499,19 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 		p->skip = true;
 		return p;
 	}
-	p->image = add_image(l, mat->textures[COLOR_MAP]);
+	p->image = add_image(l, folder, mat->textures[COLOR_MAP]);
 	p->luv = m->nr_light_uvs > 0 && mat->textures[LIGHT_MAP];
-	p->light_image = p->luv ? add_image(l, mat->textures[LIGHT_MAP]) : -1;
+	p->light_image = p->luv ? add_image(l, folder, mat->textures[LIGHT_MAP]) : -1;
 	p->col = m->nr_colors > 0;
 	p->alphas = m->nr_alphas > 0;
 	if (l->game && l->game->picture_alpha)
-		p->alpha = l->game->picture_alpha(l->game->ctx, l->skin->folder, l->images[p->image]);
+		p->alpha = l->game->picture_alpha(l->game->ctx, l->image_folders[p->image], l->images[p->image]);
 	if (p->alpha < 0) {
 		p->skip = true;
 		char *u = utf8_name(l->images[p->image]);
-		problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s props are "
-		        "drawn without their %s", u, strrchr(l->skin->folder, '\\') + 1, l->skin->name, l->skin->props[kind].name,
-		        p->mesh_name);
+		problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s%s are drawn "
+		        "without their %s", u, strrchr(l->image_folders[p->image], '\\') + 1, l->skin->name,
+		        kind_name(l, kind), kind < l->skin->nprops ? " props" : "", p->mesh_name);
 		free(u);
 	}
 	return p;
@@ -1587,7 +2565,7 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 			for (uint32_t t = 0; t < m->nr_triangles; t++) {
 				const struct pol_triangle *tr = &m->triangles[t];
 				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat, s->folder);
 				if (pp->skip)
 					continue;
 				uint32_t at[3];
@@ -1604,7 +2582,7 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 					const float *sp = m->vertices[tr->vert_index[v]].pos;
 					float de = sp[0] - ae[pl->kind], dn = -sp[2] - an[pl->kind];
 					turn(k, &de, &dn);
-					float pos[3] = { te + de, sp[1], -(tn + dn) };
+					float pos[3] = { te + de, sp[1] + l->ch[cell_at(pl->x, pl->z)][0], -(tn + dn) };
 					float ne = tr->normals[v][0], nn = -tr->normals[v][2];
 					turn(k, &ne, &nn);
 					float nrm[3] = { ne, tr->normals[v][1], -nn };
@@ -1629,6 +2607,95 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 		}
 	}
 	/* what the file keeps of the model: the materials are read now */
+	for (int i = 0; i < *nprims; i++)
+		(*prims)[i].mat = NULL;
+}
+
+/* Quarter turns counterclockwise, seen from above, from a piece rising toward a to one rising
+ * toward b. */
+static int rise_turns(char a, char b)
+{
+	static const char CCW[] = "ENWS";
+	return (int)((strchr(CCW, b) - CCW) - (strchr(CCW, a) - CCW) + 4) % 4;
+}
+
+/* The layout's stairs, copied from the skin's stairs' stock room's model: the copy nearest its place
+ * there, turned and moved onto each piece, lower for a piece rising less than its 4 m. A note when
+ * the model lacks it. */
+static void build_stairs(struct ctx *c, struct rq_layout *l, const struct pol *pol, struct prop_prim **prims,
+                         int *nprims)
+{
+	const struct skin *s = l->skin;
+	int src = find_copy(pol, s->stairs_mesh, s->stairs_e, s->stairs_n);
+	if (src < 0) {
+		problem(c, false, "props left out", "the game's %s has no mesh %s: the layout's %d stairs are left out (their "
+		        "walk mesh stays)", strrchr(s->stairs_folder, '\\') + 1, s->stairs_mesh, l->npieces);
+		return;
+	}
+	const struct pol_mesh *m = pol->meshes[src];
+	float lo[3], hi[3];
+	mesh_box(m, lo, hi);
+	/* the copy's foot: the middle of its low edge on the cells' lines, its height in whole metres */
+	float e0 = lo[0], e1 = hi[0], n0 = -hi[2], n1 = -lo[2], ae, an;
+	switch (s->stairs_rise) {
+	case 'E': ae = CELL * roundf(e0 / CELL); an = (n0 + n1) / 2; break;
+	case 'W': ae = CELL * roundf(e1 / CELL); an = (n0 + n1) / 2; break;
+	case 'N': ae = (e0 + e1) / 2; an = CELL * roundf(n0 / CELL); break;
+	default: ae = (e0 + e1) / 2; an = CELL * roundf(n1 / CELL); break;
+	}
+	float ay = roundf(lo[1]);
+	int kind = s->nprops;
+	for (int i = 0; i < l->npieces; i++) {
+		const struct stairs *p = &l->pieces[i];
+		float te, tn;
+		piece_point(p, 0, CELL, &te, &tn);
+		int k = rise_turns(s->stairs_rise, p->rise);
+		float sy = p->height / 4.0f;
+		for (uint32_t t = 0; t < m->nr_triangles; t++) {
+			const struct pol_triangle *tr = &m->triangles[t];
+			const struct pol_material *mat = triangle_material(pol, m, tr);
+			struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->stairs_folder);
+			if (pp->skip)
+				continue;
+			bool ok = true;
+			for (int v = 0; v < 3; v++) {
+				ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
+				      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
+				      (!pp->col || tr->color_index[v] < m->nr_colors) &&
+				      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
+			}
+			if (!ok)
+				continue;
+			uint32_t at[3];
+			for (int v = 0; v < 3; v++) {
+				const float *sp = m->vertices[tr->vert_index[v]].pos;
+				float de = sp[0] - ae, dn = -sp[2] - an;
+				turn(k, &de, &dn);
+				float pos[3] = { te + de, p->lo + (sp[1] - ay) * sy, -(tn + dn) };
+				/* a normal under the piece's height: its upward part grows as the piece is lower */
+				float ne = tr->normals[v][0], nu = tr->normals[v][1] / (sy > 0 ? sy : 1), nn = -tr->normals[v][2];
+				turn(k, &ne, &nn);
+				float len = sqrtf(ne * ne + nu * nu + nn * nn);
+				len = len > 0 ? len : 1;
+				float nrm[3] = { ne / len, nu / len, -nn / len };
+				float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
+				if (m->nr_uvs) {
+					uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
+					uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+				}
+				if (pp->luv)
+					memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
+				if (pp->col) {
+					for (int q = 0; q < 3; q++)
+						col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+				}
+				if (pp->alphas)
+					col[3] = m->alphas[tr->alpha_index[v]];
+				at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
+			}
+			geo_tri(&pp->g, at[0], at[1], at[2]);
+		}
+	}
 	for (int i = 0; i < *nprims; i++)
 		(*prims)[i].mat = NULL;
 }
@@ -1875,7 +2942,7 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 		const struct prop_prim *p = &pp[i];
 		cJSON *np = cJSON_CreateObject();
 		char nm[64], words[256];
-		snprintf(nm, sizeof nm, "%s.%d", l->skin->props[p->kind].name, i + 1);
+		snprintf(nm, sizeof nm, "%s.%d", kind_name(l, p->kind), i + 1);
 		cJSON_AddStringToObject(np, "name", nm);
 		cJSON_AddNumberToObject(np, "mesh", 2 + i);
 		ex = cJSON_AddObjectToObject(np, "extras");
@@ -2045,9 +3112,18 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 #define TORCH_LIFT 0.34f
 #define TORCH_REACH 4.0f
 
+/* A floor cell's light_arg dark: what darkens it, its sides by FACES' order (bits 0 to 3) and the
+ * cells across its corners, north-east, north-west, south-east, south-west (bits 4 to 7). */
+#define DARK_SIDE(f) (1 << face_index(f))
+#define DARK_NE 16
+#define DARK_NW 32
+#define DARK_SE 64
+#define DARK_SW 128
+
 struct light_arg {
 	struct light_map lm;
 	uint8_t floor[GRID * GRID];
+	uint8_t dark[GRID * GRID];
 	uint8_t wall[3], open[3];
 	float corner;
 	int ntorches;
@@ -2103,8 +3179,9 @@ static struct cg *make_light(void *arg)
 				continue;
 			}
 			float fx = east - CELL * cx;
-			bool W = arg_floor(a, cx - 1, cz), E = arg_floor(a, cx + 1, cz);
-			bool S = arg_floor(a, cx, cz - 1), Nn = arg_floor(a, cx, cz + 1);
+			uint8_t dk = a->dark[cx + GRID * cz];
+			bool W = !(dk & DARK_SIDE('W')), E = !(dk & DARK_SIDE('E'));
+			bool S = !(dk & DARK_SIDE('S')), Nn = !(dk & DARK_SIDE('N'));
 			float d[8];
 			int n = 0;
 			if (!W)
@@ -2115,13 +3192,13 @@ static struct cg *make_light(void *arg)
 				d[n++] = fz;
 			if (!Nn)
 				d[n++] = CELL - fz;
-			if (W && S && !arg_floor(a, cx - 1, cz - 1))
+			if (W && S && dk & DARK_SW)
 				d[n++] = sqrtf(fx * fx + fz * fz);
-			if (E && S && !arg_floor(a, cx + 1, cz - 1))
+			if (E && S && dk & DARK_SE)
 				d[n++] = sqrtf((CELL - fx) * (CELL - fx) + fz * fz);
-			if (W && Nn && !arg_floor(a, cx - 1, cz + 1))
+			if (W && Nn && dk & DARK_NW)
 				d[n++] = sqrtf(fx * fx + (CELL - fz) * (CELL - fz));
-			if (E && Nn && !arg_floor(a, cx + 1, cz + 1))
+			if (E && Nn && dk & DARK_NE)
 				d[n++] = sqrtf((CELL - fx) * (CELL - fx) + (CELL - fz) * (CELL - fz));
 			float o1 = 0, o2 = 0;
 			for (int i = 0; i < n; i++) {
@@ -2177,11 +3254,12 @@ static struct cg *make_picture(void *arg)
 	return a->game && a->game->picture ? a->game->picture(a->game->ctx, a->folder, a->name) : NULL;
 }
 
-static bool attach_picture(const struct rq_layout *l, struct rq_glb *glb, const char *image, const char *name)
+static bool attach_picture(const struct rq_layout *l, struct rq_glb *glb, const char *image, const char *folder,
+                           const char *name)
 {
 	struct picture_arg *pa = xcalloc(1, sizeof *pa + strlen(name) + 1);
 	pa->game = l->game;
-	snprintf(pa->folder, sizeof pa->folder, "%s", l->skin->folder);
+	snprintf(pa->folder, sizeof pa->folder, "%s", folder);
 	strcpy(pa->name, name);
 	if (!rq_glb_image_maker(glb, image, make_picture, pa, free)) {
 		free(pa);
@@ -2194,11 +3272,11 @@ bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
 {
 	if (!l || !glb)
 		return false;
-	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->picture))
+	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->folder, l->skin->picture))
 		return false;
 	for (int i = 0; i < l->nimages; i++) {
 		char *u = utf8_name(l->images[i]);
-		bool ok = attach_picture(l, glb, u, l->images[i]);
+		bool ok = attach_picture(l, glb, u, l->image_folders[i], l->images[i]);
 		free(u);
 		if (!ok)
 			return false;
@@ -2207,6 +3285,38 @@ bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
 	la->lm = l->light;
 	for (int i = 0; i < GRID * GRID; i++)
 		la->floor[i] = l->cells[i] != SOLID;
+	/* what darkens each floor cell's light: a solid cell beside it, or a higher floor its walk mesh
+	 * does not cross to (a ledge's foot); a cell across a corner so, unless the floor goes round it */
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			if (!is_floor(l, x, z))
+				continue;
+			float me = cell_high(l, i);
+			uint8_t d = 0;
+			for (int k = 0; k < 4; k++) {
+				char f = FACES[k];
+				int nx = x + (f == 'E') - (f == 'W'), nz = z + (f == 'N') - (f == 'S');
+				if (!is_floor(l, nx, nz) ||
+				    (!(l->open[i] & (1 << k)) && cell_high(l, cell_at(nx, nz)) > me + 1e-3f))
+					d |= (uint8_t)(1 << k);
+			}
+			static const int ddx[4] = { 1, -1, 1, -1 }, ddz[4] = { 1, 1, -1, -1 };   /* NE, NW, SE, SW */
+			for (int k = 0; k < 4; k++) {
+				int nx = x + ddx[k], nz = z + ddz[k];
+				bool dark = !is_floor(l, nx, nz);
+				if (!dark) {
+					/* the diagonal's sides toward this cell's two neighbours between them */
+					int nd = cell_at(nx, nz);
+					uint8_t toward = (uint8_t)((ddz[k] > 0 ? OPEN_S : OPEN_N) | (ddx[k] > 0 ? OPEN_W : OPEN_E));
+					dark = cell_high(l, nd) > me + 1e-3f && !(l->open[nd] & toward);
+				}
+				if (dark)
+					d |= (uint8_t)(16 << k);
+			}
+			la->dark[i] = d;
+		}
+	}
 	memcpy(la->wall, l->skin->light_wall, 3);
 	memcpy(la->open, l->skin->light_open, 3);
 	la->corner = l->skin->corner;
@@ -2326,8 +3436,8 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	l->light.n1 = CELL * 0.5f * (float)(l->z0 + l->z1 + 1) + l->light.side * 0.5f;
 
 	struct geo g = { 0 };
-	int nfloor, nwalls, ntop, nskirt;
-	build_geometry(l, &g, &nfloor, &nwalls, &ntop, &nskirt);
+	struct counts counts;
+	build_geometry(l, &g, &counts);
 	float *wpos;
 	uint32_t *widx;
 	int nwp, nwi;
@@ -2349,6 +3459,18 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 		} else {
 			problem(&c, false, "props left out", "the player's copy of the game has no %s: the layout's %d props of the "
 			        "%s skin's meshes are left out", strrchr(l->skin->folder, '\\') + 1, mesh_props, l->skin->name);
+		}
+	}
+	/* the stairs from the skin's stairs' stock room's model */
+	if (l->npieces) {
+		struct pol *pol = game && game->model ? game->model(game->ctx, l->skin->stairs_folder) : NULL;
+		if (pol) {
+			build_stairs(&c, l, pol, &prims, &nprims);
+			if (game->free_model)
+				game->free_model(game->ctx, pol);
+		} else {
+			problem(&c, false, "stairs left out", "the player's copy of the game has no %s: the layout's %d stairs are left "
+			        "out (their walk mesh stays)", strrchr(l->skin->stairs_folder, '\\') + 1, l->npieces);
 		}
 	}
 	/* the prims with triangles, in their order */
@@ -2374,9 +3496,19 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->folder = l->skin->folder;
 	info->picture = l->skin->picture;
 	info->floor = ncells;
-	info->walls = nwalls;
-	info->top = ntop;
-	info->skirt = nskirt;
+	info->walls = counts.walls;
+	info->top = counts.top;
+	info->skirt = counts.skirt;
+	info->ledges = counts.ledges;
+	info->steps = counts.steps;
+	info->stairs = l->npieces;
+	for (int i = 0; i < GRID * GRID; i++) {
+		if (l->cells[i] == SOLID)
+			continue;
+		info->raised += !l->ramp[i] && l->base[i] > 0;
+		info->ramps += l->ramp[i] && l->piece[i] < 0;
+		info->highest = fmaxf(info->highest, cell_high(l, i));
+	}
 	info->triangles = g.ni / 3;
 	info->points = g.n;
 	info->x0 = l->x0;
@@ -2415,9 +3547,13 @@ void rq_layout_free(struct rq_layout *l)
 	free(l->glb);
 	free(l->props);
 	free(l->torches);
-	for (int i = 0; i < l->nimages; i++)
+	free(l->pieces);
+	for (int i = 0; i < l->nimages; i++) {
 		free(l->images[i]);
+		free(l->image_folders[i]);
+	}
 	free(l->images);
+	free(l->image_folders);
 	free(l);
 }
 
@@ -2486,7 +3622,7 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 			}
 		}
 	}
-	/* the floor the start reaches, over cells side by side */
+	/* the floor the start reaches, over cells side by side whose floors meet (no ledge between) */
 	uint8_t *reached = xcalloc(GRID * GRID, 1);
 	bool start_on = m->has_start && is_floor(l, m->start.x, m->start.z);
 	if (start_on) {
@@ -2496,10 +3632,10 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 		queue[qt++] = m->start.x + GRID * m->start.z;
 		while (qh < qt) {
 			int i = queue[qh++], x = i % GRID, z = i / GRID;
-			static const int nx[4] = { 1, -1, 0, 0 }, nz[4] = { 0, 0, 1, -1 };
 			for (int k = 0; k < 4; k++) {
-				int x2 = x + nx[k], z2 = z + nz[k];
-				if (is_floor(l, x2, z2) && !reached[x2 + GRID * z2]) {
+				char f = FACES[k];
+				int x2 = x + (f == 'E') - (f == 'W'), z2 = z + (f == 'N') - (f == 'S');
+				if ((l->open[i] & (1 << k)) && is_floor(l, x2, z2) && !reached[x2 + GRID * z2]) {
 					reached[x2 + GRID * z2] = 1;
 					queue[qt++] = x2 + GRID * z2;
 				}
@@ -2523,9 +3659,14 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 			problem(&c, true, k->arrival ? "exits whose arrival is solid" : "markers on solid cells", "%s is on a solid "
 			        "cell: %s", what, k->arrival ? "the cell beside an exit toward the room must be floor"
 			                                     : "put it on a floor cell");
+		else if (l->ramp[k->x + GRID * k->z])
+			problem(&c, true, k->arrival ? "exits whose arrival is on a ramp" : "markers on ramps", "%s is on %s: %s", what,
+			        l->piece[k->x + GRID * k->z] >= 0 ? "stairs" : "a ramp", k->arrival
+			        ? "the cell beside an exit toward the room must be flat floor" : "put it on a flat floor cell");
 		else if (start_on && !reached[k->x + GRID * k->z])
 			problem(&c, true, k->arrival ? "exits whose arrival the start does not reach" : "markers the start does not "
-			        "reach", "%s cannot be reached from the start over the floor", what);
+			        "reach", "%s cannot be reached from the start over the floor%s", what, l->info.ledges
+			        ? " (a ledge between floors of two heights stops the party: a ramp joins them)" : "");
 	}
 	free(list);
 	if (!m->has_exit[0] && !m->has_exit[1] && !m->has_exit[2] && !m->has_exit[3])

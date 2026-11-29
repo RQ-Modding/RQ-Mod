@@ -52,6 +52,15 @@
  * from the face's middle, east on a north or south face, north on an east or west face, -2 to 2); a
  * tile prop (the Building's doors, shutters and graffiti) puts one of the skin's wall tiles on the
  * face, or on the face and the next one east or north. A torch lights a pool of floor round it.
+ *
+ * Heights: "levels" (optional) gives each floor cell its height, rows as "cells" has them: a digit
+ * 0 to 9 (metres; every floor cell at 0 without "levels") for a flat cell, or an arrow '^' 'v' '>'
+ * '<' (rising north, south, east, west) for a ramp, and '#' on each solid cell. A run of ramp cells rises from the flat cell before it to the flat
+ * cell after it, at most 2 m a cell, so floors of two heights side by side are a ledge the party
+ * does not cross, and a ramp joins them. The walls go from a cell's floor up to the top round it,
+ * 4 m over the highest floor it touches, and a ledge is a wall from the low floor to the high one.
+ * A skin's stairs (the Castle's, the tile "stairs") take a ramp of two cells by two that rises 4 m
+ * or less, the piece the game's rooms use with its walk between its balustrades.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -137,6 +146,12 @@ struct rq_layout_info {
 	int prop_triangles;
 	int torches;            /* the light map's pools */
 	int pictures;           /* the file's pictures, made at each load */
+	int raised;             /* flat floor cells over 0 m */
+	int ramps;              /* ramp cells, the stairs' apart */
+	int stairs;             /* pieces of the skin's stairs */
+	int ledges;             /* edges between floors of two heights the party does not cross */
+	int steps;              /* edges between tops of two heights */
+	float highest;          /* the highest floor (m) */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
 
@@ -153,12 +168,15 @@ struct rq_layout_skin {
 	const char *model;      /* the folder's model, "mapE_news01" (its .POL) */
 	int nfloors, nprops;
 	bool mesh_props;        /* some of its props are the model's meshes */
+	const char *stairs_folder;   /* its stairs' stock room, "Data\PolyData\Map\mapE_0c"; NULL for none */
+	const char *stairs_model;    /* the folder's model, "mapE_0c" */
 };
 bool rq_layout_skin(int i, struct rq_layout_skin *out);
 
 /* A skin's floor tile k (the first is the default, '.'): its name and how it lies, "one" (a square
  * a cell), "patches" (a nine-patch whose border goes round the cells of its character), "checker"
- * (two squares by turns), "mix" (squares mixed a cell at a time). */
+ * (two squares by turns), "mix" (squares mixed a cell at a time), "stairs" (the skin's stairs, a
+ * piece of two cells by two on a ramp). */
 struct rq_layout_tile_info {
 	const char *name;
 	const char *pattern;
