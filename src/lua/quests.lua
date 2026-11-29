@@ -1498,7 +1498,7 @@ end
 -- 200.
 local mod_rooms = { by_id = {} }
 do
-  local ROOM_FIELDS = { id = true, file = true, start = true, exits = true, spots = true, wide = true }
+  local ROOM_FIELDS = { id = true, file = true, layout = true, start = true, exits = true, spots = true, wide = true }
   local FACING = { N = 1, E = 2, S = 3, W = 4 }   -- mapd's and Ｒ８キャラ配置's
   local SPOTS_MAX, WIDE_MAX = 25, 5
   local room_by_id, room_by_no = mod_rooms.by_id, {}
@@ -1659,8 +1659,14 @@ do
     for k in pairs(def) do
       if not ROOM_FIELDS[k] then error(who .. ": no field " .. tostring(k), 2) end
     end
-    local file = def.file
-    if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 2) end
+    local file, layout = def.file, def.layout
+    if file ~= nil and layout ~= nil then error(who .. ": give file (a glTF file) or layout (a layout of cells), not both", 2) end
+    if file == nil and layout == nil then error(who .. ": give file (a glTF file) or layout (a layout of cells)", 2) end
+    if layout ~= nil then
+      if type(layout) ~= "string" or layout == "" then error(who .. ": layout must be a text", 2) end
+    elseif type(file) ~= "string" or file == "" then
+      error(who .. ": file must be a text", 2)
+    end
     local call, why = call_marks(def, who)
     if not call then error(why, 2) end
     local mod = mod_id()
@@ -1671,9 +1677,15 @@ do
     if other and other.id ~= id then
       error(string.format('%s: the ids "%s" (%s) and "%s" share a number; rename one', who, other.id, other.mod, id), 2)
     end
-    -- The file is read and checked now, and its markers with the call's against its walk mesh: a
-    -- refused one changes nothing.
-    local got, ferr = priv.model_file_stage(file, who, "room")
+    -- The file is read and checked now (a layout read and its room built in its skin), and its
+    -- markers with the call's against its walk mesh (a layout's against its cells): a refused one
+    -- changes nothing.
+    local got, ferr
+    if layout then
+      got, ferr = priv.model_layout_stage(layout, who)
+    else
+      got, ferr = priv.model_file_stage(file, who, "room")
+    end
     if not got then error(ferr, 2) end
     local marks = merge_marks(got.room or {}, call)
     local name, info = priv.model_file_room(no, who, marks)
@@ -1682,7 +1694,7 @@ do
       error(info or (who .. ": the room cannot be made"), 2)
     end
     local r = old or { id = id, no = no, mod = mod }
-    r.file, r.name, r.info = file, name, info
+    r.file, r.layout, r.skin, r.name, r.info = file, layout, got.skin, name, info
     r.start, r.exits, r.spots, r.wide, r.row = marks.start, marks.exits, marks.spots, marks.wide, room_row(marks)
     room_by_id[id], room_by_no[no] = r, r
     hook_rooms()
@@ -1699,7 +1711,7 @@ do
       for side, c in pairs(r.exits) do exits[side] = copy(c) end
       for i, c in ipairs(r.spots) do spots[i] = copy(c) end
       for i, c in ipairs(r.wide) do wide[i] = copy(c) end
-      out[#out + 1] = { id = r.id, mod = r.mod, no = r.no, file = r.file,
+      out[#out + 1] = { id = r.id, mod = r.mod, no = r.no, file = r.file, layout = r.layout, skin = r.skin,
         start = { x = r.start.x, z = r.start.z, facing = r.start.facing }, exits = exits, spots = spots, wide = wide,
         triangles = r.info.triangles, walk = r.info.walk, floor = r.info.floor }
     end

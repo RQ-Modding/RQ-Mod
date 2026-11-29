@@ -164,6 +164,16 @@ struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name);
  * (Rance Browser's --check-model and its 3D tab); opening a file reads only the pictures' headers. */
 int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report);
 
+/* A picture made when model.c loads it, in the place of an image's bytes: a room built from a layout
+ * (rq_layout.h) draws the game's own pictures, read from the player's copy, and a light map made
+ * from its cells, so the file holds no picture of its own. make gives a new 8-bit RGBA cg (NULL:
+ * drawn in its material's colour) at each load and at rq_glb_check_pictures; done (may be NULL)
+ * frees arg with the model, or when another maker takes the image. False when the file has no
+ * image of that name. */
+typedef struct cg *(*rq_glb_make_fn)(void *arg);
+bool rq_glb_image_maker(struct rq_glb *glb, const char *image, rq_glb_make_fn make, void *arg,
+                        void (*done)(void *arg));
+
 struct rq_glb_info {
 	int bones;          /* 0: a still model; an animations file: the game model's */
 	int moved;          /* an animations file: the game model's bones it names (the rest held) */

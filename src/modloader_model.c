@@ -6,7 +6,9 @@
  * "*g<number>\<name>". rq.dungeon.look's (lua/quests.lua) gives a look of the map's objects a row of
  * the game's object table, named so under the objects' folder (model_file_look); rq.dungeon.room's
  * (2.74.0) gives a room of the mod's own a row of the game's map table, named so under the rooms'
- * folder, its walk mesh the floor the party walks on (model_file_room). The 3D code
+ * folder, its walk mesh the floor the party walks on (model_file_room); its `layout` (2.75.0)
+ * builds the room from a layout of cells in one of RQ MOD's skins (3d/rq_layout.h,
+ * model_layout_stage) and reads what it built as a room's file. The 3D code
  * (3d/model.c) asks RE_mod_model for each model it loads and builds the one marked so from the file
  * (3d/rq_glb.h) in the place of the game's files. No game model has the mark, so a game model costs
  * one look for it.
@@ -32,13 +34,16 @@
 
 #include "system4.h"
 #include "system4/archive.h"
+#include "system4/cg.h"
 #include "system4/utfsjis.h"
 
 #include "3d/3d_internal.h"
 #include "3d/rq_glb.h"
+#include "3d/rq_layout.h"
 #include "3d/rq_textures.h"
 #include "modloader.h"
 #include "modloader_priv.h"
+#include "rq_pixels.h"
 
 #define MODEL0 100000u
 /* A room's numbers (rq.dungeon.room, 2.74.0): the map table's rows of the mods' rooms. */
@@ -50,8 +55,9 @@ struct file_model {
 	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999; a room's, 30000 to 49999 */
 	char *stem;           /* the folder's last part: "*g<no>\<stem>" */
 	char *file;           /* the path the mod gave, UTF-8 */
-	size_t bytes;         /* the bytes read: the file and the files a .gltf names */
+	size_t bytes;         /* the bytes read: the file and the files a .gltf names (a layout's: the room built) */
 	struct rq_glb *glb;
+	struct rq_layout *layout;   /* staged from a layout (model_layout_stage), until model_file_room */
 };
 static struct file_model *g_models;
 static int g_nmodels;
@@ -64,6 +70,7 @@ static void free_model(struct file_model *m)
 	free(m->stem);
 	free(m->file);
 	rq_glb_free(m->glb);
+	rq_layout_free(m->layout);
 	memset(m, 0, sizeof *m);
 }
 
@@ -362,6 +369,114 @@ static int l_model_file_stage(lua_State *L)
 		push_room_marks(L, rq_glb_room_marks(glb));
 		lua_setfield(L, -2, "room");
 	}
+	return 1;
+}
+
+/* ---- a room built from a layout (rq.dungeon.room's layout, 2.75.0) ---- */
+
+/* One of the game's pictures for a room built from a layout (rq_layout_attach): its file in
+ * ReignData.red, with a mod's picture or colours on it (rq.image.texture) as a model's load takes
+ * them, decoded when a model loads it, so nothing of it is kept between loads. */
+static struct cg *layout_game_picture(void *ctx, const char *folder, const char *name)
+{
+	struct archive *aar = rq_reign_archive();
+	struct archive_data *dfile;
+	struct cg *cg;
+
+	(void)ctx;
+	if (!aar || !(dfile = RE_get_aar_entry(aar, folder, name, "")))
+		return NULL;
+	cg = RE_mod_texture(dfile, folder, name, COLOR_MAP);
+	if (cg) {
+		struct cg_metrics game;
+		bool game_alpha = cg_get_metrics_data(dfile, &game) ? game.has_alpha : cg->metrics.has_alpha;
+		struct cg *game_cg = game_alpha && !cg->metrics.has_alpha ? cg_load_data(dfile) : NULL;
+		rq_pixels_game_alpha(cg, game_alpha, game_cg);
+		cg_free(game_cg);
+	} else {
+		cg = cg_load_data(dfile);
+	}
+	archive_free_data(dfile);
+	return cg;
+}
+
+/* model_layout_stage(file, who) -> what the room holds (model_file_stage's table with room: the
+ * layout's markers, and skin: the skin's name), or nil and the error's text. Reads a layout of cells
+ * (rq_layout.h), builds the room in its skin and reads what it built as a room's file
+ * (rq_glb_open_room), its pictures the skin's, read from the game's archive at each load, and a light
+ * map made from the cells. It waits for model_file_room as a file does, which checks the markers
+ * against the layout's cells in the layout's words. Every problem goes to the log, the first errors
+ * to the text. */
+static int l_model_layout_stage(lua_State *L)
+{
+	const char *rel = luaL_checkstring(L, 1);
+	const char *who = luaL_checkstring(L, 2);
+	struct rq_glb_report rep = { 0 };
+	struct rq_layout_info li;
+	struct rq_layout *layout;
+	struct rq_glb_info info;
+	struct rq_glb *glb;
+	struct archive *aar;
+	const uint8_t *built;
+	uint8_t *data;
+	size_t size = 0, built_size = 0;
+	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX];
+	int notes, r, more = 0;
+	uint64_t t0 = SDL_GetPerformanceCounter(), t_read, t_built;
+
+	free_model(&g_staged);
+	data = stage_read(L, rel, who, &size);
+	t_read = SDL_GetPerformanceCounter();
+	if (!data)
+		return 2;
+	layout = rq_layout_build(data, size, rel, &rep);
+	free(data);
+	t_built = SDL_GetPerformanceCounter();
+	r = stage_report(L, who, rel, &rep, !layout, &notes);
+	rq_glb_report_free(&rep);
+	if (!layout)
+		return r;
+	rq_layout_info(layout, &li);
+	built = rq_layout_glb(layout, &built_size);
+	glb = rq_glb_open_room(built, built_size, rel, NULL, NULL, &rep);
+	r = stage_report(L, who, rel, &rep, !glb, &more);
+	rq_glb_report_free(&rep);
+	if (!glb) {
+		rq_layout_free(layout);
+		return r;
+	}
+	notes += more;
+	if (!rq_layout_attach(layout, glb, layout_game_picture, NULL)) {
+		rq_glb_free(glb);
+		rq_layout_free(layout);
+		lua_pushnil(L);
+		lua_pushfstring(L, "%s: %s: the room built from the layout has no pictures to draw", who, rel);
+		return 2;
+	}
+	snprintf(path, sizeof path, "%s\\%s", li.folder, li.picture);
+	aar = rq_reign_archive();
+	if (!aar || !archive_exists_by_name(aar, path, NULL)) {
+		rq_log("model: %s: %s: note: the %s skin's picture (%s) is not in the game's ReignData.red: the room is "
+		       "drawn without it", who, rel, li.skin, path);
+		notes++;
+	}
+	rq_glb_info(glb, &info);
+	g_staged.glb = glb;
+	g_staged.layout = layout;
+	g_staged.file = xstrdup(rel);
+	g_staged.stem = file_stem(rel);
+	g_staged.bytes = built_size;
+	stage_times(t0, t_read - t0, ms, disk);
+	snprintf(build_ms, sizeof build_ms, "%.1f", (double)(t_built - t_read) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
+	       "cells, %d walls, a top of %d cells, %d triangles, %d points, a walk mesh of %d triangles, a light map of %d "
+	       "by %d, %d notes", who, rel, ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, info.triangles,
+	       li.points, info.walk_triangles, li.light_side, li.light_side, notes);
+	push_contents(L, glb, notes);
+	push_room_marks(L, rq_layout_marks(layout));
+	lua_setfield(L, -2, "room");
+	lua_pushstring(L, li.skin);
+	lua_setfield(L, -2, "skin");
 	return 1;
 }
 
@@ -691,7 +806,10 @@ static int l_room_floor(lua_State *L)
  * the rooms' folder: its walk mesh (the mesh the converter names "collision") is the floor the party
  * walks on, the collider of model_load. marks (model_file_stage's room table, with the call's in the
  * place of the file's) are checked against the walk mesh by the game's rules (rq_glb_room_check):
- * every problem to the log, the first errors to the text. The room's older file is let go. */
+ * every problem to the log, the first errors to the text. A room built from a layout
+ * (model_layout_stage) has them checked against the layout's cells first, in its words
+ * (rq_layout_check_marks), the walk mesh's check then giving only an error the cells' missed. The
+ * room's older file is let go. */
 static int l_model_file_room(lua_State *L)
 {
 	unsigned no = (unsigned)luaL_checkinteger(L, 1);
@@ -700,7 +818,7 @@ static int l_model_file_room(lua_State *L)
 	struct rq_glb_marks marks;
 	struct rq_glb_report rep = { 0 };
 	char name[RQ_PATH_MAX], ms[32], unused[32];
-	int floor = 0, reached = 0, errors, notes, r, i;
+	int floor = 0, reached = 0, errors = 0, notes = 0, more = 0, r, i;
 	uint64_t t0;
 
 	luaL_checktype(L, 3, LUA_TTABLE);
@@ -713,14 +831,38 @@ static int l_model_file_room(lua_State *L)
 	}
 	read_room_marks(L, 3, &marks);
 	t0 = SDL_GetPerformanceCounter();
+	if (g_staged.layout) {
+		errors = rq_layout_check_marks(g_staged.layout, &marks, &rep);
+		r = stage_report(L, who, g_staged.file, &rep, errors > 0, &notes);
+		rq_glb_report_free(&rep);
+		if (errors) {
+			free(marks.spots);
+			free(marks.wide);
+			return r;
+		}
+	}
 	errors = rq_glb_room_check(g_staged.glb, &marks, &rep, &floor, &reached);
 	stage_times(t0, 0, ms, unused);
 	free(marks.spots);
 	free(marks.wide);
-	r = stage_report(L, who, g_staged.file, &rep, errors > 0, &notes);
+	if (g_staged.layout) {
+		/* the layout's check gave its notes in the layout's words */
+		int k = 0;
+		for (int j = 0; j < rep.nproblems; j++) {
+			if (rep.problems[j].error)
+				rep.problems[k++] = rep.problems[j];
+			else
+				free(rep.problems[j].text);
+		}
+		rep.nproblems = k;
+	}
+	r = stage_report(L, who, g_staged.file, &rep, errors > 0, &more);
 	rq_glb_report_free(&rep);
+	notes += more;
 	if (errors)
 		return r;
+	rq_layout_free(g_staged.layout);
+	g_staged.layout = NULL;
 	rq_glb_info(g_staged.glb, &info);
 	snprintf(name, sizeof name, "*g%u\\%s", no, g_staged.stem);
 	rq_log("model: %s: %s is room %u, checked in %s ms: %d meshes, %d triangles, a walk mesh of %d triangles and %d "
@@ -985,6 +1127,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_look");
 	lua_pushcfunction(L, l_model_file_room);
 	lua_setfield(L, priv, "model_file_room");
+	lua_pushcfunction(L, l_model_layout_stage);
+	lua_setfield(L, priv, "model_layout_stage");
 	lua_pushcfunction(L, l_room_floor);
 	lua_setfield(L, priv, "room_floor");
 	lua_pushcfunction(L, l_model_file_unstage);

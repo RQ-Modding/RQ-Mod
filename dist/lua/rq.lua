@@ -763,18 +763,19 @@ function dungeon.look(def) end
 ---@field z integer The row, 0 (south) to 49 (north).
 ---@field facing? "N"|"E"|"S"|"W" The way the party faces. Default: "S", as in most of the game's rooms.
 
----What `rq.dungeon.room` takes. The start, the exits, the spots and the wide spots are the file's
----empties unless the call gives them.
+---What `rq.dungeon.room` takes: an id and a `file` or a `layout`. The start, the exits, the spots and
+---the wide spots are the file's empties (a layout's own markers) unless the call gives them.
 ---@class rq.RoomDef
 ---@field id string The room's id, 1 to 64 bytes, such as "mymod:crypt": the `room` of a quest map's area (`rq.QuestArea`).
----@field file string A 3D model of the mod's own with a walk mesh: a glTF 2.0 file inside the mod's folder, such as "rooms/crypt.glb" (a `.glb`, or a `.gltf` with the files it names beside it), read as `rq.monster.model`'s `file` is. Its walk mesh, the floor the party walks on and never drawn, is the mesh named `walk` (its object's or its mesh's name, in any case, with or without Blender's ".001"), one named `collision`, or one whose object has the custom property `rq_walk_mesh` set to 1, as Rance Browser's export of a game room has it; several such meshes are joined into one. Its empties (Blender's Add > Empty) named so are its markers, each on the cell under it: `start`, or `start.N`, `start.E`, `start.S` or `start.W` for the way the party faces; `exit.N`, `exit.S`, `exit.E` and `exit.W`; and the spots and wide spots, empties whose names begin with `spot` and `wide`, in the order of their names. The other meshes are the room as it is drawn, with no outline unless their object's custom property `rq_edge` gives one, as in the game's rooms; its animations are left out.
+---@field layout? string A layout of cells: a JSON file inside the mod's folder, such as "rooms/crypt.json", of at most 1 MB, which RQ MOD builds into a room in one of its skins as the game builds its stock rooms, each of them a layout of cells dressed in a tileset. Its keys: `skin`, the skin's name (`"castle"`, the Castle's tileset, `rq.ids.map_kind.CASTLE`); `cells`, the rows from north to south, one character a cell: `#` solid, `.` floor, or a character `tiles` gives, every row of one length, at most 50 rows of 50; `at`, the cell `[x, z]` of the first row's first character (default: the rows in the middle of the grid); `tiles`, a character for each floor tile other than the skin's first: `{ "c": "carpet" }`, the Castle's tiles being `"stone"` (`.`), `"slabs"`, `"bricks"`, `"inlay"` and `"carpet"`; and the markers `start`, `exits`, `spots` and `wide`, cells of the grid as the call's (`[x, z]` or `{ "x": x, "z": z }`, the start's `facing` as `[x, z, "N"]` or `"facing": "N"`, "S" by default; `exits` as `{ "N": [x, z] }`), the call's taking their place as for a file's empties; `$schema` is allowed. The Castle's carpet is drawn in patches with a border: the carpet's cells of one character side by side are one patch, so two patches that touch take two characters (`"c"` and `"r"` both `"carpet"`). The room: the floor at 0 m with its tiles, a wall 4 m high on each edge between a floor cell and a solid one, a top at 4 m over the solid cells of the room's square (the game's 30 by 30 cells in the middle of the grid, x and z 10 to 39, grown to 3 cells round a floor that goes past it) and a skirt round it, the floor's light darker at the walls' feet and in the corners (a light map made from the cells), and a walk mesh of two triangles a floor cell, so a cell of the layout is a cell of `rq.dungeon.grid`. The skin's pictures are the game's own, read from the player's copy of the game when an area loads the room, so the mod ships its layout alone; a mod's picture or colours on that texture (`rq.image.texture` on `Data\PolyData\Map\mapE_news01\mapE_base.png` for the Castle) show on it as on the game's rooms. Since 2.75.0.
+---@field file? string A 3D model of the mod's own with a walk mesh: a glTF 2.0 file inside the mod's folder, such as "rooms/crypt.glb" (a `.glb`, or a `.gltf` with the files it names beside it), read as `rq.monster.model`'s `file` is. Its walk mesh, the floor the party walks on and never drawn, is the mesh named `walk` (its object's or its mesh's name, in any case, with or without Blender's ".001"), one named `collision`, or one whose object has the custom property `rq_walk_mesh` set to 1, as Rance Browser's export of a game room has it; several such meshes are joined into one. Its empties (Blender's Add > Empty) named so are its markers, each on the cell under it: `start`, or `start.N`, `start.E`, `start.S` or `start.W` for the way the party faces; `exit.N`, `exit.S`, `exit.E` and `exit.W`; and the spots and wide spots, empties whose names begin with `spot` and `wide`, in the order of their names. The other meshes are the room as it is drawn, with no outline unless their object's custom property `rq_edge` gives one, as in the game's rooms; its animations are left out.
 ---@field start? rq.RoomStart The cell the party starts on when it enters the area other than through an exit: the quest's first area. Default: the file's empty `start`.
 ---@field exits? table<"N"|"S"|"E"|"W", rq.RoomCell|false> The exits' cells by side, where the game places the warp of each exit an area on the room has, each side in the place of the file's empty for it (false: no exit on that side). The party coming in through an exit starts on the cell beside its warp toward the room's middle (south of the N warp, north of the S, west of the E, east of the W), so that cell must be floor too. An area on the room may have only these exits. Default: the file's empties.
 ---@field spots? rq.RoomCell[] The spots, up to 25, in the place of the file's: the cells the game places an area's counted objects on (its enemies, chests, traps and achievements) and its objects of `spot = "any"`, in an order it draws at each first entry. Default: the file's empties.
 ---@field wide? rq.RoomCell[] The wide spots, up to 5, in the place of the file's: cells in an open part of the room, for the objects of `spot = "wide"` (a boss, a treasure). Default: the file's empties.
 
----Makes a room of the mod's own for its quests' maps: a 3D model of the mod's file, walked on as the
----game's rooms are.
+---Makes a room of the mod's own for its quests' maps: a 3D model of the mod's file, or a layout of
+---cells built in one of RQ MOD's skins, walked on as the game's rooms are.
 ---
 ---The file is read and checked when this is called, as `rq.monster.model`'s `file` is: its problems
 ---are worded for its maker, the error names the first ones and `logs\rqmod.log` lists every one with
@@ -794,9 +795,16 @@ function dungeon.look(def) end
 ---rules: each marker and each exit's arrival cell on the floor and reached from the start across the
 ---walk mesh's edges, one marker a cell.
 ---
+---A `layout` is read and its room built when this is called, in a few milliseconds, its problems given
+---as a file's are with their row, column and cell in the layout's terms, and its markers (its own or
+---the call's) checked against its cells: each on a floor cell and reached from the start over floor
+---cells side by side, and the cell an exit's arrival takes too. The room is built again from the kept
+---result at each area load, its skin's picture read from the game's archive then, so it costs what a
+---game room of its size costs.
+---
 ---Call it at the mod's top level, before a quest whose map uses it is defined (`rq.quests.define`
 ---checks an area's `room`). The mod that made an id may call again, which changes the room (its file
----and its cells) from the next area loaded on it.
+---or its layout, and its cells) from the next area loaded on it.
 ---
 ---A save keeps the number of the room each area of a quest was drawn on, as the game keeps its own.
 ---When no mod makes that room any more (its mod removed, or its id renamed), the area is loaded anew
@@ -821,15 +829,29 @@ function dungeon.look(def) end
 ---party cannot reach from the start; an exit whose arrival cell is not floor or not reached; and two
 ---markers on one cell. The log's notes: the walk mesh's triangles of no area, a room with no exit,
 ---floor the start does not reach, more than 50,000 triangles drawn (the game's largest room draws
----28,268), an empty named almost as a marker, a mesh named as one. A call that raises an error changes
----nothing.
+---28,268), an empty named almost as a marker, a mesh named as one. It raises an error too for both
+---`file` and `layout`, or neither, and a `layout` that is not a text, outside the mod's folder, missing
+---or larger than 1 MB, or that RQ MOD cannot build (with the layout's problems): not JSON (with the line
+---and column where it breaks), a key a layout does not have or one given twice, no skin or one RQ MOD
+---does not have, a tile the skin does not have, no cells, rows of different lengths or more than 50, a
+---character that is no cell, cells past the grid at `at`, no floor cell, a marker that is not a cell of
+---the grid; and its markers against its cells: no start, a marker on a solid cell or that the start
+---does not reach, an exit whose arrival cell is solid or not reached, two markers on one cell, more
+---than 25 spots or 5 wide spots. A layout's notes: no exit, floor the start does not reach. A call that
+---raises an error changes nothing.
 ---
 ---Since: 2.74.0
+---Changed: 2.75.0 `layout`: a room built from a layout of cells in one of RQ MOD's skins.
 ---
 ---```lua
 ----- A room made in Blender: its walk mesh named walk, its empties start.N, exit.N, exit.S, spot.001
 ----- to spot.010 and wide.001.
 ---rq.dungeon.room({ id = "mymod:crypt", file = "rooms/crypt.glb" })
+----- A room from a layout of cells in the Castle's skin: rooms/gallery.json holds
+----- { "skin": "castle", "cells": ["###..###", "#......#", "#.cccc.#", "#......#", "###..###"],
+-----   "at": [21, 27], "tiles": { "c": "carpet" }, "start": [24, 25, "S"],
+-----   "exits": { "N": [24, 27], "S": [24, 23] }, "spots": [[22, 26], [27, 24]], "wide": [[26, 25]] }
+---rq.dungeon.room({ id = "mymod:gallery", layout = "rooms/gallery.json" })
 ----- The game's room mapA_news01, exported by Rance Browser into the mod's folder, with its cells.
 ---rq.dungeon.room({ id = "mymod:hall", file = "rooms/hall.glb",
 ---  start = { x = 26, z = 25, facing = "S" },
@@ -845,7 +867,7 @@ function dungeon.look(def) end
 ---    } } } },
 ---})
 ---```
----@param def rq.RoomDef The room's id, its file and its cells.
+---@param def rq.RoomDef The room's id, its file or its layout, and its cells.
 ---@return integer number The room's number in the game's map table, 30500 to 49999.
 ---@see rq.dungeon.rooms
 ---@see rq.quests.define
@@ -856,7 +878,9 @@ function dungeon.room(def) end
 ---@field id string The room's id.
 ---@field mod string The id of the mod that made it.
 ---@field no integer Its number in the game's map table.
----@field file string The file, as the mod gave it.
+---@field file? string The file, as the mod gave it; nil for a room built from a layout.
+---@field layout? string The layout, as the mod gave it; nil for a room of a file. Since 2.75.0.
+---@field skin? string The layout's skin, such as "castle"; nil for a room of a file. Since 2.75.0.
 ---@field start rq.RoomStart The start, with its `facing`.
 ---@field exits table<"N"|"S"|"E"|"W", rq.RoomCell> The exits' cells, by side.
 ---@field spots rq.RoomCell[] The spots.
@@ -868,6 +892,7 @@ function dungeon.room(def) end
 ---Lists the rooms the mods made (`rq.dungeon.room`).
 ---
 ---Since: 2.74.0
+---Changed: 2.75.0 A room built from a layout has `layout` and `skin`, and no `file`.
 ---@return rq.RoomInfo[] rooms Copies, sorted by id.
 function dungeon.rooms() end
 
@@ -11076,7 +11101,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.74.0"
+rq.version = "2.75.0"
 
 rq.units = units
 rq.items = items

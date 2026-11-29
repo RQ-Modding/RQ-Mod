@@ -89,6 +89,10 @@ struct glb_image {
 	int w, h;
 	bool jpeg;
 	bool checked, ok;
+	/* a picture made at each load in the place of the bytes (rq_glb_image_maker) */
+	rq_glb_make_fn make;
+	void *make_arg;
+	void (*make_done)(void *arg);
 };
 
 struct glb_picture {
@@ -3839,8 +3843,11 @@ void rq_glb_free(struct rq_glb *glb)
 		mot_free(glb->anims[i].mot);
 	}
 	free(glb->anims);
-	for (int i = 0; i < glb->nimages; i++)
+	for (int i = 0; i < glb->nimages; i++) {
 		free(glb->images[i].owned);
+		if (glb->images[i].make_done)
+			glb->images[i].make_done(glb->images[i].make_arg);
+	}
 	free(glb->images);
 	free(glb->pics);
 	if (glb->data)
@@ -4115,7 +4122,9 @@ struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name)
 	if (p->image >= 0 && p->image < glb->nimages && glb->images[p->image].ok) {
 		const struct glb_image *im = &glb->images[p->image];
 		char why[200] = "";
-		if (im->jpeg)
+		if (im->make)
+			cg = im->make(im->make_arg);
+		else if (im->jpeg)
 			cg = cg_load_buffer((uint8_t *)im->data, im->size);
 		else
 			cg = rq_pixels_png(im->data, im->size, RQ_PIXELS_TEXTURE_SIDE, why, sizeof why);
@@ -4183,7 +4192,8 @@ int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report
 		if (!used || !im->ok)
 			continue;
 		char why[200] = "";
-		struct cg *cg = im->jpeg ? cg_load_buffer((uint8_t *)im->data, im->size)
+		struct cg *cg = im->make ? im->make(im->make_arg)
+		              : im->jpeg ? cg_load_buffer((uint8_t *)im->data, im->size)
 		                         : rq_pixels_png(im->data, im->size, RQ_PIXELS_TEXTURE_SIDE, why, sizeof why);
 		bool ok = cg && cg->pixels && cg->metrics.w > 0 && cg->metrics.h > 0;
 		if (cg)
@@ -4199,6 +4209,23 @@ int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report
 	report_rest(&b);
 	free(b.kinds);
 	return bad;
+}
+
+bool rq_glb_image_maker(struct rq_glb *glb, const char *image, rq_glb_make_fn make, void *arg, void (*done)(void *arg))
+{
+	for (int i = 0; glb && image && i < glb->nimages && (cgltf_size)i < glb->data->images_count; i++) {
+		const char *in = glb->data->images[i].name;
+		if (!in || strcmp(in, image))
+			continue;
+		struct glb_image *im = &glb->images[i];
+		if (im->make_done)
+			im->make_done(im->make_arg);
+		im->make = make;
+		im->make_arg = arg;
+		im->make_done = done;
+		return true;
+	}
+	return false;
 }
 
 void rq_glb_info(const struct rq_glb *glb, struct rq_glb_info *out)

@@ -1,0 +1,117 @@
+/* Copyright (C) 2026 Rance Quest modding fork
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://gnu.org/licenses/>.
+ */
+
+/*
+ * rq_layout: a room built from a layout, a JSON file of cells (rq.dungeon.room's `layout`), in one
+ * of RQ MOD's skins, as the game builds its stock rooms: each of them is a layout of cells dressed
+ * in a tileset (the same cells in every tileset). The floor cells get the floor at 0 m with their
+ * tiles of the skin's picture, a wall 4 m high on each edge between floor and solid, a top at 4 m
+ * over the solid cells round them and a skirt round the room's square, with the floor's light (a
+ * light map made from the cells, dark at the walls' feet), and a walk mesh over the floor cells.
+ *
+ * The builder writes the room as a glTF file in memory, which rq_glb_open_room reads and checks as
+ * any room's file (rq_glb.h), so everything after it is a room's: its markers, its row of the map
+ * table, its walk mesh. The file holds no picture of its own: rq_layout_attach gives its two
+ * pictures makers, the skin's picture read from the player's copy of the game when a model loads
+ * it, and the light map made from the cells. A mod's folder holds the layout alone.
+ *
+ * The layout:
+ *
+ *   {
+ *     "skin": "castle",
+ *     "at": [13, 36],                     the cell of the first row's first character (optional)
+ *     "cells": [ "##..##", "#....#" ],    rows from north to south: '#' solid, '.' floor,
+ *     "tiles": { "c": "carpet" },         or a character tiles gives a floor tile of the skin
+ *     "start": { "x": 15, "z": 35, "facing": "N" },
+ *     "exits": { "N": [15, 36] },
+ *     "spots": [[14, 35]], "wide": [[16, 35]]
+ *   }
+ *
+ * Cells as rq.dungeon.grid counts them (x 0 west to 49 east, z 0 south to 49 north). Without "at"
+ * the rows are in the middle of the grid. A tile drawn in patches (the Castle's carpet, a border
+ * round its middle) joins the cells of one character side by side: two patches that touch take two
+ * characters ("c" and "r" both the carpet). The markers are cells of the grid, as rq.dungeon.room's.
+ */
+
+#ifndef RQ_LAYOUT_H
+#define RQ_LAYOUT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "rq_glb.h"
+
+struct cg;
+
+/* The largest layout file, in bytes. */
+#define RQ_LAYOUT_MAX_FILE (1024u * 1024)
+
+struct rq_layout;
+
+/*
+ * Reads a layout: `json` (copied) of `size` bytes, `name` its path from the mod's folder (for the
+ * messages, which give a place in the layout and no file name). The report (may be NULL) gets every
+ * problem (rq_glb_report_free frees it). NULL when the layout has an error: not JSON, a key it does
+ * not know, a skin RQ MOD does not have, rows of different lengths, a character that is no cell, a
+ * block off the grid, no floor cell, a marker that is not a cell of the grid.
+ */
+struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, struct rq_glb_report *report);
+void rq_layout_free(struct rq_layout *l);
+
+/* The room as a glTF file (a .glb) for rq_glb_open_room, owned by the layout. */
+const uint8_t *rq_layout_glb(const struct rq_layout *l, size_t *size);
+
+/* The layout's own markers, named "the layout's start", "the layout's exits.N", "the layout's
+ * spots[2]"...: a room's markers as rq_glb_room_check takes them. */
+const struct rq_glb_marks *rq_layout_marks(const struct rq_layout *l);
+
+/*
+ * Checks a room's markers (the layout's, or a call's in their place) against the layout's cells, by
+ * the game's rules in the layout's words: a start; one marker a cell; each on a floor cell and
+ * reached from the start over floor cells side by side, and the cell an exit's arrival takes (the
+ * cell beside it toward the room) too; at most RQ_GLB_ROOM_SPOTS spots and RQ_GLB_ROOM_WIDE wide
+ * spots. Notes: no exit, floor the start does not reach. The number of errors.
+ */
+int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *marks, struct rq_glb_report *report);
+
+/* Reads one of the game's pictures, a folder and a name in its archive ("Data\PolyData\Map\
+ * mapE_news01", "mapE_base.png"), as a model's load reads it: a new 8-bit RGBA cg, or NULL. */
+typedef struct cg *(*rq_layout_game_fn)(void *ctx, const char *folder, const char *name);
+
+/* Gives the room's file (glb, from rq_layout_glb) its pictures' makers: the skin's picture read by
+ * game(ctx, ...) at each load (ctx must outlive glb), and the light map made from the cells. The
+ * makers keep what they need; the layout may be freed after. False when glb is not the layout's. */
+bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb, rq_layout_game_fn game, void *ctx);
+
+struct rq_layout_info {
+	const char *skin;       /* its name, "castle" */
+	int kind;               /* the game's map kind (tileset) whose pictures it takes */
+	const char *folder;     /* the skin's picture: its folder and name in the game's archive */
+	const char *picture;
+	int floor;              /* floor cells */
+	int walls, top, skirt;  /* quads */
+	int triangles, points;  /* the drawn mesh's */
+	int x0, z0, x1, z1;     /* the room's square: the cells the top and the skirt cover */
+	int light_side;         /* the light map's side, in pixels */
+	int floor_tiles;        /* the floor tiles the cells use, the skin's default among them */
+};
+void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
+
+/* The skins RQ MOD builds, by name ("castle"); NULL past the last. */
+const char *rq_layout_skin_name(int i);
+
+#endif /* RQ_LAYOUT_H */
