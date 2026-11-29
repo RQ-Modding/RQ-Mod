@@ -450,9 +450,10 @@ static const struct rq_layout_game LAYOUT_GAME = {
 };
 
 /* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
- * picture, model, installed, floors = { { name, pattern } }, props = { { name, type ("mesh" or
- * "tile"), width, faces, light } } }, installed whether the player's ReignData.red has the skin's
- * picture and, when some of its props are meshes, its stock room's model. */
+ * picture, model, installed, rough, floors = { { name, pattern } }, props = { { name, type ("mesh",
+ * "standing" or "tile"), scattered, width, faces, light } } }, installed whether the player's
+ * ReignData.red has the skin's picture and, when some of its props are meshes, its stock room's
+ * model. */
 static int l_layout_skins(lua_State *L)
 {
 	struct archive *aar = rq_reign_archive();
@@ -484,6 +485,8 @@ static int l_layout_skins(lua_State *L)
 		}
 		lua_pushboolean(L, installed);
 		lua_setfield(L, -2, "installed");
+		lua_pushboolean(L, s.rough);
+		lua_setfield(L, -2, "rough");
 		lua_createtable(L, s.nfloors, 0);
 		for (k = 0; k < s.nfloors; k++) {
 			struct rq_layout_tile_info t;
@@ -500,11 +503,13 @@ static int l_layout_skins(lua_State *L)
 		for (k = 0; k < s.nprops; k++) {
 			struct rq_layout_prop_info p;
 			rq_layout_skin_prop(i, k, &p);
-			lua_createtable(L, 0, 5);
+			lua_createtable(L, 0, 6);
 			lua_pushstring(L, p.name);
 			lua_setfield(L, -2, "name");
-			lua_pushstring(L, p.mesh ? "mesh" : "tile");
+			lua_pushstring(L, p.free ? "standing" : p.mesh ? "mesh" : "tile");
 			lua_setfield(L, -2, "type");
+			lua_pushboolean(L, p.scattered);
+			lua_setfield(L, -2, "scattered");
 			lua_pushnumber(L, (lua_Number)lroundf(p.width * 100) / 100);
 			lua_setfield(L, -2, "width");
 			lua_pushinteger(L, p.faces);
@@ -591,6 +596,8 @@ static int l_model_layout_stage(lua_State *L)
 	if (li.raised || li.ramps || li.stairs)
 		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
 		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
+	else if (li.rough)
+		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing", li.scattered, li.standing);
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
 	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes%s", who,

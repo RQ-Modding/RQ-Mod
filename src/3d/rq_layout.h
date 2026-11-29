@@ -36,6 +36,7 @@
  *     "cells": [ "##..##", "#....#" ],    rows from north to south: '#' solid, '.' floor,
  *     "tiles": { "c": "carpet" },         or a character tiles gives a floor tile of the skin
  *     "props": [ { "kind": "torch", "at": [15, 36], "face": "N", "shift": 1.5 } ],
+ *     "scatter": false,                   no props scattered by the skin (true without it)
  *     "start": { "x": 15, "z": 35, "facing": "N" },
  *     "exits": { "N": [15, 36] },
  *     "spots": [[14, 35]], "wide": [[16, 35]]
@@ -61,6 +62,13 @@
  * 4 m over the highest floor it touches, and a ledge is a wall from the low floor to the high one.
  * A skin's stairs (the Castle's, the tile "stairs") take a ramp of two cells by two that rises 4 m
  * or less, the piece the game's rooms use with its walk between its balustrades.
+ *
+ * A natural skin (the Cave's) has rough walls, as the game's natural rooms: two tiers from the floor
+ * to the top, leaning back into the solid, each corner of the floor's outline moved by its own
+ * amount (a hash of its place), so its floor is all at 0 m; its walk mesh lies on those corners, the
+ * walls' feet, as the game's caves have it. It scatters its prop (the Cave's rocks)
+ * over the floor cells, none on a marker's cell or beside an exit, unless "scatter" is false; a
+ * free prop of the layout's ({ "kind": "rock", "at": [x, z] }) stands in its cell's middle.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -152,6 +160,9 @@ struct rq_layout_info {
 	int ledges;             /* edges between floors of two heights the party does not cross */
 	int steps;              /* edges between tops of two heights */
 	float highest;          /* the highest floor (m) */
+	bool rough;             /* its walls rough (a natural skin's) */
+	int scattered;          /* the skin's props scattered over the floor */
+	int standing;           /* the layout's free props, standing in their cells */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
 
@@ -168,6 +179,7 @@ struct rq_layout_skin {
 	const char *model;      /* the folder's model, "mapE_news01" (its .POL) */
 	int nfloors, nprops;
 	bool mesh_props;        /* some of its props are the model's meshes */
+	bool rough;             /* its walls rough, its floor all at 0 m (a natural skin) */
 	const char *stairs_folder;   /* its stairs' stock room, "Data\PolyData\Map\mapE_0c"; NULL for none */
 	const char *stairs_model;    /* the folder's model, "mapE_0c" */
 };
@@ -176,21 +188,26 @@ bool rq_layout_skin(int i, struct rq_layout_skin *out);
 /* A skin's floor tile k (the first is the default, '.'): its name and how it lies, "one" (a square
  * a cell), "patches" (a nine-patch whose border goes round the cells of its character), "checker"
  * (two squares by turns), "mix" (squares mixed a cell at a time), "stairs" (the skin's stairs, a
- * piece of two cells by two on a ramp). */
+ * piece of two cells by two on a ramp), "large" (a picture of two squares by two over two cells by
+ * two, again and again), "mix-large" (squares mixed a cell at a time, a large picture over two cells
+ * by two here and there). */
 struct rq_layout_tile_info {
 	const char *name;
 	const char *pattern;
 };
 bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out);
 
-/* A skin's prop k: its name, a mesh or a wall's tile, its width along the wall (m), the faces a
- * tile prop takes (1 or 2), whether it lights the floor. */
+/* A skin's prop k: its name, a mesh against a wall, a mesh standing free in a cell or a wall's tile,
+ * its width (along the wall; a free one's across, at its largest), the faces a wall's prop takes (1
+ * or 2; 0 for a free one), whether it lights the floor, whether the skin scatters it. */
 struct rq_layout_prop_info {
 	const char *name;
 	bool mesh;
+	bool free;
 	float width;
 	int faces;
 	bool light;
+	bool scattered;
 };
 bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out);
 
