@@ -450,8 +450,8 @@ static const struct rq_layout_game LAYOUT_GAME = {
 };
 
 /* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
- * picture, model, installed, rough, floors = { { name, pattern } }, props = { { name, type ("mesh",
- * "standing" or "tile"), scattered, width, faces, light } } }, installed whether the player's
+ * picture, model, installed, rough, water, sky, floors = { { name, pattern } }, props = { { name, type
+ * ("mesh", "standing" or "tile"), scattered, width, faces, light } } }, installed whether the player's
  * ReignData.red has the skin's picture and, when some of its props are meshes, its stock room's
  * model. */
 static int l_layout_skins(lua_State *L)
@@ -487,6 +487,10 @@ static int l_layout_skins(lua_State *L)
 		lua_setfield(L, -2, "installed");
 		lua_pushboolean(L, s.rough);
 		lua_setfield(L, -2, "rough");
+		lua_pushboolean(L, s.water);
+		lua_setfield(L, -2, "water");
+		lua_pushboolean(L, s.sky);
+		lua_setfield(L, -2, "sky");
 		lua_createtable(L, s.nfloors, 0);
 		for (k = 0; k < s.nfloors; k++) {
 			struct rq_layout_tile_info t;
@@ -524,17 +528,22 @@ static int l_layout_skins(lua_State *L)
 	return 1;
 }
 
-/* model_layout_stage(file, who) -> what the room holds (model_file_stage's table with room: the
- * layout's markers, and skin: the skin's name), or nil and the error's text. Reads a layout of cells
- * (rq_layout.h), builds the room in its skin and reads what it built as a room's file
+static void read_room_marks(lua_State *L, int idx, struct rq_glb_marks *m);
+
+/* model_layout_stage(file, who[, call]) -> what the room holds (model_file_stage's table with room:
+ * the layout's markers, and skin: the skin's name), or nil and the error's text. Reads a layout of
+ * cells (rq_layout.h), builds the room in its skin and reads what it built as a room's file
  * (rq_glb_open_room), its pictures the skin's, read from the game's archive at each load, and a light
- * map made from the cells. It waits for model_file_room as a file does, which checks the markers
- * against the layout's cells in the layout's words. Every problem goes to the log, the first errors
- * to the text. */
+ * map made from the cells. call (the call's markers, as model_file_room takes them; an exit false is
+ * none) keeps the props a natural skin scatters off its cells too. It waits for model_file_room as a
+ * file does, which checks the markers against the layout's cells in the layout's words. Every problem
+ * goes to the log, the first errors to the text. */
 static int l_model_layout_stage(lua_State *L)
 {
 	const char *rel = luaL_checkstring(L, 1);
 	const char *who = luaL_checkstring(L, 2);
+	struct rq_glb_marks call;
+	bool has_call = lua_istable(L, 3);
 	struct rq_glb_report rep = { 0 };
 	struct rq_layout_info li;
 	struct rq_layout *layout;
@@ -553,7 +562,13 @@ static int l_model_layout_stage(lua_State *L)
 	t_read = SDL_GetPerformanceCounter();
 	if (!data)
 		return 2;
-	layout = rq_layout_build(data, size, rel, &LAYOUT_GAME, &rep);
+	if (has_call)
+		read_room_marks(L, 3, &call);
+	layout = rq_layout_build(data, size, rel, &LAYOUT_GAME, has_call ? &call : NULL, &rep);
+	if (has_call) {
+		free(call.spots);
+		free(call.wide);
+	}
 	free(data);
 	t_built = SDL_GetPerformanceCounter();
 	r = stage_report(L, who, rel, &rep, !layout, &notes);
@@ -597,7 +612,8 @@ static int l_model_layout_stage(lua_State *L)
 		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
 		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
 	else if (li.rough)
-		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing", li.scattered, li.standing);
+		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s", li.scattered,
+		         li.standing, li.water ? ", water over the room" : "", li.sky ? ", the sky round it" : "");
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
 	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes%s", who,

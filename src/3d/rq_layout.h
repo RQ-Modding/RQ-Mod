@@ -63,12 +63,15 @@
  * A skin's stairs (the Castle's, the tile "stairs") take a ramp of two cells by two that rises 4 m
  * or less, the piece the game's rooms use with its walk between its balustrades.
  *
- * A natural skin (the Cave's) has rough walls, as the game's natural rooms: two tiers from the floor
- * to the top, leaning back into the solid, each corner of the floor's outline moved by its own
- * amount (a hash of its place), so its floor is all at 0 m; its walk mesh lies on those corners, the
- * walls' feet, as the game's caves have it. It scatters its prop (the Cave's rocks)
- * over the floor cells, none on a marker's cell or beside an exit, unless "scatter" is false; a
- * free prop of the layout's ({ "kind": "rock", "at": [x, z] }) stands in its cell's middle.
+ * A natural skin (the Cave's, the Water Cave's, the Snow's) has rough walls, as the game's natural
+ * rooms: two tiers from the floor to the top, leaning back into the solid, each corner of the floor's
+ * outline moved by its own amount (a hash of its place), so its floor is all at 0 m; its walk mesh
+ * lies on those corners, the walls' feet, as the game's caves have it. It scatters its props (rocks;
+ * the Water Cave's water weeds and grass, by the walls most often; the Snow's trees, standing in the
+ * rock behind its walls) over the floor cells, none on a marker's cell or beside an exit, unless
+ * "scatter" is false; a free prop of the layout's ({ "kind": "rock", "at": [x, z] }) stands in its
+ * cell's middle. The Water Cave's water lies over the room and the Snow's sky round it, each copied
+ * from the skin's stock room.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -106,13 +109,15 @@ struct rq_layout_game {
 /*
  * Reads a layout: `json` (copied) of `size` bytes, `name` its path from the mod's folder (for the
  * messages, which give a place in the layout and no file name), `game` (may be NULL; it must outlive
- * the layout) for its props. The report (may be NULL) gets every problem (rq_glb_report_free frees
- * it). NULL when the layout has an error: not JSON, a key it does not know, a skin RQ MOD does not
- * have, rows of different lengths, a character that is no cell, a block off the grid, no floor cell,
- * a marker that is not a cell of the grid, a prop the skin does not have or with no wall behind it.
+ * the layout) for its props. `call` (may be NULL, read while it builds) holds the markers a call
+ * gives in the place of the layout's: the props a natural skin scatters keep off their cells as off
+ * the layout's own. The report (may be NULL) gets every problem (rq_glb_report_free frees it). NULL
+ * when the layout has an error: not JSON, a key it does not know, a skin RQ MOD does not have, rows
+ * of different lengths, a character that is no cell, a block off the grid, no floor cell, a marker
+ * that is not a cell of the grid, a prop the skin does not have or with no wall behind it.
  */
 struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, const struct rq_layout_game *game,
-                                  struct rq_glb_report *report);
+                                  const struct rq_glb_marks *call, struct rq_glb_report *report);
 void rq_layout_free(struct rq_layout *l);
 
 /* The room as a glTF file (a .glb) for rq_glb_open_room, owned by the layout. */
@@ -163,6 +168,8 @@ struct rq_layout_info {
 	bool rough;             /* its walls rough (a natural skin's) */
 	int scattered;          /* the skin's props scattered over the floor */
 	int standing;           /* the layout's free props, standing in their cells */
+	int water;              /* cells under the skin's water (0 for none) */
+	bool sky;               /* the skin's sky drawn round the room */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
 
@@ -180,6 +187,8 @@ struct rq_layout_skin {
 	int nfloors, nprops;
 	bool mesh_props;        /* some of its props are the model's meshes */
 	bool rough;             /* its walls rough, its floor all at 0 m (a natural skin) */
+	bool water;             /* water over its floor, as the game's room has it */
+	bool sky;               /* its stock room's sky round the room */
 	const char *stairs_folder;   /* its stairs' stock room, "Data\PolyData\Map\mapE_0c"; NULL for none */
 	const char *stairs_model;    /* the folder's model, "mapE_0c" */
 };

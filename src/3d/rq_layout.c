@@ -87,6 +87,16 @@
  *   the floor, some in the walls' feet, each with a dark spot under it on the floor's light: the
  *   designer's in the game's rooms, scattered here by a hash of the cell (never on a marker's cell),
  *   and a layout's own in a cell's middle.
+ * - The Water Cave's (mapJ) the Cave's walls on its own picture: sand with patches of darker sand,
+ *   the stones of the top's rim round a black top; the Cave's rocks, and its water weeds and grass,
+ *   most of them at the walls' feet, half of them the copy's size; its two sheets of water 5 m over
+ *   the floor, over the floor cells and the cells round them and clear beyond the walls' tops, each
+ *   with its stock room's material, its picture's drift and its alpha map (made into the picture's
+ *   alpha, the game's blend by the map).
+ * - The Snow's (mapD) snow with patches of drifts, its top and its skirt lit as its floor (the
+ *   game's snow lies on every face); its trees standing in the rock behind the walls, one behind six
+ *   or seven floor cells with a wall in sixteen, wider or narrower; its stock room's sky, copied as
+ *   it stands, 4.5 m under the room.
  */
 
 #include <math.h>
@@ -176,7 +186,54 @@ struct prop_kind {
 	int ntiles;
 	float width;           /* PROP_MESH: its width along the wall (m), the faces it covers; PROP_FREE:
 	                        * its width */
-	float shade;           /* PROP_FREE: the dark spot's reach under it on the floor's light (m) */
+	float shade;           /* PROP_FREE: the dark spot's reach under it on the floor's light (m; 0 none) */
+};
+
+/* How a skin scatters one of its free props over the floor cells, each drawn by a hash of the cell
+ * and the rule's salt (the cell's share at salt, then by a wall or not at + 1, which wall + 2, along
+ * it + 3, out of it + 4, its size + 5 to + 7, its turn + 8): in the cell, by one of its walls most
+ * often (partly into the wall's foot) or anywhere; or behind one of its walls, in the solid (a tree
+ * over the rock). */
+enum scatter_where {
+	SCATTER_FLOOR,         /* in a floor cell: by a wall (by_wall of each 1000 in a cell with one), else
+	                        * anywhere in it */
+	SCATTER_WALLS,         /* a floor cell with a wall: behind it */
+};
+
+enum scatter_size {
+	SIZE_ROCK,             /* SCATTER_LARGE of each 1000 about as large as the copy, the rest smaller and
+	                        * flatter the smaller */
+	SIZE_ALIKE,            /* plain of each 1000 as large as the copy, the rest lo to hi of it, as high as
+	                        * across */
+	SIZE_ACROSS,           /* lo to hi of the copy across, as high as it */
+};
+
+struct scatter {
+	const char *prop;      /* the skin's free prop it scatters, by its name */
+	int share;             /* of each 1000 floor cells (SCATTER_WALLS: with a wall) */
+	int where, by_wall;
+	float along, along_span;   /* by a wall: along it from its cell's west or south end (m) */
+	float off, off_span;       /* and out of it into the floor (m; under 0 into the solid) */
+	int size, plain;
+	float lo, hi;
+	uint32_t salt;
+};
+
+/* The room's own meshes beside its props, copied from the skin's stock room: a sheet over the floor
+ * cells and the cells round them, made here with the stock mesh's material, flags and colour (the
+ * Water Cave's water, its alpha 1 where a floor cell touches its corner, 0 beyond), or a mesh copied
+ * as it stands there (the Snow's sky under the room, as wide as the grid). */
+enum room_mesh_how {
+	ROOM_SHEET,
+	ROOM_AS_IS,
+};
+
+struct room_mesh {
+	const char *name;      /* "water", "sky" */
+	int how;
+	const char *mesh;      /* the stock room's mesh (its copy of that name alone) */
+	float y;               /* ROOM_SHEET: its height (m) */
+	float u[3], v[3];      /* ROOM_SHEET: its UVs, m east * [0] + m north * [1] + [2] */
 };
 
 /* A rough wall's point at a corner of the floor's outline: how far into the solid (m; less than 0
@@ -208,10 +265,17 @@ struct skin {
 	 * its right end, a wall of one cell (all one square in a skin whose walls are one picture) */
 	struct square wall_left, wall_mid, wall_right, wall_one;
 	struct square top, skirt;
+	/* a natural skin's top on the solid cells beside the floor (across a corner too), when it has
+	 * one of its own (the Water Cave's stones round a black top) */
+	bool has_top_near;
+	struct square top_near;
 	uint8_t light_wall[3]; /* the floor's light map at a wall's foot */
 	uint8_t light_open[3]; /* and 4 m from every wall */
 	uint8_t wall_foot[3], wall_top[3];   /* the walls' light at their feet and tops */
 	uint8_t rim[3];        /* the top's light where it touches the floor */
+	bool top_lit;          /* all of the top in the rim's light (the Snow's), else black past the rim */
+	bool skirt_lit;        /* the skirt in skirt_light (the Snow's), else black */
+	uint8_t skirt_light[3];
 	float corner;          /* how much a second wall darkens the floor (a corner, a corridor) */
 	const struct prop_kind *props;
 	int nprops;
@@ -220,11 +284,13 @@ struct skin {
 	const char *stairs_folder, *stairs_mesh;
 	float stairs_e, stairs_n;
 	char stairs_rise;
-	/* a natural skin's rough walls (NULL: straight walls 4 m high), and the prop it scatters over the
-	 * floor unless the layout says not to (NULL: none), of each 1000 floor cells */
+	/* a natural skin's rough walls (NULL: straight walls 4 m high), the props it scatters over the
+	 * floor unless the layout says not to, and the room's own meshes beside the props */
 	const struct rough *rough;
-	const char *scatter;
-	int scatter_share;
+	const struct scatter *scatters;
+	int nscatters;
+	const struct room_mesh *room_meshes;
+	int nroom_meshes;
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -314,6 +380,70 @@ static const struct prop_kind CAVE_PROPS[] = {
 	{ "rock", PROP_FREE, { "rockA" }, 1, 68.40f, 120.25f, 'N', false, { { 0 } }, 0, 2.1f, 1.1f },
 };
 
+/* The rocks, one in five or six floor cells, by a wall most often (from 0.8 m into it to 1 m out). */
+#define ROCKS { "rock", 180, SCATTER_FLOOR, 600, 0.6f, 2.8f, -0.8f, 1.8f, SIZE_ROCK, 0, 0, 0, 50 }
+
+static const struct scatter CAVE_SCATTERS[] = { ROCKS };
+
+/* The Water Cave (mapJ): its floor sand with patches of darker sand, its walls rough, the stones of
+ * its top's rim round a black top, the Cave's rocks, its water weeds and grass (on the floor, by the
+ * walls most often: measured on its ten stock rooms' 874 weeds and 570 tufts, half of them the
+ * copy's size, the rest from half of it to a third more), and two sheets of water 5 m over the floor,
+ * their pictures drifting, which the game's rooms lay over the floor and the cells round it. */
+static const struct weighted WATER_SANDS[] = { { 2, 3, 1 } };
+
+static const struct tile WATER_CAVE_FLOORS[] = {
+	{ "sand", TILE_MIX_LARGE, 2, 0, 0, 0, WATER_SANDS, COUNT(WATER_SANDS), 330 },
+	{ "smooth-sand", TILE_ONE, 2, 3 },
+	{ "dark-sand", TILE_LARGE, 2, 0 },
+	{ "earth", TILE_LARGE, 0, 2 },
+	{ "cobbles", TILE_ONE, 1, 1 },
+};
+
+static const struct prop_kind WATER_CAVE_PROPS[] = {
+	{ "rock", PROP_FREE, { "rockA" }, 1, 68.40f, 120.25f, 'N', false, { { 0 } }, 0, 2.1f, 1.1f },
+	{ "waterweed", PROP_FREE, { "mizukusaA(both)" }, 1, 99.92f, 103.28f, 'N', false, { { 0 } }, 0, 3.3f, 0 },
+	{ "grass", PROP_FREE, { "kusaA(both)" }, 1, 115.43f, 95.37f, 'N', false, { { 0 } }, 0, 3.3f, 0 },
+};
+
+static const struct scatter WATER_CAVE_SCATTERS[] = {
+	ROCKS,
+	{ "waterweed", 580, SCATTER_FLOOR, 850, 0.6f, 2.8f, -0.6f, 3.2f, SIZE_ALIKE, 500, 0.5f, 1.34f, 60 },
+	{ "grass", 380, SCATTER_FLOOR, 850, 0.6f, 2.8f, -0.6f, 3.2f, SIZE_ALIKE, 500, 0.5f, 1.34f, 70 },
+};
+
+static const struct room_mesh WATER_CAVE_MESHES[] = {
+	{ "water", ROOM_SHEET, "waterA(alpha)", 4.95f, { 0.04409f, 0.04454f, -8.6041f }, { 0.04409f, -0.04454f, -0.6330f } },
+	{ "water", ROOM_SHEET, "waterB(alpha)", 5.0f, { 0.04409f, -0.04454f, -0.4589f }, { -0.04409f, -0.04454f, 9.6902f } },
+};
+
+/* The Snow (mapD): its floor snow with patches of drifts, its walls rough snow banks, all of it lit
+ * (the top and the skirt too), the Cave's rocks in its colours, its snowy trees standing in the rock
+ * behind the walls (measured on its ten stock rooms' 77: one behind six or seven floor cells with a
+ * wall in sixteen, a metre into the rock, from three quarters of the copy's width to a fifth more,
+ * as high as it), and the sky 4.5 m under the room, where the game's rooms have it. */
+static const struct weighted SNOW_WHITE[] = { { 0, 0, 1 } };
+
+static const struct tile SNOW_FLOORS[] = {
+	{ "snow", TILE_MIX_LARGE, 0, 2, 0, 0, SNOW_WHITE, COUNT(SNOW_WHITE), 330 },
+	{ "smooth-snow", TILE_ONE, 0, 0 },
+	{ "drift", TILE_LARGE, 0, 2 },
+};
+
+static const struct prop_kind SNOW_PROPS[] = {
+	{ "rock", PROP_FREE, { "rockA" }, 1, 68.40f, 120.25f, 'N', false, { { 0 } }, 0, 2.1f, 1.1f },
+	{ "tree", PROP_FREE, { "treeA" }, 1, 91.28f, 117.71f, 'N', false, { { 0 } }, 0, 7.84f, 0 },
+};
+
+static const struct scatter SNOW_SCATTERS[] = {
+	ROCKS,
+	{ "tree", 64, SCATTER_WALLS, 1000, 0.3f, 3.4f, -1.8f, 1.6f, SIZE_ACROSS, 0, 0.75f, 1.2f, 80 },
+};
+
+static const struct room_mesh SNOW_MESHES[] = {
+	{ "sky", ROOM_AS_IS, "BG_sky", 0, { 0 }, { 0 } },
+};
+
 static const struct rough CAVE_ROUGH = {
 	.mid = 0.5f, .mid_spread = 0.097f,
 	.straight = { { 0.35f, 0.57f }, { 0.91f, 0.71f }, { 1.56f, 0.66f } },
@@ -386,7 +516,38 @@ static const struct skin SKINS[] = {
 		.wall_foot = { 91, 113, 129 }, .wall_top = { 153, 173, 182 }, .rim = { 186, 203, 209 },
 		.corner = 0.3f,
 		.props = CAVE_PROPS, .nprops = COUNT(CAVE_PROPS),
-		.rough = &CAVE_ROUGH, .scatter = "rock", .scatter_share = 180,
+		.rough = &CAVE_ROUGH, .scatters = CAVE_SCATTERS, .nscatters = COUNT(CAVE_SCATTERS),
+	},
+	{
+		.name = "water-cave", .kind = 9,
+		.folder = "Data\\PolyData\\Map\\mapJ_news01", .picture = "mapJ_base.png", .material = "baseA",
+		.pic_w = 512, .pic_h = 512, .tile_px = 128, .inset_px = 1,
+		.height = 4.0f, .walk_y = 0.0557f,
+		.floors = WATER_CAVE_FLOORS, .nfloors = COUNT(WATER_CAVE_FLOORS),
+		.wall_left = { 2, 2 }, .wall_mid = { 2, 2 }, .wall_right = { 2, 2 }, .wall_one = { 2, 2 },
+		.top = { 3, 3 }, .skirt = { 3, 3 }, .has_top_near = true, .top_near = { 1, 1 },
+		.light_wall = { 137, 157, 168 }, .light_open = { 161, 181, 189 },
+		.wall_foot = { 75, 95, 114 }, .wall_top = { 150, 170, 179 }, .rim = { 185, 203, 208 },
+		.corner = 0.3f,
+		.props = WATER_CAVE_PROPS, .nprops = COUNT(WATER_CAVE_PROPS),
+		.rough = &CAVE_ROUGH, .scatters = WATER_CAVE_SCATTERS, .nscatters = COUNT(WATER_CAVE_SCATTERS),
+		.room_meshes = WATER_CAVE_MESHES, .nroom_meshes = COUNT(WATER_CAVE_MESHES),
+	},
+	{
+		.name = "snow", .kind = 4,
+		.folder = "Data\\PolyData\\Map\\mapD_news01", .picture = "mapD_base.png", .material = "baseA",
+		.pic_w = 512, .pic_h = 512, .tile_px = 128, .inset_px = 1,
+		.height = 4.0f, .walk_y = 0.0557f,
+		.floors = SNOW_FLOORS, .nfloors = COUNT(SNOW_FLOORS),
+		.wall_left = { 0, 1 }, .wall_mid = { 0, 1 }, .wall_right = { 0, 1 }, .wall_one = { 0, 1 },
+		.top = { 0, 0 }, .skirt = { 0, 1 },
+		.light_wall = { 183, 195, 207 }, .light_open = { 216, 225, 233 },
+		.wall_foot = { 167, 184, 199 }, .wall_top = { 196, 207, 217 }, .rim = { 240, 243, 246 },
+		.top_lit = true, .skirt_lit = true, .skirt_light = { 201, 206, 219 },
+		.corner = 0.3f,
+		.props = SNOW_PROPS, .nprops = COUNT(SNOW_PROPS),
+		.rough = &CAVE_ROUGH, .scatters = SNOW_SCATTERS, .nscatters = COUNT(SNOW_SCATTERS),
+		.room_meshes = SNOW_MESHES, .nroom_meshes = COUNT(SNOW_MESHES),
 	},
 };
 #define NSKINS COUNT(SKINS)
@@ -411,7 +572,12 @@ bool rq_layout_skin(int i, struct rq_layout_skin *out)
 	out->nprops = s->nprops;
 	for (int k = 0; k < s->nprops; k++)
 		out->mesh_props |= s->props[k].how != PROP_TILE;
+	out->mesh_props |= s->nroom_meshes > 0;
 	out->rough = s->rough != NULL;
+	for (int k = 0; k < s->nroom_meshes; k++) {
+		out->water |= s->room_meshes[k].how == ROOM_SHEET;
+		out->sky |= s->room_meshes[k].how == ROOM_AS_IS;
+	}
 	out->stairs_folder = s->stairs_folder;
 	out->stairs_model = s->stairs_folder ? strrchr(s->stairs_folder, '\\') + 1 : NULL;
 	return true;
@@ -439,7 +605,9 @@ bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out)
 	out->width = p->how == PROP_TILE ? CELL * p->ntiles : p->width;
 	out->faces = p->how == PROP_MESH ? 1 : p->how == PROP_FREE ? 0 : p->ntiles;
 	out->light = p->torch;
-	out->scattered = SKINS[i].scatter && !strcmp(SKINS[i].scatter, p->name);
+	out->scattered = false;
+	for (int r = 0; r < SKINS[i].nscatters; r++)
+		out->scattered |= !strcmp(SKINS[i].scatters[r].prop, p->name);
 	return true;
 }
 
@@ -529,10 +697,14 @@ struct rq_layout {
 	int8_t quarter[GRID * GRID];
 	char **images;                /* the game's pictures the props' materials name, in the file's order */
 	char **image_folders;         /* and the folder each is in */
+	char **image_alphas;          /* and the alpha map put into each one's alpha (NULL: none) */
 	int nimages;
+	int water_cells;              /* the cells under the skin's sheets of water */
+	bool sky;                     /* the skin's sky copied under the room */
 	int x0, z0, x1, z1;           /* the room's square */
 	struct light_map light;
 	struct rq_glb_marks marks;
+	const struct rq_glb_marks *call; /* the call's markers while it builds (NULL: none), kept clear too */
 	uint8_t *glb;
 	size_t glb_size;
 	struct rq_layout_info info;
@@ -1400,7 +1572,7 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 	}
 	if (jsc)
 		l->scatter = cJSON_IsTrue(jsc);
-	if (jsc && l->scatter && !l->skin->scatter)
+	if (jsc && l->scatter && !l->skin->nscatters)
 		problem(c, false, "scatter on a skin that scatters nothing", "scatter: the %s skin scatters nothing over its floor",
 		        l->skin->name);
 	return resolve_levels(c, l);
@@ -2387,7 +2559,9 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 			}
 		}
 	}
-	/* the top over the square's solid cells on its corners' tops, its rim lit */
+	/* the top over the square's solid cells on its corners' tops, its rim lit (all of it in a skin
+	 * whose top is lit), its own square beside the floor in a skin that has one */
+	struct rect near = s->has_top_near ? tile_rect(s, s->top_near.col, s->top_near.row) : top;
 	for (int z = l->z0; z <= l->z1; z++) {
 		for (int x = l->x0; x <= l->x1; x++) {
 			if (is_floor(l, x, z))
@@ -2398,9 +2572,14 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 				pt[q][0] = c->e[2];
 				pt[q][1] = l->top[cell_at(x, z)];
 				pt[q][2] = c->n[2];
-				memcpy(col[q], corner_on_floor(l, x + cx[q], z + cz[q]) ? rim : black, sizeof col[q]);
+				memcpy(col[q], s->top_lit || corner_on_floor(l, x + cx[q], z + cz[q]) ? rim : black, sizeof col[q]);
 			}
-			rough_face(g, l, pt, up, top, flat_v, col, false);
+			bool by_floor = false;
+			for (int dz = -1; dz <= 1 && s->has_top_near; dz++) {
+				for (int dx = -1; dx <= 1; dx++)
+					by_floor |= is_floor(l, x + dx, z + dz);
+			}
+			rough_face(g, l, pt, up, by_floor ? near : top, flat_v, col, false);
 			k->top++;
 		}
 	}
@@ -2513,28 +2692,31 @@ static void build_geometry(struct rq_layout *l, struct geo *g, struct counts *k)
 	build_skirt(l, g, k);
 }
 
-/* The skirt round the square, facing out, up to the top beside it. */
+/* The skirt round the square, facing out, up to the top beside it: black, or lit in a skin whose
+ * skirt is (the Snow's, over its sky). */
 static void build_skirt(struct rq_layout *l, struct geo *g, struct counts *k)
 {
 	const struct skin *s = l->skin;
 	const float H = s->height;
-	float black[4] = { 0, 0, 0, 1 };
+	float lit[4] = { 0, 0, 0, 1 };
+	if (s->skirt_lit)
+		colour(lit, s->skirt_light);
 	struct rect skirt = tile_rect(s, s->skirt.col, s->skirt.row);
 	float W0 = CELL * l->x0, E1 = CELL * (l->x1 + 1), S0 = -CELL * l->z0, N1 = -CELL * (l->z1 + 1);
 	for (int x = l->x0; x <= l->x1; x++) {
 		float X0 = CELL * x, X1 = CELL * x + CELL;
 		float a[2] = { X1, N1 }, b[2] = { X0, N1 }, n[3] = { 0, 0, -1 };   /* north, facing north */
-		upright_quad(g, l, a, b, -H, edge_top(l, x, l->z1), n, skirt, black, black);
+		upright_quad(g, l, a, b, -H, edge_top(l, x, l->z1), n, skirt, lit, lit);
 		float c2[2] = { X0, S0 }, d2[2] = { X1, S0 }, m[3] = { 0, 0, 1 };   /* south, facing south */
-		upright_quad(g, l, c2, d2, -H, edge_top(l, x, l->z0), m, skirt, black, black);
+		upright_quad(g, l, c2, d2, -H, edge_top(l, x, l->z0), m, skirt, lit, lit);
 		k->skirt += 2;
 	}
 	for (int z = l->z0; z <= l->z1; z++) {
 		float Z0 = -CELL * z, Z1 = -CELL * z - CELL;
 		float a[2] = { E1, Z0 }, b[2] = { E1, Z1 }, n[3] = { 1, 0, 0 };   /* east, facing east */
-		upright_quad(g, l, a, b, -H, edge_top(l, l->x1, z), n, skirt, black, black);
+		upright_quad(g, l, a, b, -H, edge_top(l, l->x1, z), n, skirt, lit, lit);
 		float c2[2] = { W0, Z1 }, d2[2] = { W0, Z0 }, m[3] = { -1, 0, 0 };   /* west, facing west */
-		upright_quad(g, l, c2, d2, -H, edge_top(l, l->x0, z), m, skirt, black, black);
+		upright_quad(g, l, c2, d2, -H, edge_top(l, l->x0, z), m, skirt, lit, lit);
 		k->skirt += 2;
 	}
 }
@@ -2781,6 +2963,7 @@ struct prop_prim {
 	uint32_t mat_flags;
 	int image, light_image; /* in l->images: its colour and its light map, -1 when none */
 	int alpha;              /* its picture's alpha channel: 1, 0, -1 when it is not there */
+	bool alpha_map;         /* its picture made with its material's alpha map in its alpha */
 	bool luv, col, alphas;  /* it has light UVs, colours, alphas */
 	bool skip;              /* left out: its material has no picture, or the player's copy lacks it */
 	const struct pol_material *mat;
@@ -2788,14 +2971,17 @@ struct prop_prim {
 };
 
 /* A prop's material in glTF's words, as the game draws it: blended (the mesh's or the material's
- * "(alpha)"), cut at the shader's 0.75 with the picture's alpha kept (a picture with alpha on a mesh
- * the game does not blend), or opaque. */
-enum { PRIM_OPAQUE, PRIM_MASK, PRIM_BLEND };
+ * "(alpha)"; by its alpha map too when it has one), cut at the shader's 0.75 with the picture's alpha
+ * kept (a picture with alpha on a mesh the game does not blend), cut where its alpha map's red is
+ * under 0.1 (the game's cut by an alpha map), or opaque. */
+enum { PRIM_OPAQUE, PRIM_MASK, PRIM_BLEND, PRIM_MASK_MAP };
 
 static int prim_mode(const struct prop_prim *p)
 {
 	if (p->mesh_flags & MESH_ALPHA || p->mat_flags & MATERIAL_ALPHA)
 		return PRIM_BLEND;
+	if (p->alpha_map)
+		return PRIM_MASK_MAP;
 	return p->alpha == 1 ? PRIM_MASK : PRIM_OPAQUE;
 }
 
@@ -2917,23 +3103,45 @@ static void copy_anchor(const struct pol_mesh *m, char f, float *e, float *n)
 
 /* A picture of the file by its name, read from folder in the game's archive (the folder of its
  * first; the file names its pictures by name alone). */
-static int add_image(struct rq_layout *l, const char *folder, const char *name)
+static int add_image(struct rq_layout *l, const char *folder, const char *name, const char *alpha)
 {
 	for (int i = 0; i < l->nimages; i++) {
-		if (!strcmp(l->images[i], name))
+		if (!strcmp(l->images[i], name) && (alpha ? l->image_alphas[i] && !strcmp(l->image_alphas[i], alpha)
+		                                          : !l->image_alphas[i]))
 			return i;
 	}
 	l->images = xrealloc(l->images, (l->nimages + 1) * sizeof *l->images);
 	l->image_folders = xrealloc(l->image_folders, (l->nimages + 1) * sizeof *l->image_folders);
+	l->image_alphas = xrealloc(l->image_alphas, (l->nimages + 1) * sizeof *l->image_alphas);
 	l->images[l->nimages] = xstrdup(name);
 	l->image_folders[l->nimages] = xstrdup(folder);
+	l->image_alphas[l->nimages] = alpha ? xstrdup(alpha) : NULL;
 	return l->nimages++;
 }
 
-/* A prim's kind's name: a prop's, the stairs' past the skin's props. */
+static char *utf8_name(const char *sjis);
+
+/* A picture's name in the file (UTF-8): the game's, or "colour+alpha map" for one made with an alpha
+ * map in its alpha. */
+static char *image_name(const struct rq_layout *l, int i)
+{
+	char *u = utf8_name(l->images[i]);
+	if (!l->image_alphas[i])
+		return u;
+	char *a = utf8_name(l->image_alphas[i]);
+	char *both = xmalloc(strlen(u) + strlen(a) + 2);
+	sprintf(both, "%s+%s", u, a);
+	free(u);
+	free(a);
+	return both;
+}
+
+/* A prim's kind's name: a prop's, the stairs' past the skin's props, then the room's meshes'. */
 static const char *kind_name(const struct rq_layout *l, int kind)
 {
-	return kind < l->skin->nprops ? l->skin->props[kind].name : "stairs";
+	if (kind < l->skin->nprops)
+		return l->skin->props[kind].name;
+	return kind == l->skin->nprops ? "stairs" : l->skin->room_meshes[kind - l->skin->nprops - 1].name;
 }
 
 static char *utf8_name(const char *sjis)
@@ -2984,9 +3192,27 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 		p->skip = true;
 		return p;
 	}
-	p->image = add_image(l, folder, mat->textures[COLOR_MAP]);
+	/* its alpha map, as a model's load takes one: a picture of its own, or the colour's file when it
+	 * has no alpha, whose red the game blends or cuts by; put into the picture's alpha here */
+	const char *am = mat->textures[ALPHA_MAP];
+	if (am && am[0] && l->game && l->game->picture_alpha &&
+	    l->game->picture_alpha(l->game->ctx, folder, mat->textures[COLOR_MAP]) >= 0) {
+		int has = l->game->picture_alpha(l->game->ctx, folder, am);
+		if (!strcmp(am, mat->textures[COLOR_MAP]) && has == 1) {
+			/* the colour's own alpha */
+		} else if (has >= 0) {
+			p->alpha_map = true;
+		} else {
+			char *u = utf8_name(am);
+			problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s%s are drawn "
+			        "without their alpha map", u, strrchr(folder, '\\') + 1, l->skin->name, kind_name(l, kind),
+			        kind < l->skin->nprops ? " props" : "");
+			free(u);
+		}
+	}
+	p->image = add_image(l, folder, mat->textures[COLOR_MAP], p->alpha_map ? am : NULL);
 	p->luv = m->nr_light_uvs > 0 && mat->textures[LIGHT_MAP];
-	p->light_image = p->luv ? add_image(l, folder, mat->textures[LIGHT_MAP]) : -1;
+	p->light_image = p->luv ? add_image(l, folder, mat->textures[LIGHT_MAP], NULL) : -1;
 	p->col = m->nr_colors > 0;
 	p->alphas = m->nr_alphas > 0;
 	if (l->game && l->game->picture_alpha)
@@ -3002,10 +3228,9 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 	return p;
 }
 
-/* Whether cell x, z holds a marker of the layout, or is beside an exit. */
-static bool marker_near(const struct rq_layout *l, int x, int z)
+/* Whether cell x, z holds one of the markers m, or is beside an exit. */
+static bool mark_near(const struct rq_glb_marks *m, int x, int z)
 {
-	const struct rq_glb_marks *m = &l->marks;
 	if (m->has_start && m->start.x == x && m->start.z == z)
 		return true;
 	for (int k = 0; k < 4; k++) {
@@ -3023,30 +3248,31 @@ static bool marker_near(const struct rq_layout *l, int x, int z)
 	return false;
 }
 
+/* Whether cell x, z holds a marker of the layout's or of the call's (which take their place in the
+ * room), or is beside an exit. */
+static bool marker_near(const struct rq_layout *l, int x, int z)
+{
+	return mark_near(&l->marks, x, z) || (l->call && mark_near(l->call, x, z));
+}
+
 #define TWO_PI 6.28318531f
-/* Of each 1000 scattered props, those in a cell with a wall that stand by it (the rest anywhere in
- * the cell), and those as large as the game's copy (the rest smaller). */
-#define SCATTER_BY_WALL 600
+/* Of each 1000 rocks, those about as large as the game's copy (the rest smaller). */
 #define SCATTER_LARGE 280
 
-/* The meshes standing on the floor: the layout's free props in their cells' middles, then the skin's
- * scattered prop over its floor cells by its share, none on a marker's cell or beside an exit or in a
- * cell with a prop of the layout's: in a cell with a wall most often by it, partly in it, else
- * anywhere in the cell, large or smaller, flatter the smaller, turned every way; a hash of the cell
- * draws each. The dark spot under each. */
+/* The meshes standing on the floor: the layout's free props in their cells' middles, then each of
+ * the skin's scattered props over its floor cells by its share, none on a marker's cell or beside an
+ * exit or in a cell with a prop of the layout's: in a cell with a wall most often by it, partly in it,
+ * else anywhere in the cell, or behind one of its walls; of its sizes, turned every way; a hash of
+ * the cell draws each. The dark spot under each that has one. */
 static void place_things(struct rq_layout *l)
 {
 	const struct skin *s = l->skin;
-	int scatter = -1, nfree = 0;
-	for (int k = 0; k < s->nprops; k++) {
-		if (s->scatter && !strcmp(s->scatter, s->props[k].name))
-			scatter = k;
-	}
+	int nfree = 0;
 	for (int i = 0; i < l->nprops; i++)
 		nfree += s->props[l->props[i].kind].how == PROP_FREE;
 	int most = nfree;
-	if (scatter >= 0 && l->scatter)
-		most += GRID * GRID;
+	if (l->scatter)
+		most += GRID * GRID * s->nscatters;
 	if (!most)
 		return;
 	uint8_t *taken = xcalloc(GRID * GRID, 1);
@@ -3063,14 +3289,20 @@ static void place_things(struct rq_layout *l)
 		t->yaw = TWO_PI * hash_unit(pl->x, pl->z, 40);
 		t->across = t->up = 1;
 	}
-	if (scatter >= 0 && l->scatter) {
+	for (int r = 0; l->scatter && r < s->nscatters; r++) {
+		const struct scatter *sc = &s->scatters[r];
+		const uint32_t salt = sc->salt;
+		int kind = -1;
+		for (int k = 0; k < s->nprops; k++) {
+			if (!strcmp(sc->prop, s->props[k].name))
+				kind = k;
+		}
+		if (kind < 0)
+			continue;
 		for (int z = 0; z < GRID; z++) {
 			for (int x = 0; x < GRID; x++) {
-				if (!is_floor(l, x, z) || taken[cell_at(x, z)] || marker_near(l, x, z) ||
-				    place_hash(x, z, 50) % 1000 >= (uint32_t)s->scatter_share)
+				if (!is_floor(l, x, z) || taken[cell_at(x, z)] || marker_near(l, x, z))
 					continue;
-				struct thing *t = &l->things[l->nthings++];
-				t->kind = scatter;
 				char walls[4];
 				int nw = 0;
 				for (int k = 0; k < 4; k++) {
@@ -3078,10 +3310,15 @@ static void place_things(struct rq_layout *l)
 					if (!is_floor(l, x + (f == 'E') - (f == 'W'), z + (f == 'N') - (f == 'S')))
 						walls[nw++] = f;
 				}
-				if (nw && place_hash(x, z, 51) % 1000 < SCATTER_BY_WALL) {
-					/* along the wall, from 0.8 m into it to 1 m out of it */
-					char f = walls[place_hash(x, z, 52) % (uint32_t)nw];
-					float along = 0.6f + 2.8f * hash_unit(x, z, 53), off = -0.8f + 1.8f * hash_unit(x, z, 54);
+				if ((sc->where == SCATTER_WALLS && !nw) || place_hash(x, z, salt) % 1000 >= (uint32_t)sc->share)
+					continue;
+				struct thing *t = &l->things[l->nthings++];
+				t->kind = kind;
+				if (nw && (sc->where == SCATTER_WALLS || place_hash(x, z, salt + 1) % 1000 < (uint32_t)sc->by_wall)) {
+					/* along the wall, out of it (under 0 into it) */
+					char f = walls[place_hash(x, z, salt + 2) % (uint32_t)nw];
+					float along = sc->along + sc->along_span * hash_unit(x, z, salt + 3);
+					float off = sc->off + sc->off_span * hash_unit(x, z, salt + 4);
 					switch (f) {
 					case 'N': t->e = CELL * x + along; t->n = CELL * (z + 1) - off; break;
 					case 'S': t->e = CELL * x + along; t->n = CELL * z + off; break;
@@ -3089,17 +3326,28 @@ static void place_things(struct rq_layout *l)
 					default: t->e = CELL * x + off; t->n = CELL * z + along; break;
 					}
 				} else {
-					t->e = CELL * x + 0.8f + 2.4f * hash_unit(x, z, 53);
-					t->n = CELL * z + 0.8f + 2.4f * hash_unit(x, z, 54);
+					t->e = CELL * x + 0.8f + 2.4f * hash_unit(x, z, salt + 3);
+					t->n = CELL * z + 0.8f + 2.4f * hash_unit(x, z, salt + 4);
 				}
-				if (place_hash(x, z, 55) % 1000 < SCATTER_LARGE) {
-					t->up = 0.85f + 0.25f * hash_unit(x, z, 56);
-					t->across = t->up * (0.95f + 0.15f * hash_unit(x, z, 57));
+				if (sc->size == SIZE_ROCK) {
+					if (place_hash(x, z, salt + 5) % 1000 < SCATTER_LARGE) {
+						t->up = 0.85f + 0.25f * hash_unit(x, z, salt + 6);
+						t->across = t->up * (0.95f + 0.15f * hash_unit(x, z, salt + 7));
+					} else {
+						t->up = 0.14f + 0.62f * hash_unit(x, z, salt + 6);
+						t->across = t->up * (1 + (0.8f - t->up) * 1.4f * hash_unit(x, z, salt + 7));
+					}
+				} else if (sc->size == SIZE_ALIKE) {
+					if (place_hash(x, z, salt + 5) % 1000 < (uint32_t)sc->plain)
+						t->up = 1;
+					else
+						t->up = sc->lo + (sc->hi - sc->lo) * hash_unit(x, z, salt + 6);
+					t->across = t->up;
 				} else {
-					t->up = 0.14f + 0.62f * hash_unit(x, z, 56);
-					t->across = t->up * (1 + (0.8f - t->up) * 1.4f * hash_unit(x, z, 57));
+					t->up = 1;
+					t->across = sc->lo + (sc->hi - sc->lo) * hash_unit(x, z, salt + 6);
 				}
-				t->yaw = TWO_PI * hash_unit(x, z, 58);
+				t->yaw = TWO_PI * hash_unit(x, z, salt + 8);
 				l->nscattered++;
 			}
 		}
@@ -3361,6 +3609,118 @@ static void build_stairs(struct ctx *c, struct rq_layout *l, const struct pol *p
 			geo_tri(&pp->g, at[0], at[1], at[2]);
 		}
 	}
+	for (int i = 0; i < *nprims; i++)
+		(*prims)[i].mat = NULL;
+}
+
+/* The skin's room meshes from its stock room's model: a sheet over the floor cells and the cells
+ * beside them (across a corner too), its points on the cells' corners (where the rough walls move
+ * a corner, on its top's place), its UVs from their places, its alpha 1 where a floor cell touches
+ * the corner and 0 beyond, with the stock mesh's material, flags and colour; or the stock mesh copied
+ * where it stands. A note when the model lacks it. */
+static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct pol *pol, struct prop_prim **prims,
+                              int *nprims)
+{
+	const struct skin *s = l->skin;
+	struct rough_corner *rc = NULL;
+	int32_t *at = NULL;
+	static const float up[3] = { 0, 1, 0 }, none[2] = { 0, 0 };
+	static const int cx[4] = { 0, 1, 1, 0 }, cz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
+	for (int k = 0; k < s->nroom_meshes; k++) {
+		const struct room_mesh *rm = &s->room_meshes[k];
+		int kind = s->nprops + 1 + k;
+		int src = find_copy(pol, rm->mesh, 0, 0);
+		if (src < 0) {
+			problem(c, false, "props left out", "the game's %s has no mesh %s: the %s skin's %s is left out",
+			        strrchr(s->folder, '\\') + 1, rm->mesh, s->name, rm->name);
+			continue;
+		}
+		const struct pol_mesh *m = pol->meshes[src];
+		if (rm->how == ROOM_AS_IS) {
+			for (uint32_t t = 0; t < m->nr_triangles; t++) {
+				const struct pol_triangle *tr = &m->triangles[t];
+				const struct pol_material *mat = triangle_material(pol, m, tr);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->folder);
+				if (pp->skip)
+					continue;
+				bool ok = true;
+				for (int v = 0; v < 3; v++) {
+					ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
+					      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
+					      (!pp->col || tr->color_index[v] < m->nr_colors) &&
+					      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
+				}
+				if (!ok)
+					continue;
+				uint32_t pt[3];
+				for (int v = 0; v < 3; v++) {
+					float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
+					if (m->nr_uvs) {
+						uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
+						uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+					}
+					if (pp->luv)
+						memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
+					if (pp->col) {
+						for (int q = 0; q < 3; q++)
+							col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+					}
+					if (pp->alphas)
+						col[3] = m->alphas[tr->alpha_index[v]];
+					pt[v] = geo_point(&pp->g, m->vertices[tr->vert_index[v]].pos, tr->normals[v], uv, luv, col);
+				}
+				geo_tri(&pp->g, pt[0], pt[1], pt[2]);
+				l->sky = true;
+			}
+			continue;
+		}
+		struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, triangle_material(pol, m, &m->triangles[0]),
+		                                s->folder);
+		if (pp->skip)
+			continue;
+		pp->col = pp->alphas = true;
+		if (s->rough && !rc) {
+			rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
+			rough_corners(l, rc);
+		}
+		if (!at)
+			at = xmalloc(CORNERS * CORNERS * sizeof *at);
+		for (int i = 0; i < CORNERS * CORNERS; i++)
+			at[i] = -1;
+		float col[4] = { 1, 1, 1, 1 };
+		for (int q = 0; q < 3 && m->nr_colors; q++)
+			col[q] = srgb_decode(m->colors[0][q]);
+		int cells = 0;
+		for (int z = 0; z < GRID; z++) {
+			for (int x = 0; x < GRID; x++) {
+				bool under = false;
+				for (int dz = -1; dz <= 1; dz++) {
+					for (int dx = -1; dx <= 1; dx++)
+						under |= is_floor(l, x + dx, z + dz);
+				}
+				if (!under)
+					continue;
+				cells++;
+				uint32_t q[4];
+				for (int v = 0; v < 4; v++) {
+					int ci = (x + cx[v]) + CORNERS * (z + cz[v]);
+					if (at[ci] < 0) {
+						float e = rc ? rc[ci].e[2] : CELL * (x + cx[v]), n = rc ? rc[ci].n[2] : CELL * (z + cz[v]);
+						float pos[3] = { e, rm->y, -n };
+						float uv[2] = { rm->u[0] * e + rm->u[1] * n + rm->u[2], rm->v[0] * e + rm->v[1] * n + rm->v[2] };
+						col[3] = corner_on_floor(l, x + cx[v], z + cz[v]) ? 1.0f : 0.0f;
+						at[ci] = (int32_t)geo_point(&pp->g, pos, up, uv, none, col);
+					}
+					q[v] = (uint32_t)at[ci];
+				}
+				geo_tri(&pp->g, q[0], q[1], q[2]);
+				geo_tri(&pp->g, q[0], q[2], q[3]);
+			}
+		}
+		l->water_cells = cells;
+	}
+	free(rc);
+	free(at);
 	for (int i = 0; i < *nprims; i++)
 		(*prims)[i].mat = NULL;
 }
@@ -3703,6 +4063,10 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 		} else if (mode == PRIM_MASK) {
 			cJSON_AddStringToObject(pm, "alphaMode", "MASK");
 			cJSON_AddNumberToObject(pm, "alphaCutoff", 0.75);
+		} else if (mode == PRIM_MASK_MAP) {
+			/* the alpha map's red in the picture's alpha, cut at the game's 0.1 */
+			cJSON_AddStringToObject(pm, "alphaMode", "MASK");
+			cJSON_AddNumberToObject(pm, "alphaCutoff", 0.1);
 		}
 		cJSON *pext = cJSON_AddObjectToObject(pm, "extensions");
 		cJSON_AddObjectToObject(pext, "KHR_materials_unlit");
@@ -3713,7 +4077,7 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 		if (words[0])
 			cJSON_AddStringToObject(ex, "rq_flags", words);
 		if (p->light_image >= 0) {
-			char *u = utf8_name(l->images[p->light_image]);
+			char *u = image_name(l, p->light_image);
 			cJSON_AddStringToObject(ex, "rq_light_map", u);
 			free(u);
 		}
@@ -3738,7 +4102,7 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	add_image_entry(images, ATLAS_IMAGE, v_atlas);
 	add_image_entry(images, LIGHT_IMAGE, v_light);
 	for (int i = 0; i < l->nimages; i++) {
-		char *u = utf8_name(l->images[i]);
+		char *u = image_name(l, i);
 		add_image_entry(images, u, v_props[i]);
 		free(u);
 	}
@@ -3936,21 +4300,48 @@ static struct cg *make_light(void *arg)
 struct picture_arg {
 	const struct rq_layout_game *game;
 	char folder[128];
+	char alpha[64];          /* an alpha map whose red goes into the picture's alpha ("": none) */
 	char name[];             /* in the archive's Shift-JIS */
 };
 
+/* One of the game's pictures; with an alpha map, its alpha times the map's red (the map's size taken
+ * to the picture's), as the game blends or cuts the material by the map. */
 static struct cg *make_picture(void *arg)
 {
 	const struct picture_arg *a = arg;
-	return a->game && a->game->picture ? a->game->picture(a->game->ctx, a->folder, a->name) : NULL;
+	if (!a->game || !a->game->picture)
+		return NULL;
+	struct cg *cg = a->game->picture(a->game->ctx, a->folder, a->name);
+	if (!cg || !cg->pixels || !a->alpha[0])
+		return cg;
+	struct cg *am = a->game->picture(a->game->ctx, a->folder, a->alpha);
+	if (am && am->pixels && am->metrics.w > 0 && am->metrics.h > 0) {
+		int w = cg->metrics.w, h = cg->metrics.h, aw = am->metrics.w, ah = am->metrics.h;
+		bool own = cg->metrics.has_alpha;
+		for (int y = 0; y < h; y++) {
+			/* four bytes a point, whatever the file's own pitch says (a QNT's is its 24 bits) */
+			uint8_t *row = (uint8_t *)cg->pixels + (size_t)y * w * 4;
+			const uint8_t *arow = (const uint8_t *)am->pixels + (size_t)((int64_t)y * ah / h) * aw * 4;
+			for (int x = 0; x < w; x++) {
+				uint8_t *q = &row[(size_t)x * 4];
+				int red = arow[(size_t)((int64_t)x * aw / w) * 4];
+				q[3] = (uint8_t)(((own ? q[3] : 255) * red + 127) / 255);
+			}
+		}
+		cg->metrics.has_alpha = true;
+	}
+	if (am)
+		cg_free(am);
+	return cg;
 }
 
 static bool attach_picture(const struct rq_layout *l, struct rq_glb *glb, const char *image, const char *folder,
-                           const char *name)
+                           const char *name, const char *alpha)
 {
 	struct picture_arg *pa = xcalloc(1, sizeof *pa + strlen(name) + 1);
 	pa->game = l->game;
 	snprintf(pa->folder, sizeof pa->folder, "%s", folder);
+	snprintf(pa->alpha, sizeof pa->alpha, "%s", alpha ? alpha : "");
 	strcpy(pa->name, name);
 	if (!rq_glb_image_maker(glb, image, make_picture, pa, free)) {
 		free(pa);
@@ -3963,11 +4354,11 @@ bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
 {
 	if (!l || !glb)
 		return false;
-	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->folder, l->skin->picture))
+	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->folder, l->skin->picture, NULL))
 		return false;
 	for (int i = 0; i < l->nimages; i++) {
-		char *u = utf8_name(l->images[i]);
-		bool ok = attach_picture(l, glb, u, l->image_folders[i], l->images[i]);
+		char *u = image_name(l, i);
+		bool ok = attach_picture(l, glb, u, l->image_folders[i], l->images[i], l->image_alphas[i]);
 		free(u);
 		if (!ok)
 			return false;
@@ -4042,7 +4433,7 @@ static int prim_cmp(const void *pa, const void *pb)
 }
 
 struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, const struct rq_layout_game *game,
-                                  struct rq_glb_report *report)
+                                  const struct rq_glb_marks *call, struct rq_glb_report *report)
 {
 	struct ctx c = { report, NULL, 0, 0 };
 	struct rq_layout *l = xcalloc(1, sizeof *l);
@@ -4050,6 +4441,7 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	char *text = NULL;
 	(void)name;
 	l->game = game;
+	l->call = call;
 	if (report)
 		memset(report, 0, sizeof *report);
 	if (!json || !size) {
@@ -4149,17 +4541,21 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 		mesh_props += l->skin->props[l->props[i].kind].how == PROP_MESH;
 		tile_props += l->skin->props[l->props[i].kind].how == PROP_TILE;
 	}
-	if (mesh_props || l->nthings) {
+	if (mesh_props || l->nthings || l->skin->nroom_meshes) {
 		struct pol *pol = game && game->model ? game->model(game->ctx, l->skin->folder) : NULL;
 		if (pol) {
 			build_props(&c, l, pol, &prims, &nprims);
+			build_room_meshes(&c, l, pol, &prims, &nprims);
 			if (game->free_model)
 				game->free_model(game->ctx, pol);
-		} else {
+		} else if (mesh_props || l->nthings) {
 			problem(&c, false, "props left out", "the player's copy of the game has no %s: the layout's %d props of the "
-			        "%s skin's meshes are left out", strrchr(l->skin->folder, '\\') + 1, mesh_props + l->nthings,
-			        l->skin->name);
+			        "%s skin's meshes are left out%s", strrchr(l->skin->folder, '\\') + 1, mesh_props + l->nthings,
+			        l->skin->name, l->skin->nroom_meshes ? ", and its room's own" : "");
 			l->nshades = 0;
+		} else {
+			problem(&c, false, "props left out", "the player's copy of the game has no %s: the %s skin's room meshes are "
+			        "left out", strrchr(l->skin->folder, '\\') + 1, l->skin->name);
 		}
 	}
 	/* the stairs from the skin's stairs' stock room's model */
@@ -4227,12 +4623,15 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->rough = l->skin->rough != NULL;
 	info->scattered = l->nscattered;
 	info->standing = l->nthings - l->nscattered;
+	info->water = l->water_cells;
+	info->sky = l->sky;
 	info->pictures = 2 + l->nimages;
 	prims_free(prims, nprims);
 	geo_free(&g);
 	cJSON_Delete(root);
 	free(text);
 	report_rest(&c);
+	l->call = NULL;
 	return l;
 fail:
 	cJSON_Delete(root);
@@ -4257,9 +4656,11 @@ void rq_layout_free(struct rq_layout *l)
 	for (int i = 0; i < l->nimages; i++) {
 		free(l->images[i]);
 		free(l->image_folders[i]);
+		free(l->image_alphas[i]);
 	}
 	free(l->images);
 	free(l->image_folders);
+	free(l->image_alphas);
 	free(l);
 }
 

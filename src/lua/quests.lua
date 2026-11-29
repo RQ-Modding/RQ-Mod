@@ -1682,7 +1682,7 @@ do
     -- changes nothing.
     local got, ferr
     if layout then
-      got, ferr = priv.model_layout_stage(layout, who)
+      got, ferr = priv.model_layout_stage(layout, who, call)
     else
       got, ferr = priv.model_file_stage(file, who, "room")
     end
