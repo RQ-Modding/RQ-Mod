@@ -63,15 +63,19 @@
  * A skin's stairs (the Castle's, the tile "stairs") take a ramp of two cells by two that rises 4 m
  * or less, the piece the game's rooms use with its walk between its balustrades.
  *
- * A natural skin (the Cave's, the Water Cave's, the Snow's) has rough walls, as the game's natural
- * rooms: two tiers from the floor to the top, leaning back into the solid, each corner of the floor's
- * outline moved by its own amount (a hash of its place), so its floor is all at 0 m; its walk mesh
- * lies on those corners, the walls' feet, as the game's caves have it. It scatters its props (rocks;
- * the Water Cave's water weeds and grass, by the walls most often; the Snow's trees, standing in the
- * rock behind its walls) over the floor cells, none on a marker's cell or beside an exit, unless
- * "scatter" is false; a free prop of the layout's ({ "kind": "rock", "at": [x, z] }) stands in its
- * cell's middle. The Water Cave's water lies over the room and the Snow's sky round it, each copied
- * from the skin's stock room.
+ * A natural skin (the Cave's, the Water Cave's, the Snow's, the Forest's, the Field's, the Burning
+ * Forest's) has rough walls, as the game's natural rooms: two tiers from the floor to the top,
+ * leaning back into the solid, each corner of the floor's outline moved by its own amount (a hash of
+ * its place), so its floor is all at 0 m; its walk mesh lies on those corners, the walls' feet, as
+ * the game's caves have it. The forests' walls are half as high, their top at 2 m. It scatters its
+ * props (rocks; the Water Cave's water weeds and grass, by the walls most often; the Snow's trees,
+ * standing in the rock behind its walls; the forests' trees on the top, thickest a cell or two from
+ * the floor, the Field's fences along the walls' tops and its cows) over the floor cells and the
+ * top, none on a marker's cell or beside an exit, unless "scatter" is false; a free prop of the
+ * layout's ({ "kind": "rock", "at": [x, z] }) stands in its cell's middle, one that stands on the
+ * top (a forest's tree, the Field's house) in a solid cell of the room's square. The Water Cave's
+ * water lies over the room, the Snow's and the forests' sky round it and the Burning Forest's fire
+ * over it, each copied from the skin's stock room.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -166,8 +170,9 @@ struct rq_layout_info {
 	int steps;              /* edges between tops of two heights */
 	float highest;          /* the highest floor (m) */
 	bool rough;             /* its walls rough (a natural skin's) */
-	int scattered;          /* the skin's props scattered over the floor */
+	int scattered;          /* the skin's props scattered over the floor and the top */
 	int standing;           /* the layout's free props, standing in their cells */
+	int on_top;             /* the things standing on the top (the layout's and the scattered) */
 	int water;              /* cells under the skin's water (0 for none) */
 	bool sky;               /* the skin's sky drawn round the room */
 };
@@ -208,7 +213,8 @@ bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out);
 
 /* A skin's prop k: its name, a mesh against a wall, a mesh standing free in a cell or a wall's tile,
  * its width (along the wall; a free one's across, at its largest), the faces a wall's prop takes (1
- * or 2; 0 for a free one), whether it lights the floor, whether the skin scatters it. */
+ * or 2; 0 for a free one), whether it lights the floor, whether the skin scatters it, whether a free
+ * one stands on the top (in a solid cell) rather than on the floor. */
 struct rq_layout_prop_info {
 	const char *name;
 	bool mesh;
@@ -217,6 +223,7 @@ struct rq_layout_prop_info {
 	int faces;
 	bool light;
 	bool scattered;
+	bool top;
 };
 bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out);
 

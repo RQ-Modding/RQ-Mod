@@ -451,7 +451,7 @@ static const struct rq_layout_game LAYOUT_GAME = {
 
 /* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
  * picture, model, installed, rough, water, sky, floors = { { name, pattern } }, props = { { name, type
- * ("mesh", "standing" or "tile"), scattered, width, faces, light } } }, installed whether the player's
+ * ("mesh", "standing" or "tile"), scattered, width, faces, light, top } } }, installed whether the player's
  * ReignData.red has the skin's picture and, when some of its props are meshes, its stock room's
  * model. */
 static int l_layout_skins(lua_State *L)
@@ -507,7 +507,7 @@ static int l_layout_skins(lua_State *L)
 		for (k = 0; k < s.nprops; k++) {
 			struct rq_layout_prop_info p;
 			rq_layout_skin_prop(i, k, &p);
-			lua_createtable(L, 0, 6);
+			lua_createtable(L, 0, 7);
 			lua_pushstring(L, p.name);
 			lua_setfield(L, -2, "name");
 			lua_pushstring(L, p.free ? "standing" : p.mesh ? "mesh" : "tile");
@@ -520,6 +520,8 @@ static int l_layout_skins(lua_State *L)
 			lua_setfield(L, -2, "faces");
 			lua_pushboolean(L, p.light);
 			lua_setfield(L, -2, "light");
+			lua_pushboolean(L, p.top);
+			lua_setfield(L, -2, "top");
 			lua_rawseti(L, -2, k + 1);
 		}
 		lua_setfield(L, -2, "props");
@@ -611,9 +613,13 @@ static int l_model_layout_stage(lua_State *L)
 	if (li.raised || li.ramps || li.stairs)
 		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
 		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
-	else if (li.rough)
-		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s", li.scattered,
-		         li.standing, li.water ? ", water over the room" : "", li.sky ? ", the sky round it" : "");
+	else if (li.rough) {
+		char top[48] = "";
+		if (li.on_top)
+			snprintf(top, sizeof top, ", %d on the top", li.on_top);
+		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s%s", li.scattered,
+		         li.standing, top, li.water ? ", water over the room" : "", li.sky ? ", the sky round it" : "");
+	}
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
 	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes%s", who,
