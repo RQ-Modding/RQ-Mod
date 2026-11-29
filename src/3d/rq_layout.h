@@ -24,9 +24,9 @@
  *
  * The builder writes the room as a glTF file in memory, which rq_glb_open_room reads and checks as
  * any room's file (rq_glb.h), so everything after it is a room's: its markers, its row of the map
- * table, its walk mesh. The file holds no picture of its own: rq_layout_attach gives its two
- * pictures makers, the skin's picture read from the player's copy of the game when a model loads
- * it, and the light map made from the cells. A mod's folder holds the layout alone.
+ * table, its walk mesh. The file holds no picture of its own: rq_layout_attach gives its pictures
+ * makers, the skin's pictures read from the player's copy of the game when a model loads them, and
+ * the light map made from the cells. A mod's folder holds the layout alone.
  *
  * The layout:
  *
@@ -35,6 +35,7 @@
  *     "at": [13, 36],                     the cell of the first row's first character (optional)
  *     "cells": [ "##..##", "#....#" ],    rows from north to south: '#' solid, '.' floor,
  *     "tiles": { "c": "carpet" },         or a character tiles gives a floor tile of the skin
+ *     "props": [ { "kind": "torch", "at": [15, 36], "face": "N", "shift": 1.5 } ],
  *     "start": { "x": 15, "z": 35, "facing": "N" },
  *     "exits": { "N": [15, 36] },
  *     "spots": [[14, 35]], "wide": [[16, 35]]
@@ -44,6 +45,13 @@
  * the rows are in the middle of the grid. A tile drawn in patches (the Castle's carpet, a border
  * round its middle) joins the cells of one character side by side: two patches that touch take two
  * characters ("c" and "r" both the carpet). The markers are cells of the grid, as rq.dungeon.room's.
+ *
+ * A prop stands in a floor cell against the wall on one of its faces: a mesh prop (a torch, a
+ * window, a door, a pillar, a potted plant) is copied from the meshes of the skin's stock room in
+ * the player's copy at each build, turned to its face and moved along the wall by its shift (metres
+ * from the face's middle, east on a north or south face, north on an east or west face, -2 to 2); a
+ * tile prop (the Building's doors, shutters and graffiti) puts one of the skin's wall tiles on the
+ * face, or on the face and the next one east or north. A torch lights a pool of floor round it.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -56,20 +64,38 @@
 #include "rq_glb.h"
 
 struct cg;
+struct pol;
 
 /* The largest layout file, in bytes. */
 #define RQ_LAYOUT_MAX_FILE (1024u * 1024)
 
 struct rq_layout;
 
+/* What the builder reads from the player's copy of the game. Any call may be NULL (its part is left
+ * out, with a note). Folders and names as the game's archive holds them ("Data\PolyData\Map\
+ * mapE_news01", "mapE_base.png", in Shift-JIS). */
+struct rq_layout_game {
+	void *ctx;
+	/* one of the game's pictures as a model's load reads it (a mod's colours on it): a new 8-bit
+	 * RGBA cg, or NULL; called at each load of the room, so ctx outlives every room built */
+	struct cg *(*picture)(void *ctx, const char *folder, const char *name);
+	/* whether the picture has an alpha channel: 1 or 0, -1 when the player's copy lacks it */
+	int (*picture_alpha)(void *ctx, const char *folder, const char *name);
+	/* a stock room's model (the folder's .POL of its last part's name), parsed, or NULL */
+	struct pol *(*model)(void *ctx, const char *folder);
+	void (*free_model)(void *ctx, struct pol *pol);
+};
+
 /*
  * Reads a layout: `json` (copied) of `size` bytes, `name` its path from the mod's folder (for the
- * messages, which give a place in the layout and no file name). The report (may be NULL) gets every
- * problem (rq_glb_report_free frees it). NULL when the layout has an error: not JSON, a key it does
- * not know, a skin RQ MOD does not have, rows of different lengths, a character that is no cell, a
- * block off the grid, no floor cell, a marker that is not a cell of the grid.
+ * messages, which give a place in the layout and no file name), `game` (may be NULL; it must outlive
+ * the layout) for its props. The report (may be NULL) gets every problem (rq_glb_report_free frees
+ * it). NULL when the layout has an error: not JSON, a key it does not know, a skin RQ MOD does not
+ * have, rows of different lengths, a character that is no cell, a block off the grid, no floor cell,
+ * a marker that is not a cell of the grid, a prop the skin does not have or with no wall behind it.
  */
-struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, struct rq_glb_report *report);
+struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, const struct rq_layout_game *game,
+                                  struct rq_glb_report *report);
 void rq_layout_free(struct rq_layout *l);
 
 /* The room as a glTF file (a .glb) for rq_glb_open_room, owned by the layout. */
@@ -88,14 +114,11 @@ const struct rq_glb_marks *rq_layout_marks(const struct rq_layout *l);
  */
 int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *marks, struct rq_glb_report *report);
 
-/* Reads one of the game's pictures, a folder and a name in its archive ("Data\PolyData\Map\
- * mapE_news01", "mapE_base.png"), as a model's load reads it: a new 8-bit RGBA cg, or NULL. */
-typedef struct cg *(*rq_layout_game_fn)(void *ctx, const char *folder, const char *name);
-
-/* Gives the room's file (glb, from rq_layout_glb) its pictures' makers: the skin's picture read by
- * game(ctx, ...) at each load (ctx must outlive glb), and the light map made from the cells. The
- * makers keep what they need; the layout may be freed after. False when glb is not the layout's. */
-bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb, rq_layout_game_fn game, void *ctx);
+/* Gives the room's file (glb, from rq_layout_glb) its pictures' makers: the skin's pictures read by
+ * the layout's game calls at each load, and the light map made from the cells (and the torches).
+ * The makers keep what they need; the layout may be freed after. False when glb is not the
+ * layout's. */
+bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb);
 
 struct rq_layout_info {
 	const char *skin;       /* its name, "castle" */
@@ -104,14 +127,53 @@ struct rq_layout_info {
 	const char *picture;
 	int floor;              /* floor cells */
 	int walls, top, skirt;  /* quads */
-	int triangles, points;  /* the drawn mesh's */
+	int triangles, points;  /* the drawn mesh's (the base, the props apart) */
 	int x0, z0, x1, z1;     /* the room's square: the cells the top and the skirt cover */
 	int light_side;         /* the light map's side, in pixels */
 	int floor_tiles;        /* the floor tiles the cells use, the skin's default among them */
+	int props;              /* the layout's props, tile_props of them wall tiles */
+	int tile_props;
+	int prop_meshes;        /* the props' meshes in the file and their triangles */
+	int prop_triangles;
+	int torches;            /* the light map's pools */
+	int pictures;           /* the file's pictures, made at each load */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
 
 /* The skins RQ MOD builds, by name ("castle"); NULL past the last. */
 const char *rq_layout_skin_name(int i);
+
+/* A skin: its tileset, where its pictures and its props' meshes are in the game's archive (its
+ * stock room's folder, the picture and the model in it), how many floor tiles and props it has. */
+struct rq_layout_skin {
+	const char *name;
+	int kind;               /* the game's map kind */
+	const char *folder;     /* "Data\PolyData\Map\mapE_news01" */
+	const char *picture;    /* its tiles' picture in the folder */
+	const char *model;      /* the folder's model, "mapE_news01" (its .POL) */
+	int nfloors, nprops;
+	bool mesh_props;        /* some of its props are the model's meshes */
+};
+bool rq_layout_skin(int i, struct rq_layout_skin *out);
+
+/* A skin's floor tile k (the first is the default, '.'): its name and how it lies, "one" (a square
+ * a cell), "patches" (a nine-patch whose border goes round the cells of its character), "checker"
+ * (two squares by turns), "mix" (squares mixed a cell at a time). */
+struct rq_layout_tile_info {
+	const char *name;
+	const char *pattern;
+};
+bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out);
+
+/* A skin's prop k: its name, a mesh or a wall's tile, its width along the wall (m), the faces a
+ * tile prop takes (1 or 2), whether it lights the floor. */
+struct rq_layout_prop_info {
+	const char *name;
+	bool mesh;
+	float width;
+	int faces;
+	bool light;
+};
+bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out);
 
 #endif /* RQ_LAYOUT_H */

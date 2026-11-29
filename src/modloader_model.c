@@ -21,6 +21,7 @@
 
 #ifdef RQ_MODLOADER
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -400,6 +401,124 @@ static struct cg *layout_game_picture(void *ctx, const char *folder, const char 
 	return cg;
 }
 
+/* Whether one of the game's pictures has an alpha channel, by its header: 1, 0, -1 when it is not in
+ * ReignData.red. */
+static int layout_game_alpha(void *ctx, const char *folder, const char *name)
+{
+	struct archive *aar = rq_reign_archive();
+	struct archive_data *dfile;
+	struct cg_metrics m;
+	int r;
+
+	(void)ctx;
+	if (!aar || !(dfile = RE_get_aar_entry(aar, folder, name, "")))
+		return -1;
+	r = cg_get_metrics_data(dfile, &m) ? (m.has_alpha ? 1 : 0) : -1;
+	archive_free_data(dfile);
+	return r;
+}
+
+/* A skin's stock room's model, for the props the builder copies from it, with what its .opr says of
+ * each mesh as model_load reads it (a torch's glow added to what is under it, not blended over it). */
+static struct pol *layout_game_model(void *ctx, const char *folder)
+{
+	struct archive *aar = rq_reign_archive();
+	struct archive_data *dfile;
+	const char *stem = strrchr(folder, '\\');
+	struct pol *pol;
+
+	(void)ctx;
+	if (!aar || !(dfile = RE_get_aar_entry(aar, folder, stem ? stem + 1 : folder, ".POL")))
+		return NULL;
+	pol = pol_parse(dfile->data, dfile->size);
+	archive_free_data(dfile);
+	if (pol && (dfile = RE_get_aar_entry(aar, folder, stem ? stem + 1 : folder, ".opr"))) {
+		opr_load(dfile->data, dfile->size, pol);
+		archive_free_data(dfile);
+	}
+	return pol;
+}
+
+static void layout_game_free_model(void *ctx, struct pol *pol)
+{
+	(void)ctx;
+	pol_free(pol);
+}
+
+static const struct rq_layout_game LAYOUT_GAME = {
+	NULL, layout_game_picture, layout_game_alpha, layout_game_model, layout_game_free_model,
+};
+
+/* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
+ * picture, model, installed, floors = { { name, pattern } }, props = { { name, type ("mesh" or
+ * "tile"), width, faces, light } } }, installed whether the player's ReignData.red has the skin's
+ * picture and, when some of its props are meshes, its stock room's model. */
+static int l_layout_skins(lua_State *L)
+{
+	struct archive *aar = rq_reign_archive();
+	struct rq_layout_skin s;
+	char path[512];
+	int i;
+
+	lua_newtable(L);
+	for (i = 0; rq_layout_skin(i, &s); i++) {
+		bool installed;
+		int k;
+
+		lua_createtable(L, 0, 8);
+		lua_pushstring(L, s.name);
+		lua_setfield(L, -2, "name");
+		lua_pushinteger(L, s.kind);
+		lua_setfield(L, -2, "tileset");
+		lua_pushstring(L, s.folder);
+		lua_setfield(L, -2, "folder");
+		lua_pushstring(L, s.picture);
+		lua_setfield(L, -2, "picture");
+		lua_pushstring(L, s.model);
+		lua_setfield(L, -2, "model");
+		snprintf(path, sizeof path, "%s\\%s", s.folder, s.picture);
+		installed = aar && archive_exists_by_name(aar, path, NULL);
+		if (installed && s.mesh_props) {
+			snprintf(path, sizeof path, "%s\\%s.POL", s.folder, s.model);
+			installed = archive_exists_by_name(aar, path, NULL);
+		}
+		lua_pushboolean(L, installed);
+		lua_setfield(L, -2, "installed");
+		lua_createtable(L, s.nfloors, 0);
+		for (k = 0; k < s.nfloors; k++) {
+			struct rq_layout_tile_info t;
+			rq_layout_skin_floor(i, k, &t);
+			lua_createtable(L, 0, 2);
+			lua_pushstring(L, t.name);
+			lua_setfield(L, -2, "name");
+			lua_pushstring(L, t.pattern);
+			lua_setfield(L, -2, "pattern");
+			lua_rawseti(L, -2, k + 1);
+		}
+		lua_setfield(L, -2, "floors");
+		lua_createtable(L, s.nprops, 0);
+		for (k = 0; k < s.nprops; k++) {
+			struct rq_layout_prop_info p;
+			rq_layout_skin_prop(i, k, &p);
+			lua_createtable(L, 0, 5);
+			lua_pushstring(L, p.name);
+			lua_setfield(L, -2, "name");
+			lua_pushstring(L, p.mesh ? "mesh" : "tile");
+			lua_setfield(L, -2, "type");
+			lua_pushnumber(L, (lua_Number)lroundf(p.width * 100) / 100);
+			lua_setfield(L, -2, "width");
+			lua_pushinteger(L, p.faces);
+			lua_setfield(L, -2, "faces");
+			lua_pushboolean(L, p.light);
+			lua_setfield(L, -2, "light");
+			lua_rawseti(L, -2, k + 1);
+		}
+		lua_setfield(L, -2, "props");
+		lua_rawseti(L, -2, i + 1);
+	}
+	return 1;
+}
+
 /* model_layout_stage(file, who) -> what the room holds (model_file_stage's table with room: the
  * layout's markers, and skin: the skin's name), or nil and the error's text. Reads a layout of cells
  * (rq_layout.h), builds the room in its skin and reads what it built as a room's file
@@ -429,7 +548,7 @@ static int l_model_layout_stage(lua_State *L)
 	t_read = SDL_GetPerformanceCounter();
 	if (!data)
 		return 2;
-	layout = rq_layout_build(data, size, rel, &rep);
+	layout = rq_layout_build(data, size, rel, &LAYOUT_GAME, &rep);
 	free(data);
 	t_built = SDL_GetPerformanceCounter();
 	r = stage_report(L, who, rel, &rep, !layout, &notes);
@@ -446,7 +565,7 @@ static int l_model_layout_stage(lua_State *L)
 		return r;
 	}
 	notes += more;
-	if (!rq_layout_attach(layout, glb, layout_game_picture, NULL)) {
+	if (!rq_layout_attach(layout, glb)) {
 		rq_glb_free(glb);
 		rq_layout_free(layout);
 		lua_pushnil(L);
@@ -469,9 +588,11 @@ static int l_model_layout_stage(lua_State *L)
 	stage_times(t0, t_read - t0, ms, disk);
 	snprintf(build_ms, sizeof build_ms, "%.1f", (double)(t_built - t_read) * 1000.0 / (double)SDL_GetPerformanceFrequency());
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
-	       "cells, %d walls, a top of %d cells, %d triangles, %d points, a walk mesh of %d triangles, a light map of %d "
-	       "by %d, %d notes", who, rel, ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, info.triangles,
-	       li.points, info.walk_triangles, li.light_side, li.light_side, notes);
+	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
+	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes", who, rel,
+	       ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, li.props, li.tile_props, li.prop_meshes,
+	       li.prop_triangles, li.torches, info.triangles, li.points, info.walk_triangles, li.light_side, li.light_side,
+	       li.pictures, notes);
 	push_contents(L, glb, notes);
 	push_room_marks(L, rq_layout_marks(layout));
 	lua_setfield(L, -2, "room");
@@ -1129,6 +1250,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_room");
 	lua_pushcfunction(L, l_model_layout_stage);
 	lua_setfield(L, priv, "model_layout_stage");
+	lua_pushcfunction(L, l_layout_skins);
+	lua_setfield(L, priv, "layout_skins");
 	lua_pushcfunction(L, l_room_floor);
 	lua_setfield(L, priv, "room_floor");
 	lua_pushcfunction(L, l_model_file_unstage);

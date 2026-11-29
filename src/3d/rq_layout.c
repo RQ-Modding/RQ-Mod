@@ -16,25 +16,39 @@
 
 /*
  * rq_layout (rq_layout.h): a room built from a layout of cells, as the game builds its stock rooms.
- * What a skin is, measured on the game's Castle rooms (mapE_news01 and the nine others):
+ * What a skin is, measured on the game's stock rooms of each built tileset (the Castle's mapE_news01
+ * and the nine others, Malgrid's three mapO, mapOb and mapOc, the Building's mapC):
  *
  * - Each face is a quad of its own (four points of its own), with one tile of the tileset's picture:
- *   a picture of 4 by 4 tiles, each taken 1 pixel inside its square. A floor or a top tile lies with
- *   the picture's top to the north; a wall's tile stands with its top at the wall's top and its left
- *   at the wall's left as seen from the floor.
- * - The floor at 0 m on each floor cell. The Castle's carpet is a nine-patch of tiles: a cell takes
- *   its column by whether the carpet goes on to its west and east, its row by north and south.
- * - A wall 4 m high on each edge between a floor cell and a solid one (or the grid's edge).
+ *   a picture 4 tiles across (4 down, the Building's 8), each taken 1 pixel inside its square. A floor
+ *   or a top tile lies with the picture's top to the north; a wall's tile stands with its top at the
+ *   wall's top and its left at the wall's left as seen from the floor.
+ * - The floor at 0 m on each floor cell, a tile each. The Castle's carpet is a nine-patch of tiles: a
+ *   cell takes its column by whether the carpet goes on to its west and east, its row by north and
+ *   south. Malgrid's plates are a chessboard of two tiles; the Building's tiles one of nine a cell,
+ *   drawn by the cell from the counts in the game's rooms.
+ * - A wall 4 m high on each edge between a floor cell and a solid one (or the grid's edge). The
+ *   Castle's and the Building's walls are one tile; Malgrid's take a straight wall's left end, its
+ *   middle and its right end, and a tile of their own for a wall one cell long. (The game's Malgrid
+ *   rooms are put together from pieces whose walls end where two pieces meet; a layout has no
+ *   pieces, so its walls end only where they turn.)
  * - The top at 4 m over the solid cells of the room's square: the game's 30 by 30 cells in the
  *   middle of the grid (10 to 39), grown to 3 cells past a floor that leaves it. Its points are
  *   black but where they touch a floor cell (the rim).
  * - A skirt round the square, -4 m to 4 m, black, facing out.
  * - The walk mesh: two triangles a floor cell, its points shared, a little over the floor.
+ * - The props: the Castle's torches, windows and doors, Malgrid's pillars and doors and the
+ *   Building's potted plants and posters are meshes of a stock room's model, copied from one copy
+ *   there (its points, turned a quarter at a time and moved to the prop's place against its wall)
+ *   with the game's materials and pictures. They are read from the player's ReignData.red when the
+ *   room is built and never kept or written into a mod. The game's own copies stand where its
+ *   designer put them, up to 12 cm from where a copy of the first one stands. The Building's doors,
+ *   shutters and graffiti are tiles of its wall's picture in the place of the plain wall's.
  * - The light: the game's rooms have a light map from above (the floor dark at the walls' feet,
- *   lighter 4 m from them, darker still in a corner) and their walls dark at the foot. Here the floor
- *   takes a light map made from the cells (make_light), and the walls, the top and the skirt their
- *   light from their points' colours, with a light map's white border under them: the game's walls'
- *   colours at their feet and tops, as its light map gives them.
+ *   lighter 4 m from them, darker still in a corner, lighter round a torch) and their walls dark at
+ *   the foot. Here the floor takes a light map made from the cells and the torches (make_light), and
+ *   the walls, the top and the skirt their light from their points' colours, with a light map's white
+ *   border under them: the game's walls' colours at their feet and tops, as its light map gives them.
  */
 
 #include <math.h>
@@ -48,7 +62,9 @@
 #include "cJSON.h"
 #include "system4.h"
 #include "system4/cg.h"
+#include "system4/utfsjis.h"
 
+#include "3d_internal.h"
 #include "rq_glb.h"
 #include "rq_layout.h"
 
@@ -69,16 +85,57 @@
 
 /* ---- the skins ---- */
 
+struct square {
+	int8_t col, row;
+};
+
+struct weighted {
+	int8_t col, row;
+	int16_t weight;
+};
+
+enum tile_kind {
+	TILE_ONE,              /* one square */
+	TILE_NINE,             /* a nine-patch of 3 by 3 squares (the Castle's carpet) */
+	TILE_CHECKER,          /* two squares by turns, as a chessboard's */
+	TILE_MIX,              /* one of several squares a cell, by their weights and the cell */
+};
+
 struct tile {
 	const char *name;
-	int col, row;          /* its square in the picture; a nine-patch's top left */
-	bool nine;             /* a nine-patch of 3 by 3 squares (the carpet) */
+	int kind;
+	int col, row;          /* its square; a nine-patch's top left; a checker's where x + z is even */
+	int col2, row2;        /* a checker's where x + z is odd */
+	const struct weighted *mix;
+	int nmix;
+};
+
+enum prop_how {
+	PROP_MESH,             /* meshes copied from the skin's stock room, standing against a wall */
+	PROP_TILE,             /* a wall's tile in the place of the skin's, on one face or two */
+};
+
+struct prop_kind {
+	const char *name;
+	int how;
+	/* PROP_MESH: the stock room's meshes, by their names (a copy's number after it), and where the
+	 * copy taken stands there: its anchor on the wall's line (m east, m north) and the face */
+	const char *parts[3];
+	int nparts;
+	float src_e, src_n;
+	char src_face;
+	bool torch;            /* it lights the floor round it (the light map's pool) */
+	/* PROP_TILE: its squares, a face each, left to right seen from the floor: on its cell's face and
+	 * on the next cell's east (a north or south face) or north (an east or west face) */
+	struct square tiles[2];
+	int ntiles;
+	float width;           /* PROP_MESH: its width along the wall (m), the faces it covers */
 };
 
 struct skin {
 	const char *name;
 	int kind;              /* the game's map kind (tileset) */
-	const char *folder;    /* the stock room whose folder holds its picture, in the game's archive */
+	const char *folder;    /* the stock room whose folder holds its picture and its props' model */
 	const char *picture;
 	const char *material;  /* the game's material's name */
 	int pic_w, pic_h, tile_px, inset_px;
@@ -86,40 +143,185 @@ struct skin {
 	float walk_y;          /* the walk mesh's height over the floor */
 	const struct tile *floors;   /* the first is the default floor, '.' */
 	int nfloors;
-	int wall[2], top[2];   /* their squares */
+	/* a wall's square by its place in a straight wall seen from the floor: its left end, between,
+	 * its right end, a wall of one cell (all one square in a skin whose walls are one picture) */
+	struct square wall_left, wall_mid, wall_right, wall_one;
+	struct square top, skirt;
 	uint8_t light_wall[3]; /* the floor's light map at a wall's foot */
 	uint8_t light_open[3]; /* and 4 m from every wall */
 	uint8_t wall_foot[3], wall_top[3];   /* the walls' light at their feet and tops */
 	uint8_t rim[3];        /* the top's light where it touches the floor */
 	float corner;          /* how much a second wall darkens the floor (a corner, a corridor) */
+	const struct prop_kind *props;
+	int nprops;
 };
 
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+/* The Castle (mapE): a stone floor, slabs, bricks, an inlay and a carpet; one wall picture; its
+ * torches, windows and doors. */
 static const struct tile CASTLE_FLOORS[] = {
-	{ "stone", 0, 3, false },
-	{ "slabs", 1, 3, false },
-	{ "bricks", 2, 3, false },
-	{ "inlay", 3, 1, false },
-	{ "carpet", 0, 0, true },
+	{ "stone", TILE_ONE, 0, 3 },
+	{ "slabs", TILE_ONE, 1, 3 },
+	{ "bricks", TILE_ONE, 2, 3 },
+	{ "inlay", TILE_ONE, 3, 1 },
+	{ "carpet", TILE_NINE, 0, 0 },
 };
 
+static const struct prop_kind CASTLE_PROPS[] = {
+	{ "torch", PROP_MESH, { "syokudai_tuuro", "fire(both)", "lightA(alpha)" }, 3, 122.0f, 92.0f, 'N', true, { { 0 } }, 0,
+	  0.85f },
+	{ "window", PROP_MESH, { "window_mapE" }, 1, 66.0f, 120.0f, 'N', false, { { 0 } }, 0, 1.9f },
+	{ "door", PROP_MESH, { "door" }, 1, 120.0f, 148.0f, 'N', false, { { 0 } }, 0, 8.1f },
+};
+
+/* Malgrid (mapO, and its X strata's mapOb and mapOc in their colours): plates as a chessboard,
+ * flagstones; walls of one picture in four squares, a straight wall's ends and middle; its pillars
+ * and doors. */
+static const struct tile MALGRID_FLOORS[] = {
+	{ "plates", TILE_CHECKER, 1, 0, 0, 0 },
+	{ "plate", TILE_ONE, 0, 0 },
+	{ "dark-plate", TILE_ONE, 1, 0 },
+	{ "flagstone", TILE_ONE, 0, 1 },
+};
+
+static const struct prop_kind MALGRID_PROPS[] = {
+	{ "pillar", PROP_MESH, { "hasira_maoO" }, 1, 78.0f, 100.0f, 'S', false, { { 0 } }, 0, 2.8f },
+	{ "door", PROP_MESH, { "tobira_mapO" }, 1, 120.0f, 148.0f, 'N', false, { { 0 } }, 0, 8.0f },
+};
+
+/* The Building (mapC): tiles of nine squares mixed a cell at a time (by the game's stock rooms'
+ * counts), a star; one wall picture, with shutters, doors and graffiti in its place; its potted
+ * plants and posters. */
+static const struct weighted BUILDING_MIX[] = {
+	{ 0, 0, 306 }, { 2, 3, 156 }, { 2, 1, 151 }, { 1, 3, 123 }, { 2, 2, 104 },
+	{ 1, 2, 91 }, { 0, 1, 90 }, { 1, 1, 87 }, { 0, 2, 75 },
+};
+
+static const struct tile BUILDING_FLOORS[] = {
+	{ "tiles", TILE_MIX, 0, 0, 0, 0, BUILDING_MIX, COUNT(BUILDING_MIX) },
+	{ "star", TILE_ONE, 2, 0 },
+	{ "tiles-1", TILE_ONE, 0, 0 },
+	{ "tiles-2", TILE_ONE, 0, 1 },
+	{ "tiles-3", TILE_ONE, 1, 1 },
+	{ "tiles-4", TILE_ONE, 2, 1 },
+	{ "tiles-5", TILE_ONE, 0, 2 },
+	{ "tiles-6", TILE_ONE, 2, 2 },
+	{ "tiles-7", TILE_ONE, 2, 3 },
+	{ "cracked", TILE_ONE, 1, 2 },
+	{ "chipped", TILE_ONE, 1, 3 },
+};
+
+static const struct prop_kind BUILDING_PROPS[] = {
+	{ "plant", PROP_MESH, { "hati", "leef_ueki(both)" }, 2, 84.88f, 116.0f, 'N', false, { { 0 } }, 0, 1.7f },
+	{ "poster", PROP_MESH, { "posta-" }, 1, 80.57f, 108.0f, 'N', false, { { 0 } }, 0, 1.85f },
+	{ "door", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 1, 0 } }, 1 },
+	{ "double-door", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 0, 7 }, { 1, 7 } }, 2 },
+	{ "shutter", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 3, 1 } }, 1 },
+	{ "half-shutter", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 3, 2 } }, 1 },
+	{ "graffiti-1", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 3, 3 } }, 1 },
+	{ "graffiti-2", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 3, 4 } }, 1 },
+	{ "graffiti-3", PROP_TILE, { NULL }, 0, 0, 0, 0, false, { { 3, 5 } }, 1 },
+};
+
+#define CASTLE_WALL .wall_left = { 3, 0 }, .wall_mid = { 3, 0 }, .wall_right = { 3, 0 }, .wall_one = { 3, 0 }
+#define MALGRID_WALL .wall_left = { 0, 3 }, .wall_mid = { 1, 3 }, .wall_right = { 2, 3 }, .wall_one = { 3, 3 }
+#define MALGRID_SKIN(nm, k, dir) \
+	.name = nm, .kind = k, .folder = "Data\\PolyData\\Map\\" dir, .picture = "mapO_base.png", .material = "baseA", \
+	.pic_w = 512, .pic_h = 512, .tile_px = 128, .inset_px = 1, .height = 4.0f, .walk_y = 0.0557f, \
+	.floors = MALGRID_FLOORS, .nfloors = COUNT(MALGRID_FLOORS), MALGRID_WALL, .top = { 1, 2 }, .skirt = { 1, 3 }, \
+	.corner = 0.4f, .props = MALGRID_PROPS, .nprops = COUNT(MALGRID_PROPS)
+
+/* Measured on each tileset's ten stock rooms by scripts (the light's colours on the game's light
+ * maps and walls, the squares on the game's floors and walls, the props' meshes in news01). */
 static const struct skin SKINS[] = {
 	{
 		.name = "castle", .kind = 5,
 		.folder = "Data\\PolyData\\Map\\mapE_news01", .picture = "mapE_base.png", .material = "baseA",
 		.pic_w = 512, .pic_h = 512, .tile_px = 128, .inset_px = 1,
 		.height = 4.0f, .walk_y = 0.0557f,
-		.floors = CASTLE_FLOORS, .nfloors = sizeof CASTLE_FLOORS / sizeof CASTLE_FLOORS[0],
-		.wall = { 3, 0 }, .top = { 3, 2 },
+		.floors = CASTLE_FLOORS, .nfloors = COUNT(CASTLE_FLOORS),
+		CASTLE_WALL, .top = { 3, 2 }, .skirt = { 3, 0 },
 		.light_wall = { 164, 139, 99 }, .light_open = { 240, 232, 218 },
 		.wall_foot = { 159, 134, 93 }, .wall_top = { 227, 217, 199 }, .rim = { 225, 214, 196 },
 		.corner = 0.4f,
+		.props = CASTLE_PROPS, .nprops = COUNT(CASTLE_PROPS),
+	},
+	{
+		MALGRID_SKIN("malgrid", 14, "mapO_news01"),
+		.light_wall = { 157, 138, 105 }, .light_open = { 206, 193, 172 },
+		.wall_foot = { 120, 96, 55 }, .wall_top = { 226, 217, 204 }, .rim = { 225, 217, 203 },
+	},
+	{
+		MALGRID_SKIN("malgrid-x", 20, "mapOb_news01"),
+		.light_wall = { 157, 138, 105 }, .light_open = { 206, 193, 172 },
+		.wall_foot = { 120, 96, 55 }, .wall_top = { 226, 217, 204 }, .rim = { 225, 217, 203 },
+	},
+	{
+		MALGRID_SKIN("malgrid-x-deep", 21, "mapOc_news01"),
+		.light_wall = { 105, 146, 157 }, .light_open = { 172, 199, 206 },
+		.wall_foot = { 55, 107, 120 }, .wall_top = { 204, 221, 225 }, .rim = { 203, 221, 225 },
+	},
+	{
+		.name = "building", .kind = 3,
+		.folder = "Data\\PolyData\\Map\\mapC_news01", .picture = "mapC_base.png", .material = "baseA",
+		.pic_w = 512, .pic_h = 1024, .tile_px = 128, .inset_px = 1,
+		.height = 4.0f, .walk_y = 0.0557f,
+		.floors = BUILDING_FLOORS, .nfloors = COUNT(BUILDING_FLOORS),
+		CASTLE_WALL, .top = { 0, 3 }, .skirt = { 3, 0 },
+		.light_wall = { 153, 141, 125 }, .light_open = { 227, 220, 214 },
+		.wall_foot = { 134, 122, 103 }, .wall_top = { 237, 232, 227 }, .rim = { 233, 228, 224 },
+		.corner = 0.4f,
+		.props = BUILDING_PROPS, .nprops = COUNT(BUILDING_PROPS),
 	},
 };
-#define NSKINS ((int)(sizeof SKINS / sizeof SKINS[0]))
+#define NSKINS COUNT(SKINS)
 
 const char *rq_layout_skin_name(int i)
 {
 	return i >= 0 && i < NSKINS ? SKINS[i].name : NULL;
+}
+
+bool rq_layout_skin(int i, struct rq_layout_skin *out)
+{
+	if (i < 0 || i >= NSKINS)
+		return false;
+	const struct skin *s = &SKINS[i];
+	memset(out, 0, sizeof *out);
+	out->name = s->name;
+	out->kind = s->kind;
+	out->folder = s->folder;
+	out->picture = s->picture;
+	out->model = strrchr(s->folder, '\\') + 1;
+	out->nfloors = s->nfloors;
+	out->nprops = s->nprops;
+	for (int k = 0; k < s->nprops; k++)
+		out->mesh_props |= s->props[k].how == PROP_MESH;
+	return true;
+}
+
+bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out)
+{
+	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nfloors)
+		return false;
+	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix" };
+	const struct tile *t = &SKINS[i].floors[k];
+	out->name = t->name;
+	out->pattern = PATTERNS[t->kind];
+	return true;
+}
+
+bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out)
+{
+	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nprops)
+		return false;
+	const struct prop_kind *p = &SKINS[i].props[k];
+	out->name = p->name;
+	out->mesh = p->how == PROP_MESH;
+	out->width = p->how == PROP_MESH ? p->width : CELL * p->ntiles;
+	out->faces = p->how == PROP_MESH ? 1 : p->ntiles;
+	out->light = p->torch;
+	return true;
 }
 
 /* ---- the layout ---- */
@@ -133,10 +335,34 @@ struct light_map {
 	int px;                /* in pixels */
 };
 
+/* A prop of the layout: its kind in the skin's list, its cell, the face it stands against and its
+ * place along that face (m east on a north or south face, m north on an east or west face). */
+struct placed {
+	int kind;
+	int x, z;
+	char face;
+	float shift;
+};
+
+/* The faces of a cell, as a wall square's override is kept: north, east, south, west. */
+#define FACES "NESW"
+
+struct torch {
+	float e, n;            /* the pool's middle on the floor (m east, m north) */
+};
+
 struct rq_layout {
 	const struct skin *skin;
+	const struct rq_layout_game *game;
 	uint8_t cells[GRID * GRID];   /* x + GRID * z */
 	int8_t tile_of[128];          /* a cell's character -> its floor tile's place in the skin's list */
+	struct square face_tile[GRID * GRID * 4];   /* a prop's wall square on a face, col -1 when none */
+	struct placed *props;
+	int nprops;
+	struct torch *torches;
+	int ntorches;
+	char **images;                /* the game's pictures the props' materials name, in the file's order */
+	int nimages;
 	int x0, z0, x1, z1;           /* the room's square */
 	struct light_map light;
 	struct rq_glb_marks marks;
@@ -387,7 +613,8 @@ static void read_marks(struct ctx *c, const cJSON *root, struct rq_glb_marks *m)
 	m->nwide = read_cells(c, cJSON_GetObjectItemCaseSensitive(root, "wide"), "wide", &m->wide);
 }
 
-static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "tiles", "start", "exits", "spots", "wide" };
+static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "tiles", "props", "start", "exits", "spots",
+                                    "wide" };
 
 /* The layout's keys, its skin, its tiles, its cells and their place; false after an error. */
 static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
@@ -398,7 +625,7 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 			known |= !strcmp(k->string, KEYS[i]);
 		if (!known)
 			problem(c, true, "keys a layout does not have", "the layout has a key \"%.40s\" RQ MOD does not know (a "
-			        "layout's keys: skin, cells, at, tiles, start, exits, spots, wide)", k->string);
+			        "layout's keys: skin, cells, at, tiles, props, start, exits, spots, wide)", k->string);
 		for (const cJSON *p = root->child; p != k; p = p->next) {
 			if (!strcmp(p->string, k->string)) {
 				problem(c, true, "keys given twice", "the key \"%.40s\" is given twice", k->string);
@@ -533,6 +760,211 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 	if (!c->nerrors && !nfloor)
 		problem(c, true, "layouts with no floor", "the layout has no floor cell ('.', or a character tiles gives)");
 	return !c->nerrors;
+}
+
+/* ---- the props ---- */
+
+/* The most props a layout holds. */
+#define MAX_PROPS 256
+
+static const char *const FACE_NAMES[4] = { "north", "east", "south", "west" };   /* FACES' order */
+
+static int face_index(char f)
+{
+	const char *p = f ? strchr(FACES, f) : NULL;
+	return p ? (int)(p - FACES) : -1;
+}
+
+/* Whether cell x, z's face f is a wall: the cell floor, the one across the face solid or off the grid. */
+static bool face_is_wall(const struct rq_layout *l, int x, int z, char f)
+{
+	return is_floor(l, x, z) && !is_floor(l, x + (f == 'E') - (f == 'W'), z + (f == 'N') - (f == 'S'));
+}
+
+/* The step along face f toward the east (a north or south face) or the north (an east or west face). */
+static void along(char f, int *dx, int *dz)
+{
+	*dx = f == 'N' || f == 'S';
+	*dz = f == 'E' || f == 'W';
+}
+
+static void prop_list(const struct skin *s, char *out, size_t n)
+{
+	out[0] = 0;
+	for (int i = 0; i < s->nprops; i++) {
+		size_t len = strlen(out);
+		snprintf(out + len, n - len, "%s%s", i ? ", " : "", s->props[i].name);
+	}
+}
+
+/* The layout's props: each against a wall of its floor cell, a mesh prop over the faces its width
+ * covers, a wall's tile on its face (or two); false after an error. */
+static bool read_props(struct ctx *c, struct rq_layout *l, const cJSON *root)
+{
+	for (int i = 0; i < GRID * GRID * 4; i++)
+		l->face_tile[i].col = -1;
+	const cJSON *v = cJSON_GetObjectItemCaseSensitive(root, "props");
+	if (!v)
+		return true;
+	int errors = c->nerrors;
+	char names[300];
+	prop_list(l->skin, names, sizeof names);
+	if (!cJSON_IsArray(v)) {
+		problem(c, true, "props of another shape", "props must be a list: [{ \"kind\": \"%s\", \"at\": [x, z], \"face\": "
+		        "\"N\" }] (the %s skin's props: %s)", l->skin->nprops ? l->skin->props[0].name : "torch", l->skin->name,
+		        names);
+		return false;
+	}
+	int n = cJSON_GetArraySize(v);
+	if (n > MAX_PROPS) {
+		problem(c, true, "layouts with too many props", "props holds %d props: a layout holds %d at most", n, MAX_PROPS);
+		return false;
+	}
+	l->props = xcalloc(n ? n : 1, sizeof *l->props);
+	for (int i = 0; i < n; i++) {
+		const cJSON *p = cJSON_GetArrayItem(v, i);
+		char field[48];
+		snprintf(field, sizeof field, "props[%d]", i + 1);
+		if (!cJSON_IsObject(p)) {
+			problem(c, true, "props of another shape", "%s must be { \"kind\": \"%s\", \"at\": [x, z], \"face\": \"N\" }",
+			        field, l->skin->nprops ? l->skin->props[0].name : "torch");
+			continue;
+		}
+		const cJSON *jk = NULL, *ja = NULL, *jf = NULL, *jsh = NULL;
+		bool ok = true;
+		for (const cJSON *k = p->child; k; k = k->next) {
+			if (!strcmp(k->string, "kind"))
+				jk = k;
+			else if (!strcmp(k->string, "at"))
+				ja = k;
+			else if (!strcmp(k->string, "face"))
+				jf = k;
+			else if (!strcmp(k->string, "shift"))
+				jsh = k;
+			else {
+				problem(c, true, "props of another shape", "%s has a key \"%.40s\" a prop does not have (kind, at, face, "
+				        "shift)", field, k->string);
+				ok = false;
+			}
+		}
+		if (!ok)
+			continue;
+		int kind = -1;
+		if (!cJSON_IsString(jk)) {
+			problem(c, true, "props of another shape", "%s needs a kind, one of the %s skin's props (%s)", field,
+			        l->skin->name, names);
+			continue;
+		}
+		for (int k = 0; k < l->skin->nprops; k++) {
+			if (!strcmp(jk->valuestring, l->skin->props[k].name))
+				kind = k;
+		}
+		if (kind < 0) {
+			problem(c, true, "props a skin does not have", "%s: \"%.40s\" is not one of the %s skin's props (%s)", field,
+			        jk->valuestring, l->skin->name, names);
+			continue;
+		}
+		const struct prop_kind *pk = &l->skin->props[kind];
+		int x, z;
+		char at_field[64];
+		snprintf(at_field, sizeof at_field, "%s's at", field);
+		if (!ja) {
+			problem(c, true, "props of another shape", "%s (a %s) needs \"at\": the floor cell it stands in, [x, z]", field,
+			        pk->name);
+			continue;
+		}
+		if (!read_cell(c, ja, at_field, &x, &z, NULL))
+			continue;
+		const char *f = cJSON_IsString(jf) ? jf->valuestring : NULL;
+		if (!f || !f[0] || f[1] || face_index(f[0]) < 0) {
+			problem(c, true, "props of another shape", "%s (a %s) needs a face: \"N\", \"E\", \"S\" or \"W\", the side of "
+			        "its cell whose wall it stands against", field, pk->name);
+			continue;
+		}
+		float shift = 0;
+		if (jsh && pk->how == PROP_TILE) {
+			problem(c, true, "props of another shape", "%s: a %s takes the whole face of its cell%s: it has no shift", field,
+			        pk->name, pk->ntiles > 1 ? " and the next" : "");
+			continue;
+		}
+		if (jsh) {
+			if (!cJSON_IsNumber(jsh) || !(jsh->valuedouble >= -2 && jsh->valuedouble <= 2)) {
+				problem(c, true, "props of another shape", "%s: its shift must be a number of metres from -2 to 2, along "
+				        "the wall from the middle of its cell's face (east on a north or south face, north on an east or "
+				        "west face)", field);
+				continue;
+			}
+			shift = (float)jsh->valuedouble;
+		}
+		char face = f[0];
+		int fi = face_index(face);
+		if (!is_floor(l, x, z)) {
+			problem(c, true, "props on solid cells", "%s (a %s) is on cell %d,%d, which is solid: a prop stands in a "
+			        "floor cell, against one of its walls", field, pk->name, x, z);
+			continue;
+		}
+		if (!face_is_wall(l, x, z, face)) {
+			problem(c, true, "props with no wall behind them", "%s (a %s): cell %d,%d has no wall on its %s side (the "
+			        "cell beside it is floor): a prop stands against a wall", field, pk->name, x, z, FACE_NAMES[fi]);
+			continue;
+		}
+		int dx, dz;
+		along(face, &dx, &dz);
+		if (pk->how == PROP_TILE) {
+			bool placed = true;
+			for (int t = 0; t < pk->ntiles && placed; t++) {
+				int cx = x + dx * t, cz = z + dz * t;
+				if (!face_is_wall(l, cx, cz, face)) {
+					problem(c, true, "props with no wall behind them", "%s (a %s) takes cell %d,%d's %s side too, which "
+					        "has no wall: it covers its cell's face and the next one %s", field, pk->name, cx, cz,
+					        FACE_NAMES[fi], dx ? "east" : "north");
+					placed = false;
+					break;
+				}
+				if (l->face_tile[(cx + GRID * cz) * 4 + fi].col >= 0) {
+					problem(c, true, "props on one face", "%s (a %s) is on cell %d,%d's %s side, which another prop's "
+					        "tile already takes", field, pk->name, cx, cz, FACE_NAMES[fi]);
+					placed = false;
+				}
+			}
+			if (!placed)
+				continue;
+			/* left to right seen from the floor: from the west on a north face, the east on a south one, the
+			 * north on an east one, the south on a west one */
+			bool flip = face == 'S' || face == 'E';
+			for (int t = 0; t < pk->ntiles; t++) {
+				int cx = x + dx * t, cz = z + dz * t;
+				l->face_tile[(cx + GRID * cz) * 4 + fi] = pk->tiles[flip ? pk->ntiles - 1 - t : t];
+			}
+		} else {
+			/* the faces under its width, past half a metre of each: a wall, or a solid cell it goes into
+			 * (behind the wall across it, as a door's frame goes into a corridor's sides) */
+			float lo = shift - pk->width / 2, hi = shift + pk->width / 2;
+			bool placed = true;
+			for (int k = -3; k <= 3 && placed; k++) {
+				float a = 4.0f * k - 2, b = 4.0f * k + 2;
+				float over = (hi < b ? hi : b) - (lo > a ? lo : a);
+				if (k == 0 || over <= 0.5f)
+					continue;
+				int cx = x + dx * k, cz = z + dz * k;
+				if (is_floor(l, cx, cz) && !face_is_wall(l, cx, cz, face)) {
+					problem(c, true, "props with no wall behind them", "%s (a %s, %.1f m wide) covers cell %d,%d's %s "
+					        "side too, which is open floor: move it along the wall (its shift) or give it a wall there",
+					        field, pk->name, pk->width, cx, cz, FACE_NAMES[fi]);
+					placed = false;
+				}
+			}
+			if (!placed)
+				continue;
+		}
+		struct placed *pl = &l->props[l->nprops++];
+		pl->kind = kind;
+		pl->x = x;
+		pl->z = z;
+		pl->face = face;
+		pl->shift = shift;
+	}
+	return c->nerrors == errors;
 }
 
 /* ---- the geometry ---- */
@@ -682,23 +1114,79 @@ static void upright_quad(struct geo *g, const struct rq_layout *l, const float l
 	quad(g, p, n, uv, luv, col);
 }
 
+static bool same_cell(const struct rq_layout *l, int x, int z, uint8_t me)
+{
+	return x >= 0 && x < GRID && z >= 0 && z < GRID && l->cells[x + GRID * z] == me;
+}
+
+/* Whether the patch of character me goes on across the corner toward (x + dx, z + dz) alone: the
+ * cell across it of me, the two beside it floor of another character (a wall's corner between
+ * them keeps two patches apart). */
+static bool across_corner(const struct rq_layout *l, int x, int z, int dx, int dz, uint8_t me)
+{
+	return same_cell(l, x + dx, z + dz, me) && is_floor(l, x + dx, z) && is_floor(l, x, z + dz) &&
+	       !same_cell(l, x + dx, z, me) && !same_cell(l, x, z + dz, me);
+}
+
 /* The floor tile of a floor cell, a nine-patch's square by its neighbours of the same character:
- * two patches of one tile side by side are two characters ("c" and "r" both the carpet). */
+ * two patches of one tile side by side are two characters ("c" and "r" both the carpet). A patch
+ * that goes on only across a cell's corner, over open floor, counts on both of the corner's sides:
+ * a ring round a hole, its corners cut, takes the border of the square it fills, as the game's
+ * rooms draw one, while two patches whose corners meet at a wall's corner keep their own. */
 static struct rect floor_rect(const struct rq_layout *l, int x, int z)
 {
 	const struct skin *s = l->skin;
 	int t = l->tile_of[l->cells[x + GRID * z]];
 	const struct tile *tl = &s->floors[t];
-	if (!tl->nine)
+	if (tl->kind == TILE_ONE)
 		return tile_rect(s, tl->col, tl->row);
+	if (tl->kind == TILE_CHECKER)
+		return (x + z) % 2 ? tile_rect(s, tl->col2, tl->row2) : tile_rect(s, tl->col, tl->row);
+	if (tl->kind == TILE_MIX) {
+		/* a hash of the cell, so a layout always gives the same floor */
+		uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u;
+		h ^= h >> 13;
+		h *= 0x5bd1e995u;
+		h ^= h >> 15;
+		int total = 0;
+		for (int i = 0; i < tl->nmix; i++)
+			total += tl->mix[i].weight;
+		int pick = (int)(h % (uint32_t)total);
+		for (int i = 0; i < tl->nmix; i++) {
+			if (pick < tl->mix[i].weight)
+				return tile_rect(s, tl->mix[i].col, tl->mix[i].row);
+			pick -= tl->mix[i].weight;
+		}
+		return tile_rect(s, tl->mix[0].col, tl->mix[0].row);
+	}
 	uint8_t me = l->cells[x + GRID * z];
-	bool w = x > 0 && l->cells[x - 1 + GRID * z] == me;
-	bool e = x < GRID - 1 && l->cells[x + 1 + GRID * z] == me;
-	bool n = z < GRID - 1 && l->cells[x + GRID * (z + 1)] == me;
-	bool so = z > 0 && l->cells[x + GRID * (z - 1)] == me;
+	bool w = same_cell(l, x - 1, z, me), e = same_cell(l, x + 1, z, me);
+	bool n = same_cell(l, x, z + 1, me), so = same_cell(l, x, z - 1, me);
+	bool ne = across_corner(l, x, z, 1, 1, me), nw = across_corner(l, x, z, -1, 1, me);
+	bool se = across_corner(l, x, z, 1, -1, me), sw = across_corner(l, x, z, -1, -1, me);
+	w = w || nw || sw;
+	e = e || ne || se;
+	n = n || ne || nw;
+	so = so || se || sw;
 	int col = !w && e ? 0 : w && !e ? 2 : 1;
 	int row = !n && so ? 0 : n && !so ? 2 : 1;
 	return tile_rect(s, tl->col + col, tl->row + row);
+}
+
+/* The square of cell x, z's wall on face f: a prop's, else the skin's by the wall's place in its
+ * straight wall seen from the floor (its left end, its middle, its right end, a wall of one cell). */
+static struct rect wall_rect(const struct rq_layout *l, int x, int z, char f)
+{
+	const struct skin *s = l->skin;
+	const struct square *o = &l->face_tile[(x + GRID * z) * 4 + face_index(f)];
+	if (o->col >= 0)
+		return tile_rect(s, o->col, o->row);
+	/* the step to the left seen from the floor: looking north the west, south the east, east the
+	 * north, west the south */
+	int lx = f == 'N' ? -1 : f == 'S' ? 1 : 0, lz = f == 'E' ? 1 : f == 'W' ? -1 : 0;
+	bool left = face_is_wall(l, x + lx, z + lz, f), right = face_is_wall(l, x - lx, z - lz, f);
+	struct square q = left && right ? s->wall_mid : left ? s->wall_right : right ? s->wall_left : s->wall_one;
+	return tile_rect(s, q.col, q.row);
 }
 
 /* Whether the corner between cells (cx - 1 .. cx, cz - 1 .. cz) touches a floor cell. */
@@ -714,8 +1202,8 @@ static void build_geometry(struct rq_layout *l, struct geo *g, int *nfloor, int 
 	colour(foot, s->wall_foot);
 	colour(wtop, s->wall_top);
 	colour(rim, s->rim);
-	struct rect wall = tile_rect(s, s->wall[0], s->wall[1]);
-	struct rect top = tile_rect(s, s->top[0], s->top[1]);
+	struct rect skirt = tile_rect(s, s->skirt.col, s->skirt.row);
+	struct rect top = tile_rect(s, s->top.col, s->top.row);
 	const float H = s->height;
 	*nfloor = *nwalls = *ntop = *nskirt = 0;
 
@@ -732,22 +1220,22 @@ static void build_geometry(struct rq_layout *l, struct geo *g, int *nfloor, int 
 			float X0 = CELL * x, X1 = CELL * x + CELL, S = -CELL * z, Nn = -CELL * z - CELL;   /* file's z */
 			if (!is_floor(l, x, z + 1)) {   /* north wall, facing south */
 				float a[2] = { X0, Nn }, b[2] = { X1, Nn }, n[3] = { 0, 0, 1 };
-				upright_quad(g, l, a, b, 0, H, n, wall, foot, wtop);
+				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'N'), foot, wtop);
 				(*nwalls)++;
 			}
 			if (!is_floor(l, x, z - 1)) {   /* south wall, facing north */
 				float a[2] = { X1, S }, b[2] = { X0, S }, n[3] = { 0, 0, -1 };
-				upright_quad(g, l, a, b, 0, H, n, wall, foot, wtop);
+				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'S'), foot, wtop);
 				(*nwalls)++;
 			}
 			if (!is_floor(l, x + 1, z)) {   /* east wall, facing west */
 				float a[2] = { X1, Nn }, b[2] = { X1, S }, n[3] = { -1, 0, 0 };
-				upright_quad(g, l, a, b, 0, H, n, wall, foot, wtop);
+				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'E'), foot, wtop);
 				(*nwalls)++;
 			}
 			if (!is_floor(l, x - 1, z)) {   /* west wall, facing east */
 				float a[2] = { X0, S }, b[2] = { X0, Nn }, n[3] = { 1, 0, 0 };
-				upright_quad(g, l, a, b, 0, H, n, wall, foot, wtop);
+				upright_quad(g, l, a, b, 0, H, n, wall_rect(l, x, z, 'W'), foot, wtop);
 				(*nwalls)++;
 			}
 		}
@@ -770,17 +1258,17 @@ static void build_geometry(struct rq_layout *l, struct geo *g, int *nfloor, int 
 	for (int x = l->x0; x <= l->x1; x++) {
 		float X0 = CELL * x, X1 = CELL * x + CELL;
 		float a[2] = { X1, N1 }, b[2] = { X0, N1 }, n[3] = { 0, 0, -1 };   /* north, facing north */
-		upright_quad(g, l, a, b, -H, H, n, wall, black, black);
+		upright_quad(g, l, a, b, -H, H, n, skirt, black, black);
 		float c2[2] = { X0, S0 }, d2[2] = { X1, S0 }, m[3] = { 0, 0, 1 };   /* south, facing south */
-		upright_quad(g, l, c2, d2, -H, H, m, wall, black, black);
+		upright_quad(g, l, c2, d2, -H, H, m, skirt, black, black);
 		*nskirt += 2;
 	}
 	for (int z = l->z0; z <= l->z1; z++) {
 		float Z0 = -CELL * z, Z1 = -CELL * z - CELL;
 		float a[2] = { E1, Z0 }, b[2] = { E1, Z1 }, n[3] = { 1, 0, 0 };   /* east, facing east */
-		upright_quad(g, l, a, b, -H, H, n, wall, black, black);
+		upright_quad(g, l, a, b, -H, H, n, skirt, black, black);
 		float c2[2] = { W0, Z1 }, d2[2] = { W0, Z0 }, m[3] = { -1, 0, 0 };   /* west, facing west */
-		upright_quad(g, l, c2, d2, -H, H, m, wall, black, black);
+		upright_quad(g, l, c2, d2, -H, H, m, skirt, black, black);
 		*nskirt += 2;
 	}
 }
@@ -824,6 +1312,335 @@ static void build_walk(const struct rq_layout *l, float **pos_out, int *np, uint
 	*np = n;
 	*idx_out = idx;
 	*ni = m;
+}
+
+/* ---- the props' meshes ---- */
+
+/* A part of a prop kind as the room draws it: the triangles of its copies, of one material, in one
+ * mesh, with what the file says of the game's mesh and material. */
+struct prop_prim {
+	int kind, part;
+	char *mesh_name;        /* the game's, in UTF-8 */
+	uint32_t mesh_flags;    /* the model's and its .opr's (a glow's "additive") */
+	float uv_scroll[2];     /* the .opr's, as the game's room gives the mesh */
+	float specular_color[3], specular_power;
+	char *mat_name;
+	uint32_t mat_flags;
+	int image, light_image; /* in l->images: its colour and its light map, -1 when none */
+	int alpha;              /* its picture's alpha channel: 1, 0, -1 when it is not there */
+	bool luv, col, alphas;  /* it has light UVs, colours, alphas */
+	bool skip;              /* left out: its material has no picture, or the player's copy lacks it */
+	const struct pol_material *mat;
+	struct geo g;
+};
+
+/* A prop's material in glTF's words, as the game draws it: blended (the mesh's or the material's
+ * "(alpha)"), cut at the shader's 0.75 with the picture's alpha kept (a picture with alpha on a mesh
+ * the game does not blend), or opaque. */
+enum { PRIM_OPAQUE, PRIM_MASK, PRIM_BLEND };
+
+static int prim_mode(const struct prop_prim *p)
+{
+	if (p->mesh_flags & MESH_ALPHA || p->mat_flags & MATERIAL_ALPHA)
+		return PRIM_BLEND;
+	return p->alpha == 1 ? PRIM_MASK : PRIM_OPAQUE;
+}
+
+static const struct { uint32_t flag; const char *word; } MESH_WORDS[] = {
+	{ MESH_NOLIGHTING, "nolighting" }, { MESH_NOMAKESHADOW, "nomakeshadow" }, { MESH_ENVMAP, "env" },
+	{ MESH_BOTH, "both" }, { MESH_SPRITE, "sprite" }, { MESH_BLEND_ADDITIVE, "additive" },
+	{ MESH_NO_EDGE, "no_edge" }, { MESH_NO_HEIGHT_DETECTION, "no_height_detection" }, { MESH_ALPHA, "alpha" },
+	{ MESH_HAS_LIGHT_UV, "light_uv" }, { MESH_NO_ZWRITE, "no_zwrite" }, { MESH_HEIGHT_DETECTION, "height_detection" },
+	{ MESH_HAS_SPECULAR_COLOR, "specular_color" }, { MESH_HAS_SPECULAR_POWER, "specular_power" },
+	{ MESH_NO_DRAWSHADOW, "no_drawshadow" },
+};
+
+static void flag_words(char *out, size_t n, uint32_t flags, bool mesh)
+{
+	out[0] = 0;
+	if (mesh) {
+		for (int i = 0; i < COUNT(MESH_WORDS); i++) {
+			if (flags & MESH_WORDS[i].flag) {
+				size_t len = strlen(out);
+				snprintf(out + len, n - len, "%s%s", len ? " " : "", MESH_WORDS[i].word);
+			}
+		}
+	} else {
+		snprintf(out, n, "%s%s%s", flags & MATERIAL_ALPHA ? "alpha" : "", flags & MATERIAL_ALPHA &&
+		         flags & MATERIAL_SPRITE ? " " : "", flags & MATERIAL_SPRITE ? "sprite" : "");
+	}
+}
+
+/* A prop's anchor: the middle of its place on the wall's line (m east, m north). */
+static void anchor_of(char face, int x, int z, float shift, float *e, float *n)
+{
+	switch (face) {
+	case 'N': *e = CELL * x + 2 + shift; *n = CELL * (z + 1); break;
+	case 'S': *e = CELL * x + 2 + shift; *n = CELL * z; break;
+	case 'E': *e = CELL * (x + 1); *n = CELL * z + 2 + shift; break;
+	default: *e = CELL * x; *n = CELL * z + 2 + shift; break;
+	}
+}
+
+/* The way into the room from a wall on face f (east, north). */
+static void into_room(char f, float *e, float *n)
+{
+	*e = f == 'W' ? 1.0f : f == 'E' ? -1.0f : 0;
+	*n = f == 'S' ? 1.0f : f == 'N' ? -1.0f : 0;
+}
+
+/* Quarter turns counterclockwise, seen from above, from a prop on face a to one on face b: the way
+ * into the room turns from south (N) to east (W), north (S), west (E). */
+static int turns(char a, char b)
+{
+	static const char CCW[] = "NWSE";
+	return (int)((strchr(CCW, b) - CCW) - (strchr(CCW, a) - CCW) + 4) % 4;
+}
+
+static void turn(int k, float *e, float *n)
+{
+	for (int i = 0; i < k; i++) {
+		float t = *e;
+		*e = -*n;
+		*n = t;
+	}
+}
+
+static void mesh_box(const struct pol_mesh *m, float lo[3], float hi[3])
+{
+	for (int k = 0; k < 3; k++) {
+		lo[k] = 1e30f;
+		hi[k] = -1e30f;
+	}
+	for (uint32_t v = 0; v < m->nr_vertices; v++) {
+		for (int k = 0; k < 3; k++) {
+			lo[k] = fminf(lo[k], m->vertices[v].pos[k]);
+			hi[k] = fmaxf(hi[k], m->vertices[v].pos[k]);
+		}
+	}
+}
+
+/* The copy of a mesh named name (or name and a copy's number) whose box's middle is nearest to e, n;
+ * -1 when the model has none. */
+static int find_copy(const struct pol *pol, const char *name, float e, float n)
+{
+	size_t len = strlen(name);
+	int best = -1;
+	float bd = 0;
+	for (uint32_t i = 0; i < pol->nr_meshes; i++) {
+		const struct pol_mesh *m = pol->meshes[i];
+		if (!m || !m->name || strncmp(m->name, name, len) || !m->nr_vertices || !m->nr_triangles)
+			continue;
+		bool numbered = true;
+		for (const char *p = m->name + len; *p; p++)
+			numbered &= *p >= '0' && *p <= '9';
+		if (!numbered)
+			continue;
+		float lo[3], hi[3];
+		mesh_box(m, lo, hi);
+		float de = (lo[0] + hi[0]) / 2 - e, dn = -(lo[2] + hi[2]) / 2 - n, d = de * de + dn * dn;
+		if (best < 0 || d < bd) {
+			best = (int)i;
+			bd = d;
+		}
+	}
+	return best;
+}
+
+/* A prop's anchor where the stock room has it, from its copy's box: the box's middle along the wall
+ * and the cell line its back is nearest (m east, m north), on a wall of face f. */
+static void copy_anchor(const struct pol_mesh *m, char f, float *e, float *n)
+{
+	float lo[3], hi[3];
+	mesh_box(m, lo, hi);
+	float e0 = lo[0], e1 = hi[0], n0 = -hi[2], n1 = -lo[2];
+	switch (f) {
+	case 'N': *e = (e0 + e1) / 2; *n = CELL * roundf(n1 / CELL); break;
+	case 'S': *e = (e0 + e1) / 2; *n = CELL * roundf(n0 / CELL); break;
+	case 'E': *e = CELL * roundf(e1 / CELL); *n = (n0 + n1) / 2; break;
+	default: *e = CELL * roundf(e0 / CELL); *n = (n0 + n1) / 2; break;
+	}
+}
+
+static int add_image(struct rq_layout *l, const char *name)
+{
+	for (int i = 0; i < l->nimages; i++) {
+		if (!strcmp(l->images[i], name))
+			return i;
+	}
+	l->images = xrealloc(l->images, (l->nimages + 1) * sizeof *l->images);
+	l->images[l->nimages] = xstrdup(name);
+	return l->nimages++;
+}
+
+static char *utf8_name(const char *sjis)
+{
+	char *u = sjis2utf(sjis ? sjis : "", 0);
+	return u ? u : xstrdup("");
+}
+
+/* A triangle's material: its group's, or the child its index picks (a blend group's first leaf, its
+ * blend left out). */
+static const struct pol_material *triangle_material(const struct pol *pol, const struct pol_mesh *m,
+                                                    const struct pol_triangle *t)
+{
+	if (m->material >= pol->nr_materials)
+		return NULL;
+	const struct pol_material_group *g = &pol->materials[m->material];
+	if (g->nr_children && t->material_group_index < g->nr_children) {
+		const struct pol_material_group *child = &g->children[t->material_group_index];
+		return child->nr_children ? &child->children[0].m : &child->m;
+	}
+	return &g->m;
+}
+
+/* The prim of kind's part on material mat, made when it is the first (a note when the player's copy
+ * lacks its picture, which leaves it out). */
+static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct prop_prim **prims, int *nprims, int kind,
+                                  int part, const struct pol_mesh *m, const struct pol_material *mat)
+{
+	for (int i = 0; i < *nprims; i++) {
+		if ((*prims)[i].kind == kind && (*prims)[i].part == part && (*prims)[i].mat == mat)
+			return &(*prims)[i];
+	}
+	*prims = xrealloc(*prims, (*nprims + 1) * sizeof **prims);
+	struct prop_prim *p = &(*prims)[(*nprims)++];
+	memset(p, 0, sizeof *p);
+	p->kind = kind;
+	p->part = part;
+	p->mat = mat;
+	p->mesh_name = utf8_name(m->name);
+	p->mesh_flags = m->flags;
+	memcpy(p->uv_scroll, m->uv_scroll, sizeof p->uv_scroll);
+	memcpy(p->specular_color, m->specular_color, sizeof p->specular_color);
+	p->specular_power = m->specular_power;
+	p->mat_name = utf8_name(mat ? mat->name : "default");
+	p->mat_flags = mat ? mat->flags : 0;
+	p->image = p->light_image = p->alpha = -1;
+	if (!mat || !mat->textures[COLOR_MAP]) {
+		p->skip = true;
+		return p;
+	}
+	p->image = add_image(l, mat->textures[COLOR_MAP]);
+	p->luv = m->nr_light_uvs > 0 && mat->textures[LIGHT_MAP];
+	p->light_image = p->luv ? add_image(l, mat->textures[LIGHT_MAP]) : -1;
+	p->col = m->nr_colors > 0;
+	p->alphas = m->nr_alphas > 0;
+	if (l->game && l->game->picture_alpha)
+		p->alpha = l->game->picture_alpha(l->game->ctx, l->skin->folder, l->images[p->image]);
+	if (p->alpha < 0) {
+		p->skip = true;
+		char *u = utf8_name(l->images[p->image]);
+		problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s props are "
+		        "drawn without their %s", u, strrchr(l->skin->folder, '\\') + 1, l->skin->name, l->skin->props[kind].name,
+		        p->mesh_name);
+		free(u);
+	}
+	return p;
+}
+
+/* The layout's mesh props, copied from the skin's stock room's model: for each kind, its parts'
+ * copies nearest its anchor there, turned and moved onto each of its places. The torches' pools
+ * too. Notes for a part the model lacks. */
+static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *pol, struct prop_prim **prims,
+                        int *nprims)
+{
+	const struct skin *s = l->skin;
+	int src[16][3];
+	float ae[16], an[16];   /* each kind's anchor in the stock room, from its first part's copy */
+	for (int k = 0; k < s->nprops && k < 16; k++) {
+		const struct prop_kind *pk = &s->props[k];
+		ae[k] = pk->src_e;
+		an[k] = pk->src_n;
+		for (int p = 0; p < pk->nparts; p++) {
+			src[k][p] = pk->how == PROP_MESH ? find_copy(pol, pk->parts[p], pk->src_e, pk->src_n) : -1;
+			bool used = false;
+			for (int i = 0; i < l->nprops; i++)
+				used |= l->props[i].kind == k;
+			if (used && src[k][p] < 0)
+				problem(c, false, "props left out", "the game's %s has no mesh %s: the %s skin's %s props are drawn "
+				        "without it", strrchr(s->folder, '\\') + 1, pk->parts[p], s->name, pk->name);
+		}
+		if (pk->how == PROP_MESH && pk->nparts && src[k][0] >= 0)
+			copy_anchor(pol->meshes[src[k][0]], pk->src_face, &ae[k], &an[k]);
+	}
+	for (int i = 0; i < l->nprops; i++) {
+		const struct placed *pl = &l->props[i];
+		const struct prop_kind *pk = &s->props[pl->kind];
+		if (pk->how != PROP_MESH || pl->kind >= 16)
+			continue;
+		float te, tn;
+		anchor_of(pl->face, pl->x, pl->z, pl->shift, &te, &tn);
+		int k = turns(pk->src_face, pl->face);
+		if (pk->torch) {
+			float ie, in;
+			into_room(pl->face, &ie, &in);
+			l->torches = xrealloc(l->torches, (l->ntorches + 1) * sizeof *l->torches);
+			l->torches[l->ntorches].e = te + 0.5f * ie;
+			l->torches[l->ntorches].n = tn + 0.5f * in;
+			l->ntorches++;
+		}
+		for (int p = 0; p < pk->nparts; p++) {
+			if (src[pl->kind][p] < 0)
+				continue;
+			const struct pol_mesh *m = pol->meshes[src[pl->kind][p]];
+			for (uint32_t t = 0; t < m->nr_triangles; t++) {
+				const struct pol_triangle *tr = &m->triangles[t];
+				const struct pol_material *mat = triangle_material(pol, m, tr);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat);
+				if (pp->skip)
+					continue;
+				uint32_t at[3];
+				bool ok = true;
+				for (int v = 0; v < 3; v++) {
+					ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
+					      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
+					      (!pp->col || tr->color_index[v] < m->nr_colors) &&
+					      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
+				}
+				if (!ok)
+					continue;
+				for (int v = 0; v < 3; v++) {
+					const float *sp = m->vertices[tr->vert_index[v]].pos;
+					float de = sp[0] - ae[pl->kind], dn = -sp[2] - an[pl->kind];
+					turn(k, &de, &dn);
+					float pos[3] = { te + de, sp[1], -(tn + dn) };
+					float ne = tr->normals[v][0], nn = -tr->normals[v][2];
+					turn(k, &ne, &nn);
+					float nrm[3] = { ne, tr->normals[v][1], -nn };
+					float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
+					if (m->nr_uvs) {
+						/* the file's UVs carry the material's tiling */
+						uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
+						uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+					}
+					if (pp->luv)
+						memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
+					if (pp->col) {
+						for (int q = 0; q < 3; q++)
+							col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+					}
+					if (pp->alphas)
+						col[3] = m->alphas[tr->alpha_index[v]];
+					at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
+				}
+				geo_tri(&pp->g, at[0], at[1], at[2]);
+			}
+		}
+	}
+	/* what the file keeps of the model: the materials are read now */
+	for (int i = 0; i < *nprims; i++)
+		(*prims)[i].mat = NULL;
+}
+
+static void prims_free(struct prop_prim *prims, int n)
+{
+	for (int i = 0; i < n; i++) {
+		free(prims[i].mesh_name);
+		free(prims[i].mat_name);
+		geo_free(&prims[i].g);
+	}
+	free(prims);
 }
 
 /* ---- the file ---- */
@@ -920,9 +1737,72 @@ static void put32(uint8_t *p, uint32_t v)
 	p[3] = (uint8_t)(v >> 24);
 }
 
+static size_t geo_view(struct bin *b, cJSON *views, const float *data, int n, int ncomp, int *view)
+{
+	size_t bytes = (size_t)n * ncomp * sizeof(float);
+	*view = add_view(views, bin_add(b, data, bytes), bytes, 34962);
+	return bytes;
+}
+
+/* The accessors of a mesh's points: position, normal, UV, light UV (when luv), colour (when col);
+ * -1 for those it lacks. */
+static void geo_accessors(struct bin *b, cJSON *views, cJSON *accs, const struct geo *g, bool luv, bool col, int a[6])
+{
+	int v, ct;
+	geo_view(b, views, g->pos, g->n, 3, &v);
+	a[0] = add_accessor(accs, v, 5126, g->n, "VEC3", g->pos, 3, true);
+	geo_view(b, views, g->nrm, g->n, 3, &v);
+	a[1] = add_accessor(accs, v, 5126, g->n, "VEC3", NULL, 3, false);
+	geo_view(b, views, g->uv0, g->n, 2, &v);
+	a[2] = add_accessor(accs, v, 5126, g->n, "VEC2", NULL, 2, false);
+	a[3] = a[4] = -1;
+	if (luv) {
+		geo_view(b, views, g->uv1, g->n, 2, &v);
+		a[3] = add_accessor(accs, v, 5126, g->n, "VEC2", NULL, 2, false);
+	}
+	if (col) {
+		geo_view(b, views, g->col, g->n, 4, &v);
+		a[4] = add_accessor(accs, v, 5126, g->n, "VEC4", NULL, 4, false);
+	}
+	size_t at = add_indices(b, g->idx, g->ni, g->n, &ct);
+	a[5] = add_accessor(accs, add_view(views, at, b->n - at, 34963), ct, g->ni, "SCALAR", NULL, 1, false);
+}
+
+static cJSON *add_primitive(cJSON *mesh, const int a[6], int material)
+{
+	cJSON *prims = cJSON_AddArrayToObject(mesh, "primitives");
+	cJSON *pr = cJSON_CreateObject();
+	cJSON *attrs = cJSON_AddObjectToObject(pr, "attributes");
+	cJSON_AddNumberToObject(attrs, "POSITION", a[0]);
+	if (a[1] >= 0)
+		cJSON_AddNumberToObject(attrs, "NORMAL", a[1]);
+	if (a[2] >= 0)
+		cJSON_AddNumberToObject(attrs, "TEXCOORD_0", a[2]);
+	if (a[3] >= 0)
+		cJSON_AddNumberToObject(attrs, "TEXCOORD_1", a[3]);
+	if (a[4] >= 0)
+		cJSON_AddNumberToObject(attrs, "COLOR_0", a[4]);
+	cJSON_AddNumberToObject(pr, "indices", a[5]);
+	cJSON_AddNumberToObject(pr, "material", material);
+	cJSON_AddItemToArray(prims, pr);
+	return pr;
+}
+
+static void add_image_entry(cJSON *images, const char *name, int view)
+{
+	cJSON *im = cJSON_CreateObject();
+	cJSON_AddStringToObject(im, "name", name);
+	cJSON_AddNumberToObject(im, "bufferView", view);
+	cJSON_AddStringToObject(im, "mimeType", "image/png");
+	cJSON_AddItemToArray(images, im);
+}
+
 /* The room as a .glb: the drawn mesh "base" with the skin's material, the walk mesh "collision",
- * as Rance Browser's export writes a game room. */
-static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpos, int nwp, const uint32_t *widx, int nwi)
+ * as Rance Browser's export writes a game room, then the props' meshes (pp, npp: their triangles,
+ * none left out), each with the game's mesh name, flags and material, drawn after the base in the
+ * list's order. */
+static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpos, int nwp, const uint32_t *widx, int nwi,
+                      const struct prop_prim *pp, int npp)
 {
 	struct bin b = { 0 };
 	cJSON *root = cJSON_CreateObject();
@@ -951,8 +1831,15 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	                          nwp, "VEC3", wpos, 3, true);
 	at = add_indices(&b, widx, nwi, nwp, &wictype);
 	int a_widx = add_accessor(accs, add_view(views, at, b.n - at, 34963), wictype, nwi, "SCALAR", NULL, 1, false);
+	int (*a_prop)[6] = xmalloc((size_t)(npp ? npp : 1) * sizeof *a_prop);
+	for (int i = 0; i < npp; i++)
+		geo_accessors(&b, views, accs, &pp[i].g, pp[i].luv, pp[i].col || pp[i].alphas, a_prop[i]);
 	int v_atlas = add_view(views, bin_add(&b, PLACEHOLDER_PNG, sizeof PLACEHOLDER_PNG), sizeof PLACEHOLDER_PNG, 0);
 	int v_light = add_view(views, bin_add(&b, PLACEHOLDER_PNG, sizeof PLACEHOLDER_PNG), sizeof PLACEHOLDER_PNG, 0);
+	/* the props' pictures, a placeholder each: a maker draws it */
+	int *v_props = xmalloc((size_t)(l->nimages ? l->nimages : 1) * sizeof *v_props);
+	for (int i = 0; i < l->nimages; i++)
+		v_props[i] = add_view(views, bin_add(&b, PLACEHOLDER_PNG, sizeof PLACEHOLDER_PNG), sizeof PLACEHOLDER_PNG, 0);
 
 	cJSON *buffers = cJSON_AddArrayToObject(root, "buffers");
 	cJSON *buf = cJSON_CreateObject();
@@ -964,8 +1851,8 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	cJSON *scenes = cJSON_AddArrayToObject(root, "scenes");
 	cJSON *scene = cJSON_CreateObject();
 	cJSON *snodes = cJSON_AddArrayToObject(scene, "nodes");
-	cJSON_AddItemToArray(snodes, cJSON_CreateNumber(0));
-	cJSON_AddItemToArray(snodes, cJSON_CreateNumber(1));
+	for (int i = 0; i < 2 + npp; i++)
+		cJSON_AddItemToArray(snodes, cJSON_CreateNumber(i));
 	cJSON_AddItemToArray(scenes, scene);
 
 	cJSON *nodes = cJSON_AddArrayToObject(root, "nodes");
@@ -984,6 +1871,27 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	cJSON_AddStringToObject(ex, "rq_name", "collision");
 	cJSON_AddNumberToObject(ex, "rq_walk_mesh", 1);
 	cJSON_AddItemToArray(nodes, nw);
+	for (int i = 0; i < npp; i++) {
+		const struct prop_prim *p = &pp[i];
+		cJSON *np = cJSON_CreateObject();
+		char nm[64], words[256];
+		snprintf(nm, sizeof nm, "%s.%d", l->skin->props[p->kind].name, i + 1);
+		cJSON_AddStringToObject(np, "name", nm);
+		cJSON_AddNumberToObject(np, "mesh", 2 + i);
+		ex = cJSON_AddObjectToObject(np, "extras");
+		cJSON_AddStringToObject(ex, "rq_name", p->mesh_name);
+		cJSON_AddNumberToObject(ex, "rq_order", 1 + i);
+		flag_words(words, sizeof words, (p->mesh_flags & ~(uint32_t)MESH_HAS_LIGHT_UV) | MESH_NO_EDGE |
+		           (p->luv ? MESH_HAS_LIGHT_UV : 0), true);
+		cJSON_AddStringToObject(ex, "rq_flags", words);
+		if (p->uv_scroll[0] || p->uv_scroll[1])
+			cJSON_AddItemToObject(ex, "rq_uv_scroll", cJSON_CreateFloatArray(p->uv_scroll, 2));
+		if (p->mesh_flags & MESH_HAS_SPECULAR_COLOR)
+			cJSON_AddItemToObject(ex, "rq_specular_color", cJSON_CreateFloatArray(p->specular_color, 3));
+		if (p->mesh_flags & MESH_HAS_SPECULAR_POWER)
+			cJSON_AddNumberToObject(ex, "rq_specular_power", p->specular_power);
+		cJSON_AddItemToArray(nodes, np);
+	}
 
 	cJSON *meshes = cJSON_AddArrayToObject(root, "meshes");
 	cJSON *mb = cJSON_CreateObject();
@@ -1011,6 +1919,25 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	cJSON_AddNumberToObject(pr, "material", 0);
 	cJSON_AddItemToArray(prims, pr);
 	cJSON_AddItemToArray(meshes, mw);
+	/* the props' materials, one for the prims alike (the game's material, its pictures, its alpha) */
+	int *mat_of = xmalloc((size_t)(npp ? npp : 1) * sizeof *mat_of);
+	int nmats = 1;
+	for (int i = 0; i < npp; i++) {
+		mat_of[i] = -1;
+		for (int k = 0; k < i && mat_of[i] < 0; k++) {
+			if (!strcmp(pp[k].mat_name, pp[i].mat_name) && pp[k].mat_flags == pp[i].mat_flags &&
+			    pp[k].image == pp[i].image && pp[k].light_image == pp[i].light_image && prim_mode(&pp[k]) == prim_mode(&pp[i]))
+				mat_of[i] = mat_of[k];
+		}
+		if (mat_of[i] < 0)
+			mat_of[i] = nmats++;
+	}
+	for (int i = 0; i < npp; i++) {
+		cJSON *mp = cJSON_CreateObject();
+		cJSON_AddStringToObject(mp, "name", pp[i].mesh_name);
+		add_primitive(mp, a_prop[i], mat_of[i]);
+		cJSON_AddItemToArray(meshes, mp);
+	}
 
 	cJSON *mats = cJSON_AddArrayToObject(root, "materials");
 	cJSON *mat = cJSON_CreateObject();
@@ -1026,12 +1953,48 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	cJSON_AddStringToObject(ex, "rq_material", l->skin->material);
 	cJSON_AddStringToObject(ex, "rq_light_map", LIGHT_IMAGE);
 	cJSON_AddItemToArray(mats, mat);
+	for (int i = 0, made = 1; i < npp; i++) {
+		if (mat_of[i] != made)
+			continue;
+		made++;
+		const struct prop_prim *p = &pp[i];
+		int mode = prim_mode(p);
+		cJSON *pm = cJSON_CreateObject();
+		cJSON_AddStringToObject(pm, "name", p->mat_name);
+		cJSON *ppbr = cJSON_AddObjectToObject(pm, "pbrMetallicRoughness");
+		cJSON *pt = cJSON_AddObjectToObject(ppbr, "baseColorTexture");
+		cJSON_AddNumberToObject(pt, "index", 1 + p->image);   /* texture 0 is the atlas */
+		cJSON_AddNumberToObject(ppbr, "metallicFactor", 0);
+		cJSON_AddNumberToObject(ppbr, "roughnessFactor", 1);
+		if (mode == PRIM_BLEND) {
+			cJSON_AddStringToObject(pm, "alphaMode", "BLEND");
+		} else if (mode == PRIM_MASK) {
+			cJSON_AddStringToObject(pm, "alphaMode", "MASK");
+			cJSON_AddNumberToObject(pm, "alphaCutoff", 0.75);
+		}
+		cJSON *pext = cJSON_AddObjectToObject(pm, "extensions");
+		cJSON_AddObjectToObject(pext, "KHR_materials_unlit");
+		ex = cJSON_AddObjectToObject(pm, "extras");
+		cJSON_AddStringToObject(ex, "rq_material", p->mat_name);
+		char words[64];
+		flag_words(words, sizeof words, p->mat_flags, false);
+		if (words[0])
+			cJSON_AddStringToObject(ex, "rq_flags", words);
+		if (p->light_image >= 0) {
+			char *u = utf8_name(l->images[p->light_image]);
+			cJSON_AddStringToObject(ex, "rq_light_map", u);
+			free(u);
+		}
+		cJSON_AddItemToArray(mats, pm);
+	}
 
 	cJSON *texs = cJSON_AddArrayToObject(root, "textures");
-	cJSON *tex = cJSON_CreateObject();
-	cJSON_AddNumberToObject(tex, "source", 0);
-	cJSON_AddNumberToObject(tex, "sampler", 0);
-	cJSON_AddItemToArray(texs, tex);
+	for (int i = 0; i < 1 + l->nimages; i++) {
+		cJSON *tex = cJSON_CreateObject();
+		cJSON_AddNumberToObject(tex, "source", i ? 1 + i : 0);   /* image 1 is the light map */
+		cJSON_AddNumberToObject(tex, "sampler", 0);
+		cJSON_AddItemToArray(texs, tex);
+	}
 	cJSON *samplers = cJSON_AddArrayToObject(root, "samplers");
 	cJSON *smp = cJSON_CreateObject();
 	cJSON_AddNumberToObject(smp, "magFilter", 9729);
@@ -1040,16 +2003,16 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 	cJSON_AddNumberToObject(smp, "wrapT", 10497);
 	cJSON_AddItemToArray(samplers, smp);
 	cJSON *images = cJSON_AddArrayToObject(root, "images");
-	cJSON *im = cJSON_CreateObject();
-	cJSON_AddStringToObject(im, "name", ATLAS_IMAGE);
-	cJSON_AddNumberToObject(im, "bufferView", v_atlas);
-	cJSON_AddStringToObject(im, "mimeType", "image/png");
-	cJSON_AddItemToArray(images, im);
-	im = cJSON_CreateObject();
-	cJSON_AddStringToObject(im, "name", LIGHT_IMAGE);
-	cJSON_AddNumberToObject(im, "bufferView", v_light);
-	cJSON_AddStringToObject(im, "mimeType", "image/png");
-	cJSON_AddItemToArray(images, im);
+	add_image_entry(images, ATLAS_IMAGE, v_atlas);
+	add_image_entry(images, LIGHT_IMAGE, v_light);
+	for (int i = 0; i < l->nimages; i++) {
+		char *u = utf8_name(l->images[i]);
+		add_image_entry(images, u, v_props[i]);
+		free(u);
+	}
+	free(a_prop);
+	free(v_props);
+	free(mat_of);
 
 	char *js = cJSON_PrintUnformatted(root);
 	cJSON_Delete(root);
@@ -1076,11 +2039,19 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 
 /* ---- the light map ---- */
 
+/* A torch's pool: the floor's darkness taken down by this share at its middle, less and less out to
+ * this many metres (measured on mapE_news01's light map: at a wall's foot 142 of luminance from the
+ * walls alone, 173 by a torch, 165 a metre off, 156 at 2 m, 148 at 3 m, 142 at 4 m). */
+#define TORCH_LIFT 0.34f
+#define TORCH_REACH 4.0f
+
 struct light_arg {
 	struct light_map lm;
 	uint8_t floor[GRID * GRID];
 	uint8_t wall[3], open[3];
 	float corner;
+	int ntorches;
+	struct torch torches[];
 };
 
 static float smooth(float t)
@@ -1096,7 +2067,8 @@ static bool arg_floor(const struct light_arg *a, int x, int z)
 
 /* The floor's light: each wall within 4 m darkens it, the nearest by its distance (smoothly from
  * the light at a wall's foot to the open floor's 4 m out), a second (a corner, a corridor) by its
- * share; a wall is a solid cell beside the floor's cell, or one across its corner. */
+ * share; a wall is a solid cell beside the floor's cell, or one across its corner. Each torch's
+ * pool then takes some of that darkness away round it. */
 static struct cg *make_light(void *arg)
 {
 	const struct light_arg *a = arg;
@@ -1109,6 +2081,8 @@ static struct cg *make_light(void *arg)
 	cg->metrics.alpha_pitch = 1;
 	uint8_t *px = xmalloc((size_t)P * P * 4);
 	cg->pixels = px;
+	/* each floor pixel's darkness (0 lit, 1 a wall's foot), -1 off the floor */
+	float *darkness = xmalloc((size_t)P * P * sizeof *darkness);
 	float step = a->lm.side / (float)P;
 	for (int py = 0; py < P; py++) {
 		float north = a->lm.n1 - (py + 0.5f) * step;
@@ -1117,6 +2091,7 @@ static struct cg *make_light(void *arg)
 		for (int pxx = 0; pxx < P; pxx++) {
 			uint8_t *q = &px[((size_t)py * P + pxx) * 4];
 			q[3] = 255;
+			darkness[(size_t)py * P + pxx] = -1;
 			if (pxx < LIGHT_BORDER || py < LIGHT_BORDER || pxx >= P - LIGHT_BORDER || py >= P - LIGHT_BORDER) {
 				q[0] = q[1] = q[2] = 255;
 				continue;
@@ -1159,47 +2134,85 @@ static struct cg *make_light(void *arg)
 				}
 			}
 			float dark = o1 + a->corner * o2 * (1 - o1);
-			float lit = 1 - (dark > 1 ? 1 : dark);
-			for (int k = 0; k < 3; k++)
-				q[k] = (uint8_t)lroundf(a->wall[k] + (a->open[k] - a->wall[k]) * lit);
+			darkness[(size_t)py * P + pxx] = dark > 1 ? 1 : dark;
 		}
 	}
+	/* the torches' pools, each over the pixels within its reach */
+	int reach = (int)ceilf(TORCH_REACH / step) + 1;
+	for (int t = 0; t < a->ntorches; t++) {
+		float tx = (a->torches[t].e - a->lm.x0) / step - 0.5f, ty = (a->lm.n1 - a->torches[t].n) / step - 0.5f;
+		int x0 = (int)tx - reach, x1 = (int)tx + reach, y0 = (int)ty - reach, y1 = (int)ty + reach;
+		for (int py = y0 < 0 ? 0 : y0; py <= y1 && py < P; py++) {
+			for (int pxx = x0 < 0 ? 0 : x0; pxx <= x1 && pxx < P; pxx++) {
+				float *d = &darkness[(size_t)py * P + pxx];
+				if (*d <= 0)
+					continue;
+				float dist = hypotf(pxx - tx, py - ty) * step;
+				if (dist < TORCH_REACH)
+					*d *= 1 - TORCH_LIFT * (1 - smooth(dist / TORCH_REACH));
+			}
+		}
+	}
+	for (size_t i = 0; i < (size_t)P * P; i++) {
+		if (darkness[i] < 0)
+			continue;
+		uint8_t *q = &px[i * 4];
+		float lit = 1 - darkness[i];
+		for (int k = 0; k < 3; k++)
+			q[k] = (uint8_t)lroundf(a->wall[k] + (a->open[k] - a->wall[k]) * lit);
+	}
+	free(darkness);
 	return cg;
 }
 
 struct picture_arg {
-	rq_layout_game_fn game;
-	void *ctx;
+	const struct rq_layout_game *game;
 	char folder[128];
-	char name[64];
+	char name[];             /* in the archive's Shift-JIS */
 };
 
 static struct cg *make_picture(void *arg)
 {
 	const struct picture_arg *a = arg;
-	return a->game ? a->game(a->ctx, a->folder, a->name) : NULL;
+	return a->game && a->game->picture ? a->game->picture(a->game->ctx, a->folder, a->name) : NULL;
 }
 
-bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb, rq_layout_game_fn game, void *ctx)
+static bool attach_picture(const struct rq_layout *l, struct rq_glb *glb, const char *image, const char *name)
 {
-	if (!l || !glb)
-		return false;
-	struct picture_arg *pa = xcalloc(1, sizeof *pa);
-	pa->game = game;
-	pa->ctx = ctx;
+	struct picture_arg *pa = xcalloc(1, sizeof *pa + strlen(name) + 1);
+	pa->game = l->game;
 	snprintf(pa->folder, sizeof pa->folder, "%s", l->skin->folder);
-	snprintf(pa->name, sizeof pa->name, "%s", l->skin->picture);
-	if (!rq_glb_image_maker(glb, ATLAS_IMAGE, make_picture, pa, free)) {
+	strcpy(pa->name, name);
+	if (!rq_glb_image_maker(glb, image, make_picture, pa, free)) {
 		free(pa);
 		return false;
 	}
-	struct light_arg *la = xcalloc(1, sizeof *la);
+	return true;
+}
+
+bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
+{
+	if (!l || !glb)
+		return false;
+	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->picture))
+		return false;
+	for (int i = 0; i < l->nimages; i++) {
+		char *u = utf8_name(l->images[i]);
+		bool ok = attach_picture(l, glb, u, l->images[i]);
+		free(u);
+		if (!ok)
+			return false;
+	}
+	struct light_arg *la = xcalloc(1, sizeof *la + (size_t)l->ntorches * sizeof la->torches[0]);
 	la->lm = l->light;
 	for (int i = 0; i < GRID * GRID; i++)
 		la->floor[i] = l->cells[i] != SOLID;
 	memcpy(la->wall, l->skin->light_wall, 3);
 	memcpy(la->open, l->skin->light_open, 3);
 	la->corner = l->skin->corner;
+	la->ntorches = l->ntorches;
+	if (l->ntorches)
+		memcpy(la->torches, l->torches, (size_t)l->ntorches * sizeof la->torches[0]);
 	if (!rq_glb_image_maker(glb, LIGHT_IMAGE, make_light, la, free)) {
 		free(la);
 		return false;
@@ -1209,13 +2222,28 @@ bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb, rq_layout_g
 
 /* ---- building ---- */
 
-struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, struct rq_glb_report *report)
+/* Orders the props' meshes as the file draws them: the opaque ones first, then the blended (as the
+ * game's rooms list theirs), each in the skin's order of its kinds and their parts. */
+static int prim_cmp(const void *pa, const void *pb)
+{
+	const struct prop_prim *a = pa, *b = pb;
+	int ba = prim_mode(a) == PRIM_BLEND, bb = prim_mode(b) == PRIM_BLEND;
+	if (ba != bb)
+		return ba - bb;
+	if (a->kind != b->kind)
+		return a->kind - b->kind;
+	return a->part - b->part;
+}
+
+struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, const struct rq_layout_game *game,
+                                  struct rq_glb_report *report)
 {
 	struct ctx c = { report, NULL, 0, 0 };
 	struct rq_layout *l = xcalloc(1, sizeof *l);
 	cJSON *root = NULL;
 	char *text = NULL;
 	(void)name;
+	l->game = game;
 	if (report)
 		memset(report, 0, sizeof *report);
 	if (!json || !size) {
@@ -1261,6 +2289,7 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	if (!read_layout(&c, l, root))
 		goto fail;
 	read_marks(&c, root, &l->marks);
+	read_props(&c, l, root);
 	if (c.nerrors)
 		goto fail;
 
@@ -1303,9 +2332,41 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	uint32_t *widx;
 	int nwp, nwi;
 	build_walk(l, &wpos, &nwp, &widx, &nwi);
-	write_glb(l, &g, wpos, nwp, widx, nwi);
+
+	/* the props' meshes from the skin's stock room's model in the player's copy */
+	struct prop_prim *prims = NULL;
+	int nprims = 0, mesh_props = 0, tile_props = 0;
+	for (int i = 0; i < l->nprops; i++) {
+		mesh_props += l->skin->props[l->props[i].kind].how == PROP_MESH;
+		tile_props += l->skin->props[l->props[i].kind].how == PROP_TILE;
+	}
+	if (mesh_props) {
+		struct pol *pol = game && game->model ? game->model(game->ctx, l->skin->folder) : NULL;
+		if (pol) {
+			build_props(&c, l, pol, &prims, &nprims);
+			if (game->free_model)
+				game->free_model(game->ctx, pol);
+		} else {
+			problem(&c, false, "props left out", "the player's copy of the game has no %s: the layout's %d props of the "
+			        "%s skin's meshes are left out", strrchr(l->skin->folder, '\\') + 1, mesh_props, l->skin->name);
+		}
+	}
+	/* the prims with triangles, in their order */
+	int kept = 0;
+	for (int i = 0; i < nprims; i++) {
+		if (prims[i].g.ni) {
+			struct prop_prim t = prims[i];
+			prims[i] = prims[kept];
+			prims[kept++] = t;
+		}
+	}
+	qsort(prims, (size_t)kept, sizeof *prims, prim_cmp);
+	write_glb(l, &g, wpos, nwp, widx, nwi, prims, kept);
 	free(wpos);
 	free(widx);
+	int prop_triangles = 0;
+	for (int i = 0; i < kept; i++)
+		prop_triangles += prims[i].g.ni / 3;
 
 	struct rq_layout_info *info = &l->info;
 	info->skin = l->skin->name;
@@ -1325,6 +2386,13 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->light_side = px;
 	for (int i = 0; i < 16; i++)
 		info->floor_tiles += used[i];
+	info->props = l->nprops;
+	info->tile_props = tile_props;
+	info->prop_meshes = kept;
+	info->prop_triangles = prop_triangles;
+	info->torches = l->ntorches;
+	info->pictures = 2 + l->nimages;
+	prims_free(prims, nprims);
 	geo_free(&g);
 	cJSON_Delete(root);
 	free(text);
@@ -1345,6 +2413,11 @@ void rq_layout_free(struct rq_layout *l)
 	free(l->marks.spots);
 	free(l->marks.wide);
 	free(l->glb);
+	free(l->props);
+	free(l->torches);
+	for (int i = 0; i < l->nimages; i++)
+		free(l->images[i]);
+	free(l->images);
 	free(l);
 }
 

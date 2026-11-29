@@ -1719,6 +1719,12 @@ do
     return out
   end
 
+  -- The skins a layout takes, from the engine's table (rq_layout.c), with whether the player's copy
+  -- of the game has their files.
+  function dungeon.skins()
+    return priv.layout_skins()
+  end
+
   -- A number in the rooms' range that no mod makes now: a save's, from before its mod was removed
   -- or its id renamed (enter_area, the Resume's hook).
   function mod_rooms.gone(no)
