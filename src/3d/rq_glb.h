@@ -159,6 +159,10 @@ int rq_glb_animation_for(const struct rq_glb *glb, const char *moment, int *othe
  * only for a name the model does not have. */
 struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name);
 
+/* Whether rq_glb_picture gives that picture an alpha channel, without decoding it: 1, 0, or -1 for
+ * a name the model does not have. */
+int rq_glb_picture_alpha(const struct rq_glb *glb, const char *name);
+
 /* Decodes every picture the materials use, as the game decodes each at a model's load: a note in
  * the report (may be NULL) for each that does not, and their count. For the checks of a file
  * (Rance Browser's --check-model and its 3D tab); opening a file reads only the pictures' headers. */

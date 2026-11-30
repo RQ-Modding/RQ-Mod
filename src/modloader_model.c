@@ -445,8 +445,42 @@ static void layout_game_free_model(void *ctx, struct pol *pol)
 	pol_free(pol);
 }
 
+/* The mod whose layout builds (model_layout_stage), for a skin file of its own: the builder reads
+ * the mod's files only while it builds. */
+static lua_State *g_layout_mod;
+
+/* A file of the mod's folder a skin file names (the skin file, its picture, its props' models), by
+ * its path from the mod's folder; the sandbox refuses one outside it. */
+static void *layout_mod_file(void *ctx, const char *path, size_t *size, char *why, size_t why_len)
+{
+	char full[RQ_PATH_MAX];
+	bool too_big;
+	double mb = 0;
+	uint8_t *data;
+	FILE *f;
+
+	(void)ctx;
+	if (!g_layout_mod || !rq_sandbox_resolve(g_layout_mod, path, full, (int)sizeof full)) {
+		if (why)
+			snprintf(why, why_len, "it is not inside the mod folder");
+		return NULL;
+	}
+	data = read_whole(full, size, &too_big, &mb);
+	if (data || !why)
+		return data;
+	if (too_big)
+		snprintf(why, why_len, "the file is %.1f MB: the most is %d MB", mb, (int)(RQ_GLB_MAX_FILE / 1048576u));
+	else if ((f = rq_fopen(full, "rb")) != NULL) {
+		fclose(f);
+		snprintf(why, why_len, "the file cannot be read");
+	} else {
+		snprintf(why, why_len, "not found in the mod folder");
+	}
+	return NULL;
+}
+
 static const struct rq_layout_game LAYOUT_GAME = {
-	NULL, layout_game_picture, layout_game_alpha, layout_game_model, layout_game_free_model,
+	NULL, layout_game_picture, layout_game_alpha, layout_game_model, layout_game_free_model, layout_mod_file,
 };
 
 /* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
@@ -559,7 +593,7 @@ static int l_model_layout_stage(lua_State *L)
 	const uint8_t *built;
 	uint8_t *data;
 	size_t size = 0, built_size = 0;
-	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[320];
+	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[320], skin[400];
 	int notes, r, more = 0;
 	uint64_t t0 = SDL_GetPerformanceCounter(), t_read, t_built;
 
@@ -570,7 +604,9 @@ static int l_model_layout_stage(lua_State *L)
 		return 2;
 	if (has_call)
 		read_room_marks(L, 3, &call);
+	g_layout_mod = L;
 	layout = rq_layout_build(data, size, rel, &LAYOUT_GAME, has_call ? &call : NULL, &rep);
+	g_layout_mod = NULL;
 	if (has_call) {
 		free(call.spots);
 		free(call.wide);
@@ -600,7 +636,7 @@ static int l_model_layout_stage(lua_State *L)
 	}
 	snprintf(path, sizeof path, "%s\\%s", li.folder, li.picture);
 	aar = rq_reign_archive();
-	if (!aar || !archive_exists_by_name(aar, path, NULL)) {
+	if (li.folder[0] && (!aar || !archive_exists_by_name(aar, path, NULL))) {
 		rq_log("model: %s: %s: note: the %s skin's picture (%s) is not in the game's ReignData.red: the room is "
 		       "drawn without it", who, rel, li.skin, path);
 		notes++;
@@ -632,10 +668,15 @@ static int l_model_layout_stage(lua_State *L)
 		         li.scattered, li.standing, top, drops, stream, li.water ? ", water over the room" : "",
 		         li.sky ? ", the sky round it" : "");
 	}
-	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
+	if (li.own)
+		snprintf(skin, sizeof skin, "the skin %s (the %s skin's rules%s, %d props of its own)", li.skin, li.base,
+		         li.folder[0] ? "" : ", its own picture", li.own_props);
+	else
+		snprintf(skin, sizeof skin, "the %s skin", li.skin);
+	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): %s, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
 	       "triangles, %d points, a walk mesh of %d triangles, a light map of %d by %d, %d pictures, %d notes%s", who,
-	       rel, ms, disk, build_ms, li.skin, li.floor, li.walls, li.top, li.props, li.tile_props, li.prop_meshes,
+	       rel, ms, disk, build_ms, skin, li.floor, li.walls, li.top, li.props, li.tile_props, li.prop_meshes,
 	       li.prop_triangles, li.torches, info.triangles, li.points, info.walk_triangles, li.light_side, li.light_side,
 	       li.pictures, notes, heights);
 	push_contents(L, glb, notes);
@@ -643,6 +684,8 @@ static int l_model_layout_stage(lua_State *L)
 	lua_setfield(L, -2, "room");
 	lua_pushstring(L, li.skin);
 	lua_setfield(L, -2, "skin");
+	lua_pushstring(L, li.base);
+	lua_setfield(L, -2, "base");
 	return 1;
 }
 

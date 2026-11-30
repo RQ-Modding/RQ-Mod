@@ -131,6 +131,7 @@
 #include "3d_internal.h"
 #include "rq_glb.h"
 #include "rq_layout.h"
+#include "rq_pixels.h"
 
 #define GRID RQ_GLB_ROOM_CELLS
 /* The grid's corners on each axis: corner x,z is cell x,z's south-west corner. */
@@ -216,6 +217,7 @@ struct prop_kind {
 	bool top;              /* PROP_FREE: a layout's own stands on the top of a solid cell (a tree) */
 	float ground;          /* PROP_FREE: the ground's height under the copy in the stock room (m: 0 the
 	                        * floor's, the top's for a copy on the top) */
+	int model;             /* where its meshes are: 0 the skin's stock room, k + 1 a skin file's model k */
 };
 
 /* How a skin scatters one of its free props over the floor cells, each drawn by a hash of the cell
@@ -379,6 +381,10 @@ struct skin {
 	/* the floor goes on past each exit through the solid cells to the room's square's edge, drawn but
 	 * not walked (the Waterside's stream) */
 	bool stream;
+	/* a skin file of a mod's own: the RQ MOD skin whose rules it takes (NULL for those), and whether its
+	 * picture is the file's own (picture its path from the mod's folder) */
+	const char *base;
+	bool own_picture;
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -1087,8 +1093,11 @@ struct pin {
 	int index;
 };
 
+struct own_skin;
+
 struct rq_layout {
 	const struct skin *skin;
+	struct own_skin *own;         /* a skin file of the mod's own (skin points into it), NULL for RQ MOD's */
 	const struct rq_layout_game *game;
 	/* a natural skin's rough walls: how much they vary (the layout's "rough", 1 the game's), the draw's
 	 * seed mixed into every hash (the layout's "seed", 0 none), the corners the layout places by hand
@@ -1406,6 +1415,968 @@ static void read_marks(struct ctx *c, const cJSON *root, struct rq_glb_marks *m)
 
 static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "levels", "tiles", "props", "scatter", "rough",
                                     "seed", "corners", "start", "exits", "spots", "wide" };
+
+/* ---- a skin file of a mod's own ---- */
+
+/* A folder of the skin file's own in the layout's lists of pictures: MOD_FOLDER and its model's number
+ * ("\x01" "0"), where the game's are folders of its archive ("Data\\PolyData\\Map\\mapE_news01"). */
+#define MOD_FOLDER '\x01'
+
+/* A file of the mod's folder the room keeps: a skin's picture's bytes, decoded at each load, or a
+ * props' model opened by RQ MOD's model reader, whose pictures are decoded at each load; shared by
+ * the layout and the room's picture makers, which outlive the layout. */
+struct mod_src {
+	int refs;
+	char *path;            /* from the mod's folder */
+	uint8_t *bytes;
+	size_t size;
+	struct rq_glb *glb;
+	struct pol *pol;       /* the model's meshes while the layout builds */
+};
+
+static struct mod_src *src_keep(struct mod_src *s)
+{
+	if (s)
+		s->refs++;
+	return s;
+}
+
+static void src_drop(struct mod_src *s)
+{
+	if (!s || --s->refs > 0)
+		return;
+	if (s->pol)
+		pol_free(s->pol);
+	if (s->glb)
+		rq_glb_free(s->glb);
+	free(s->bytes);
+	free(s->path);
+	free(s);
+}
+
+#define OWN_FLOORS 32
+#define OWN_MIX 16
+#define OWN_PROPS 16
+#define OWN_MODELS 8
+#define OWN_NAME 32
+/* The skin file's own picture: each square at least this many pixels across. */
+#define OWN_SQUARE_MIN 16
+
+/* A skin file: its base's skin with what the file gives in its place, the arrays its skin points to. */
+struct own_skin {
+	struct skin s;
+	char path[256];               /* the skin file's, from the mod's folder */
+	char picture[256];            /* its picture's, likewise ("" for its base's) */
+	struct tile floors[OWN_FLOORS];
+	char floor_names[OWN_FLOORS][OWN_NAME + 1];
+	struct weighted mixes[OWN_FLOORS][OWN_MIX];
+	struct prop_kind props[OWN_PROPS];
+	char prop_names[OWN_PROPS][OWN_NAME + 1];
+	char prop_meshes[OWN_PROPS][64];
+	int own_props;
+	struct mod_src *picture_src;
+	struct mod_src *models[OWN_MODELS];
+	int nmodels;
+};
+
+static void own_skin_free(struct own_skin *o)
+{
+	if (!o)
+		return;
+	src_drop(o->picture_src);
+	for (int i = 0; i < o->nmodels; i++)
+		src_drop(o->models[i]);
+	free(o);
+}
+
+/* A problem of the skin file, its path first. */
+static void skin_problem(struct ctx *c, const struct own_skin *o, bool error, const char *what, const char *fmt, ...)
+{
+	char text[700];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof text, fmt, ap);
+	va_end(ap);
+	problem(c, error, what, "the skin %s: %s", o->path, text);
+}
+
+/* A path of the mod's folder as a skin gives it: its parts between '/' (or '\'), none empty, "." or
+ * "..", no drive and no ':'. The path with '/' in out. */
+static bool mod_path_ok(const char *p, char *out, size_t n)
+{
+	size_t len = strlen(p);
+	if (!len || len >= n || len > 200 || p[0] == '/' || p[0] == '\\' || strchr(p, ':'))
+		return false;
+	for (size_t i = 0; i <= len; i++)
+		out[i] = p[i] == '\\' ? '/' : p[i];
+	const char *part = out;
+	for (;;) {
+		const char *end = strchr(part, '/');
+		size_t pl = end ? (size_t)(end - part) : strlen(part);
+		if (!pl || (pl == 1 && part[0] == '.') || (pl == 2 && part[0] == '.' && part[1] == '.'))
+			return false;
+		for (size_t i = 0; i < pl; i++) {
+			if ((unsigned char)part[i] < ' ')
+				return false;
+		}
+		if (!end)
+			return true;
+		part = end + 1;
+	}
+}
+
+static bool ends_with(const char *s, const char *tail)
+{
+	size_t a = strlen(s), b = strlen(tail);
+	if (a < b)
+		return false;
+	for (size_t i = 0; i < b; i++) {
+		char x = s[a - b + i], y = tail[i];
+		if ((x >= 'A' && x <= 'Z' ? x + 32 : x) != y)
+			return false;
+	}
+	return true;
+}
+
+/* A file beside the skin file: rel from its folder, as a path of the mod's folder in out. */
+static bool beside(const struct own_skin *o, const char *rel, char *out, size_t n)
+{
+	char clean[256];
+	if (!mod_path_ok(rel, clean, sizeof clean))
+		return false;
+	const char *slash = strrchr(o->path, '/');
+	int dir = slash ? (int)(slash - o->path) : 0;
+	int w = dir ? snprintf(out, n, "%.*s/%s", dir, o->path, clean) : snprintf(out, n, "%s", clean);
+	return w > 0 && (size_t)w < n;
+}
+
+static bool own_name_ok(const char *s)
+{
+	size_t n = strlen(s);
+	if (!n || n > OWN_NAME)
+		return false;
+	for (size_t i = 0; i < n; i++) {
+		char ch = s[i];
+		if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-'))
+			return false;
+	}
+	return true;
+}
+
+/* A square of the skin's picture, [column, row] within its grid of cols by rows; w by h squares
+ * from it (a nine-patch 3 by 3, a large picture 2 by 2) inside it too. */
+static bool own_square(struct ctx *c, const struct own_skin *o, const cJSON *v, const char *field, int cols, int rows,
+                       int w, int h, int *col, int *row)
+{
+	int x, y;
+	if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) != 2 || !json_int(cJSON_GetArrayItem(v, 0), &x) ||
+	    !json_int(cJSON_GetArrayItem(v, 1), &y)) {
+		skin_problem(c, o, true, "skins of another shape", "%s must be a square of its picture, [column, row] from 0 at "
+		             "its top left", field);
+		return false;
+	}
+	if (x < 0 || y < 0 || x + w > cols || y + h > rows) {
+		if (w == 1 && h == 1)
+			skin_problem(c, o, true, "squares outside the picture", "%s: [%d, %d] is outside its picture's %d by %d "
+			             "squares (columns 0 to %d, rows 0 to %d)", field, x, y, cols, rows, cols - 1, rows - 1);
+		else
+			skin_problem(c, o, true, "squares outside the picture", "%s: [%d, %d] takes %d by %d squares from there, "
+			             "past its picture's %d by %d", field, x, y, w, h, cols, rows);
+		return false;
+	}
+	*col = x;
+	*row = y;
+	return true;
+}
+
+/* A colour, [r, g, b] (0 to 255) or "#rrggbb". */
+static bool own_colour(struct ctx *c, const struct own_skin *o, const cJSON *v, const char *field, uint8_t out[3])
+{
+	if (cJSON_IsString(v) && strlen(v->valuestring) == 7 && v->valuestring[0] == '#') {
+		unsigned r, g, b;
+		bool hex = true;
+		for (int i = 1; i < 7; i++) {
+			char ch = v->valuestring[i];
+			hex &= (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+		}
+		if (hex && sscanf(v->valuestring + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
+			out[0] = (uint8_t)r;
+			out[1] = (uint8_t)g;
+			out[2] = (uint8_t)b;
+			return true;
+		}
+	} else if (cJSON_IsArray(v) && cJSON_GetArraySize(v) == 3) {
+		int k[3];
+		bool ok = true;
+		for (int i = 0; i < 3; i++)
+			ok &= json_int(cJSON_GetArrayItem(v, i), &k[i]) && k[i] >= 0 && k[i] <= 255;
+		if (ok) {
+			for (int i = 0; i < 3; i++)
+				out[i] = (uint8_t)k[i];
+			return true;
+		}
+	}
+	skin_problem(c, o, true, "skins of another shape", "light.%s must be a colour, [r, g, b] from 0 to 255 or "
+	             "\"#rrggbb\"", field);
+	return false;
+}
+
+static bool own_number(struct ctx *c, const struct own_skin *o, const cJSON *v, const char *field, float lo, float hi,
+                       float *out)
+{
+	if (!cJSON_IsNumber(v) || !(v->valuedouble >= lo && v->valuedouble <= hi)) {
+		skin_problem(c, o, true, "skins of another shape", "%s must be a number from %g to %g", field, lo, hi);
+		return false;
+	}
+	*out = (float)v->valuedouble;
+	return true;
+}
+
+/* Reads a file the skin names through the host; NULL with an error naming what it is for. */
+static uint8_t *own_read(struct ctx *c, const struct own_skin *o, const struct rq_layout_game *game, const char *path,
+                         const char *what, size_t *size)
+{
+	char why[300] = "";
+	void *data = game->mod_file(game->ctx, path, size, why, sizeof why);
+	if (!data)
+		skin_problem(c, o, true, "skin files that cannot be read", "its %s %s cannot be read%s%s", what, path,
+		             why[0] ? ": " : "", why);
+	return data;
+}
+
+/* rq_glb's reader of a .gltf's other files, through the host's mod_file. */
+static uint8_t *own_gltf_read(void *ctx, const char *path, size_t *size)
+{
+	const struct rq_layout_game *game = ctx;
+	return game->mod_file(game->ctx, path, size, NULL, 0);
+}
+
+/* A props' model of the skin (read once a build), opened by RQ MOD's model reader; NULL after an
+ * error naming the prop. */
+static struct mod_src *own_model(struct ctx *c, struct own_skin *o, const struct rq_layout_game *game, const char *rel,
+                                 const char *prop, int *index)
+{
+	char path[256];
+	if (!beside(o, rel, path, sizeof path) || !(ends_with(path, ".glb") || ends_with(path, ".gltf"))) {
+		skin_problem(c, o, true, "skins of another shape", "props.%s.model must be a .glb or .gltf file beside the skin "
+		             "file, its path from the skin file's folder (\"%s\")", prop, rel);
+		return NULL;
+	}
+	for (int i = 0; i < o->nmodels; i++) {
+		if (!strcmp(o->models[i]->path, path)) {
+			*index = i;
+			return o->models[i];
+		}
+	}
+	if (o->nmodels >= OWN_MODELS) {
+		skin_problem(c, o, true, "skins of another shape", "props.%s: a skin's props take at most %d models", prop,
+		             OWN_MODELS);
+		return NULL;
+	}
+	size_t size = 0;
+	uint8_t *data = own_read(c, o, game, path, "model", &size);
+	if (!data)
+		return NULL;
+	struct rq_glb_report rep;
+	memset(&rep, 0, sizeof rep);
+	struct rq_glb *glb = rq_glb_open(data, size, path, own_gltf_read, (void *)game, &rep);
+	free(data);
+	if (!glb) {
+		const char *first = "it is not a model RQ MOD reads";
+		for (int i = 0; i < rep.nproblems; i++) {
+			if (rep.problems[i].error) {
+				first = rep.problems[i].text;
+				break;
+			}
+		}
+		skin_problem(c, o, true, "skin models that are refused", "props.%s: its model %s is refused: %s", prop, path,
+		             first);
+		rq_glb_report_free(&rep);
+		return NULL;
+	}
+	rq_glb_report_free(&rep);
+	struct pol *pol = rq_glb_pol(glb);
+	if (!pol) {
+		rq_glb_free(glb);
+		skin_problem(c, o, true, "skin models that are refused", "props.%s: its model %s has no meshes", prop, path);
+		return NULL;
+	}
+	struct mod_src *s = xcalloc(1, sizeof *s);
+	s->refs = 1;
+	s->path = xstrdup(path);
+	s->glb = glb;
+	s->pol = pol;
+	*index = o->nmodels;
+	o->models[o->nmodels++] = s;
+	return s;
+}
+
+static int find_exact(const struct pol *pol, const char *name);
+static void named_box(const struct pol *pol, int at, float lo[3], float hi[3]);
+
+/* A prop of the skin's own: { "model", "mesh", "stands", "width", "light", "shade" }. */
+static bool own_prop(struct ctx *c, struct own_skin *o, const struct rq_layout_game *game, const cJSON *v,
+                     struct prop_kind *pk, int slot)
+{
+	const char *name = o->prop_names[slot];
+	static const char *const PKEYS[] = { "model", "mesh", "stands", "width", "light", "shade" };
+	for (const cJSON *k = v->child; k; k = k->next) {
+		bool known = false;
+		for (int i = 0; i < COUNT(PKEYS); i++)
+			known |= !strcmp(k->string, PKEYS[i]);
+		if (!known) {
+			skin_problem(c, o, true, "keys a skin does not have", "props.%s has a key \"%.40s\" RQ MOD does not know (a "
+			             "prop's keys: model, mesh, stands, width, light, shade)", name, k->string);
+			return false;
+		}
+	}
+	const cJSON *jm = cJSON_GetObjectItemCaseSensitive(v, "model"), *jn = cJSON_GetObjectItemCaseSensitive(v, "mesh");
+	const cJSON *js = cJSON_GetObjectItemCaseSensitive(v, "stands");
+	if (!cJSON_IsString(jm) || !cJSON_IsString(jn) || !cJSON_IsString(js)) {
+		skin_problem(c, o, true, "skins of another shape", "props.%s needs \"model\" (a .glb beside the skin file), "
+		             "\"mesh\" (the node's name in it) and \"stands\" (\"wall\", \"floor\" or \"top\")", name);
+		return false;
+	}
+	memset(pk, 0, sizeof *pk);
+	pk->name = name;
+	if (!strcmp(js->valuestring, "wall")) {
+		pk->how = PROP_MESH;
+		pk->src_face = 'N';
+	} else if (!strcmp(js->valuestring, "floor") || !strcmp(js->valuestring, "top")) {
+		pk->how = PROP_FREE;
+		pk->top = js->valuestring[0] == 't';
+	} else {
+		skin_problem(c, o, true, "skins of another shape", "props.%s.stands is \"%.20s\": \"wall\" (its back against a "
+		             "wall), \"floor\" or \"top\" (standing in a cell)", name, js->valuestring);
+		return false;
+	}
+	size_t ml = strlen(jn->valuestring);
+	bool ascii = ml > 0 && ml < sizeof o->prop_meshes[0];
+	for (size_t i = 0; ascii && i < ml; i++)
+		ascii = (unsigned char)jn->valuestring[i] > ' ' && (unsigned char)jn->valuestring[i] < 127;
+	if (!ascii) {
+		skin_problem(c, o, true, "skins of another shape", "props.%s.mesh must name a node of the model, in letters, "
+		             "digits and signs of ASCII (up to %d)", name, (int)sizeof o->prop_meshes[0] - 1);
+		return false;
+	}
+	int index;
+	struct mod_src *src = own_model(c, o, game, jm->valuestring, name, &index);
+	if (!src)
+		return false;
+	strcpy(o->prop_meshes[slot], jn->valuestring);
+	pk->parts[0] = o->prop_meshes[slot];
+	pk->nparts = 1;
+	pk->model = index + 1;
+	int m = find_exact(src->pol, pk->parts[0]);
+	if (m < 0) {
+		skin_problem(c, o, true, "skin models that are refused", "props.%s: its model %s has no mesh \"%s\" (a node of "
+		             "that name with triangles)", name, src->path, pk->parts[0]);
+		return false;
+	}
+	float lo[3], hi[3];
+	named_box(src->pol, m, lo, hi);
+	float across = hi[0] - lo[0], deep = hi[2] - lo[2];
+	pk->width = pk->how == PROP_MESH ? across : fmaxf(across, deep);
+	const cJSON *jw = cJSON_GetObjectItemCaseSensitive(v, "width");
+	if (jw && !own_number(c, o, jw, "props.width", 0.1f, 12.0f, &pk->width))
+		return false;
+	const cJSON *jl = cJSON_GetObjectItemCaseSensitive(v, "light");
+	if (jl) {
+		if (!cJSON_IsBool(jl) || pk->how != PROP_MESH) {
+			skin_problem(c, o, true, "skins of another shape", "props.%s.light is true or false, for a prop that stands "
+			             "against a wall (\"stands\": \"wall\")", name);
+			return false;
+		}
+		pk->torch = cJSON_IsTrue(jl);
+	}
+	const cJSON *jd = cJSON_GetObjectItemCaseSensitive(v, "shade");
+	if (jd) {
+		if (pk->how != PROP_FREE) {
+			skin_problem(c, o, true, "skins of another shape", "props.%s.shade is a standing prop's dark spot on the "
+			             "floor (\"stands\": \"floor\" or \"top\")", name);
+			return false;
+		}
+		if (!own_number(c, o, jd, "props.shade", 0, 6, &pk->shade))
+			return false;
+	}
+	if (pk->how == PROP_MESH && (lo[2] < -0.05f || hi[2] < 0.01f))
+		skin_problem(c, o, false, "skin props placed by their box", "props.%s: the mesh %s stands from %.2f to %.2f m "
+		             "on z: a wall's prop has its back on z = 0 and comes out toward +z (Blender's front view: its back "
+		             "on y = 0, facing you)", name, pk->parts[0], lo[2], hi[2]);
+	if (pk->how == PROP_FREE && fabsf(lo[1]) > 0.05f)
+		skin_problem(c, o, false, "skin props placed by their box", "props.%s: the mesh %s's foot is at %.2f m, not 0: "
+		             "it stands that much %s the floor", name, pk->parts[0], lo[1], lo[1] > 0 ? "over" : "into");
+	return true;
+}
+
+/* A floor tile of the skin's own: a square, or { "pattern", ... }. */
+static bool own_floor(struct ctx *c, struct own_skin *o, const cJSON *v, int slot, int cols, int rows)
+{
+	struct tile *t = &o->floors[slot];
+	const char *name = o->floor_names[slot];
+	char field[80];
+	snprintf(field, sizeof field, "floors.%s", name);
+	memset(t, 0, sizeof *t);
+	t->name = name;
+	t->kind = TILE_ONE;
+	if (cJSON_IsArray(v))
+		return own_square(c, o, v, field, cols, rows, 1, 1, &t->col, &t->row);
+	if (!cJSON_IsObject(v)) {
+		skin_problem(c, o, true, "skins of another shape", "%s must be a square, [column, row], or { \"pattern\": ... }",
+		             field);
+		return false;
+	}
+	static const char *const FKEYS[] = { "pattern", "at", "second", "squares", "share", "corners" };
+	for (const cJSON *k = v->child; k; k = k->next) {
+		bool known = false;
+		for (int i = 0; i < COUNT(FKEYS); i++)
+			known |= !strcmp(k->string, FKEYS[i]);
+		if (!known) {
+			skin_problem(c, o, true, "keys a skin does not have", "%s has a key \"%.40s\" RQ MOD does not know (a floor "
+			             "tile's keys: pattern, at, second, squares, share, corners)", field, k->string);
+			return false;
+		}
+	}
+	const cJSON *jp = cJSON_GetObjectItemCaseSensitive(v, "pattern");
+	const char *pattern = cJSON_IsString(jp) ? jp->valuestring : jp ? "?" : "one";
+	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix", "stairs", "large", "mix-large" };
+	int kind = -1;
+	for (int i = 0; i < COUNT(PATTERNS); i++) {
+		if (!strcmp(pattern, PATTERNS[i]))
+			kind = i;
+	}
+	if (kind < 0) {
+		skin_problem(c, o, true, "skins of another shape", "%s.pattern is \"%.20s\": one, patches, checker, mix, large, "
+		             "mix-large or stairs", field, pattern);
+		return false;
+	}
+	t->kind = kind;
+	const cJSON *at = cJSON_GetObjectItemCaseSensitive(v, "at");
+	char f2[100];
+	snprintf(f2, sizeof f2, "%s.at", field);
+	switch (kind) {
+	case TILE_STAIRS:
+		if (!o->s.stairs_folder) {
+			skin_problem(c, o, true, "skins of another shape", "%s: the %s skin has no stairs to take", field, o->s.base);
+			return false;
+		}
+		return true;
+	case TILE_ONE:
+		return own_square(c, o, at, f2, cols, rows, 1, 1, &t->col, &t->row);
+	case TILE_NINE:
+		return own_square(c, o, at, f2, cols, rows, 3, 3, &t->col, &t->row);
+	case TILE_LARGE:
+		return own_square(c, o, at, f2, cols, rows, 2, 2, &t->col, &t->row);
+	case TILE_CHECKER:
+		snprintf(f2, sizeof f2, "%s.second", field);
+		return own_square(c, o, at, field, cols, rows, 1, 1, &t->col, &t->row) &&
+		       own_square(c, o, cJSON_GetObjectItemCaseSensitive(v, "second"), f2, cols, rows, 1, 1, &t->col2, &t->row2);
+	default:
+		break;
+	}
+	/* mix and mix-large: the squares with their weights */
+	const cJSON *jq = cJSON_GetObjectItemCaseSensitive(v, "squares");
+	int nq = cJSON_IsArray(jq) ? cJSON_GetArraySize(jq) : 0;
+	if (nq < 1 || nq > OWN_MIX) {
+		skin_problem(c, o, true, "skins of another shape", "%s.squares must be 1 to %d squares with their weights, "
+		             "[[column, row, weight], ...]", field, OWN_MIX);
+		return false;
+	}
+	int i = 0;
+	for (const cJSON *q = jq->child; q; q = q->next, i++) {
+		int x, y, w;
+		if (!cJSON_IsArray(q) || cJSON_GetArraySize(q) != 3 || !json_int(cJSON_GetArrayItem(q, 0), &x) ||
+		    !json_int(cJSON_GetArrayItem(q, 1), &y) || !json_int(cJSON_GetArrayItem(q, 2), &w) || w < 1 || w > 1000) {
+			skin_problem(c, o, true, "skins of another shape", "%s.squares[%d] must be [column, row, weight], the weight "
+			             "1 to 1000", field, i);
+			return false;
+		}
+		if (x < 0 || y < 0 || x >= cols || y >= rows) {
+			skin_problem(c, o, true, "squares outside the picture", "%s.squares[%d]: [%d, %d] is outside its picture's %d "
+			             "by %d squares", field, i, x, y, cols, rows);
+			return false;
+		}
+		o->mixes[slot][i].col = (int8_t)x;
+		o->mixes[slot][i].row = (int8_t)y;
+		o->mixes[slot][i].weight = (int16_t)w;
+	}
+	t->mix = o->mixes[slot];
+	t->nmix = nq;
+	if (kind == TILE_MIX)
+		return true;
+	const cJSON *jc = cJSON_GetObjectItemCaseSensitive(v, "corners");
+	if (jc && !cJSON_IsBool(jc)) {
+		skin_problem(c, o, true, "skins of another shape", "%s.corners is true or false", field);
+		return false;
+	}
+	t->corners = cJSON_IsTrue(jc);
+	t->share = 330;
+	const cJSON *js = cJSON_GetObjectItemCaseSensitive(v, "share");
+	if (js && (!json_int(js, &t->share) || t->share < 0 || t->share > 1000)) {
+		skin_problem(c, o, true, "skins of another shape", "%s.share must be a whole number from 0 to 1000 (of each 1000 "
+		             "blocks of 2 by 2 cells)", field);
+		return false;
+	}
+	return own_square(c, o, at, f2, cols, rows, t->corners ? 3 : 2, t->corners ? 3 : 2, &t->col, &t->row);
+}
+
+/* Whether a square of the base lies in the skin's grid; an error naming it when not. */
+static bool base_square_in(struct ctx *c, const struct own_skin *o, const char *what, int col, int row, int w, int h,
+                           int cols, int rows)
+{
+	if (col >= 0 && row >= 0 && col + w <= cols && row + h <= rows)
+		return true;
+	char key[24];
+	if (!strncmp(what, "floor tile", 10))
+		snprintf(key, sizeof key, "floors");
+	else
+		snprintf(key, sizeof key, "%.*s", (int)strcspn(what, "."), what);
+	skin_problem(c, o, true, "squares outside the picture", "the %s skin's %s takes its picture's square [%d, %d]%s, "
+	             "outside this picture's %d by %d squares: give the skin its own (\"%s\")", o->s.base, what, col + w - 1,
+	             row + h - 1, w > 1 || h > 1 ? " (with the ones before it)" : "", cols, rows, key);
+	return false;
+}
+
+/* The squares a skin file gives in its base's place (a wall's left end ... a drop's cliff). */
+enum { GAVE_LEFT, GAVE_MID, GAVE_RIGHT, GAVE_ONE, GAVE_LOW, GAVE_TOP, GAVE_TOP_NEAR, GAVE_TOP_PATCH, GAVE_SKIRT,
+       GAVE_DROP, GAVE_N };
+
+/* The base's squares the skin keeps, within its picture's grid: its floor tiles unless the file
+ * gives its own, each square the file does not give, its tile props'. */
+static bool base_squares_in(struct ctx *c, const struct own_skin *o, bool own_floors, const bool gave[GAVE_N], int cols,
+                            int rows)
+{
+	const struct skin *s = &o->s;
+	bool ok = true;
+	for (int i = 0; !own_floors && i < s->nfloors; i++) {
+		const struct tile *t = &s->floors[i];
+		char what[80];
+		snprintf(what, sizeof what, "floor tile %s", t->name);
+		switch (t->kind) {
+		case TILE_ONE: ok &= base_square_in(c, o, what, t->col, t->row, 1, 1, cols, rows); break;
+		case TILE_NINE: ok &= base_square_in(c, o, what, t->col, t->row, 3, 3, cols, rows); break;
+		case TILE_LARGE: ok &= base_square_in(c, o, what, t->col, t->row, 2, 2, cols, rows); break;
+		case TILE_CHECKER:
+			ok &= base_square_in(c, o, what, t->col, t->row, 1, 1, cols, rows) &&
+			      base_square_in(c, o, what, t->col2, t->row2, 1, 1, cols, rows);
+			break;
+		case TILE_MIX:
+		case TILE_MIX_LARGE:
+			for (int k = 0; k < t->nmix; k++)
+				ok &= base_square_in(c, o, what, t->mix[k].col, t->mix[k].row, 1, 1, cols, rows);
+			if (t->kind == TILE_MIX_LARGE)
+				ok &= base_square_in(c, o, what, t->col, t->row, t->corners ? 3 : 2, t->corners ? 3 : 2, cols, rows);
+			break;
+		default:
+			break;
+		}
+	}
+	struct {
+		int gave;
+		const char *what;
+		const struct square *q;
+		int side;
+		bool used;
+	} sq[] = {
+		{ GAVE_LEFT, "walls.left", &s->wall_left, 1, true },
+		{ GAVE_MID, "walls.middle", &s->wall_mid, 1, true },
+		{ GAVE_RIGHT, "walls.right", &s->wall_right, 1, true },
+		{ GAVE_ONE, "walls.one", &s->wall_one, 1, true },
+		{ GAVE_LOW, "walls.low", &s->wall_low, 1, s->has_wall_low },
+		{ GAVE_TOP, "top", &s->top, 1, true },
+		{ GAVE_TOP_NEAR, "top_near", &s->top_near, 1, s->has_top_near },
+		{ GAVE_TOP_PATCH, "top_patch", &s->top_patch, 3, s->top_patches > 0 },
+		{ GAVE_SKIRT, "skirt", &s->skirt, 1, true },
+		{ GAVE_DROP, "drop", &s->drop_wall, 1, s->drop != NULL },
+	};
+	for (int i = 0; i < COUNT(sq); i++) {
+		if (sq[i].used && !gave[sq[i].gave])
+			ok &= base_square_in(c, o, sq[i].what, sq[i].q->col, sq[i].q->row, sq[i].side, sq[i].side, cols, rows);
+	}
+	for (int k = 0; k < s->nprops; k++) {
+		const struct prop_kind *pk = &s->props[k];
+		for (int t = 0; pk->how == PROP_TILE && t < pk->ntiles; t++) {
+			const struct square *q = &pk->tiles[t];
+			if (q->col >= cols || q->row >= rows) {
+				skin_problem(c, o, true, "squares outside the picture", "the %s skin's prop %s takes its picture's square "
+				             "[%d, %d], outside this picture's %d by %d squares: take it away (\"props\": { \"%s\": false "
+				             "}) or draw it there", s->base, pk->name, q->col, q->row, cols, rows, pk->name);
+				ok = false;
+				break;
+			}
+		}
+	}
+	return ok;
+}
+
+static const char *const SKIN_KEYS[] = { "$schema", "base", "picture", "grid", "floors", "walls", "top", "top_near",
+                                         "top_patch", "skirt", "drop", "light", "props" };
+
+/* The skin file's model of a folder MOD_FOLDER and k; NULL for the game's folders. */
+static struct mod_src *folder_src(const struct own_skin *o, const char *folder)
+{
+	if (!o || !folder || folder[0] != MOD_FOLDER)
+		return NULL;
+	int k = atoi(folder + 1);
+	return k >= 0 && k < o->nmodels ? o->models[k] : NULL;
+}
+
+/* A folder as the messages name it: the game's stock room's last part, or the skin file's model's path. */
+static const char *folder_shown(const struct own_skin *o, const char *folder)
+{
+	if (folder && folder[0] == MOD_FOLDER) {
+		const struct mod_src *m = folder_src(o, folder);
+		return m ? m->path : "the skin's model";
+	}
+	const char *slash = folder ? strrchr(folder, '\\') : NULL;
+	return slash ? slash + 1 : folder ? folder : "";
+}
+
+/* Reads a skin file of the mod's own (path from the mod's folder): its base's skin with what it gives in
+ * its place. NULL after an error. */
+static struct own_skin *own_skin_read(struct ctx *c, const struct rq_layout_game *game, const char *given)
+{
+	struct own_skin *o = xcalloc(1, sizeof *o);
+	snprintf(o->path, sizeof o->path, "%.200s", given);
+	char path[256];
+	if (!mod_path_ok(given, path, sizeof path)) {
+		problem(c, true, "skins RQ MOD does not have", "skin \"%.60s\" is a path that leaves the mod's folder: a skin "
+		        "file's path from the mod's folder, \"skins/crypt.json\"", given);
+		goto fail;
+	}
+	snprintf(o->path, sizeof o->path, "%s", path);
+	if (!game || !game->mod_file) {
+		problem(c, true, "skin files that cannot be read", "the skin %s is a skin file of the mod's own, which needs the "
+		        "mod's folder: open the layout from inside a mod's folder (one with its mod.json)", path);
+		goto fail;
+	}
+	size_t size = 0;
+	char *text = (char *)own_read(c, o, game, path, "file", &size);
+	if (!text)
+		goto fail;
+	if (size > RQ_LAYOUT_MAX_SKIN) {
+		free(text);
+		skin_problem(c, o, true, "skin files too large", "it is %.0f KB: the most is %u KB", size / 1024.0,
+		             RQ_LAYOUT_MAX_SKIN / 1024u);
+		goto fail;
+	}
+	text = xrealloc(text, size + 1);
+	text[size] = 0;
+	const char *start = text + (size >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB &&
+	                            (uint8_t)text[2] == 0xBF ? 3 : 0);
+	const char *end = NULL;
+	cJSON *root = strlen(start) == size - (size_t)(start - text) ? cJSON_ParseWithOpts(start, &end, 1) : NULL;
+	if (!root || !cJSON_IsObject(root)) {
+		int line = 1, col = 1;
+		const char *at = end && end >= start && end <= start + strlen(start) ? end : start;
+		for (const char *p = start; root == NULL && p < at; p++) {
+			if (*p == '\n') {
+				line++;
+				col = 1;
+			} else {
+				col++;
+			}
+		}
+		if (!root)
+			skin_problem(c, o, true, "skin files that are not JSON", "it is not JSON: it breaks at line %d, column %d", line,
+			             col);
+		else
+			skin_problem(c, o, true, "skin files that are not JSON", "it must be a JSON object: { \"base\": \"castle\", "
+			             "\"picture\": \"crypt.png\", ... }");
+		cJSON_Delete(root);
+		free(text);
+		goto fail;
+	}
+	free(text);
+	int before = c->nerrors;
+	for (const cJSON *k = root->child; k; k = k->next) {
+		bool known = false;
+		for (int i = 0; i < COUNT(SKIN_KEYS); i++)
+			known |= !strcmp(k->string, SKIN_KEYS[i]);
+		if (!known)
+			skin_problem(c, o, true, "keys a skin does not have", "it has a key \"%.40s\" RQ MOD does not know (a skin's "
+			             "keys: base, picture, grid, floors, walls, top, top_near, top_patch, skirt, drop, light, props)", k->string);
+	}
+
+	/* the base */
+	char names[200];
+	skin_list(names, sizeof names);
+	const cJSON *jb = cJSON_GetObjectItemCaseSensitive(root, "base");
+	const struct skin *base = NULL;
+	for (int i = 0; cJSON_IsString(jb) && i < NSKINS; i++) {
+		if (!strcmp(jb->valuestring, SKINS[i].name))
+			base = &SKINS[i];
+	}
+	if (!base) {
+		skin_problem(c, o, true, "skins of another shape", "\"base\" names the RQ MOD skin whose rules it takes, one of %s",
+		             names);
+		cJSON_Delete(root);
+		goto fail;
+	}
+	o->s = *base;
+	o->s.name = o->path;
+	o->s.base = base->name;
+
+	/* the picture and its grid of squares */
+	int cols = base->pic_w / base->tile_px, rows = base->pic_h / base->tile_px;
+	const cJSON *jp = cJSON_GetObjectItemCaseSensitive(root, "picture"), *jg = cJSON_GetObjectItemCaseSensitive(root, "grid");
+	if (jg && (!cJSON_IsArray(jg) || cJSON_GetArraySize(jg) != 2 || !json_int(cJSON_GetArrayItem(jg, 0), &cols) ||
+	           !json_int(cJSON_GetArrayItem(jg, 1), &rows) || cols < 1 || rows < 1 || cols > 64 || rows > 64)) {
+		skin_problem(c, o, true, "skins of another shape", "grid must be [columns, rows] of the picture's squares, 1 to "
+		             "64 each");
+		cols = base->pic_w / base->tile_px;
+		rows = base->pic_h / base->tile_px;
+	}
+	if (jg && !jp)
+		skin_problem(c, o, true, "skins of another shape", "grid is the squares of the skin's own picture: give "
+		             "\"picture\" too");
+	if (jp) {
+		if (!cJSON_IsString(jp) || !beside(o, jp->valuestring, o->picture, sizeof o->picture) ||
+		    !ends_with(o->picture, ".png")) {
+			skin_problem(c, o, true, "skins of another shape", "picture must be a PNG file beside the skin file, its path "
+			             "from the skin file's folder (\"crypt.png\")");
+		} else {
+			size_t psize = 0;
+			uint8_t *png = own_read(c, o, game, o->picture, "picture", &psize);
+			int w = 0, h = 0;
+			if (png && !rq_pixels_png_size(png, psize, &w, &h)) {
+				skin_problem(c, o, true, "skin pictures that are refused", "its picture %s is not a PNG", o->picture);
+			} else if (png && (w > RQ_PIXELS_TEXTURE_SIDE || h > RQ_PIXELS_TEXTURE_SIDE)) {
+				skin_problem(c, o, true, "skin pictures that are refused", "its picture %s is %d by %d: the most is %d a "
+				             "side", o->picture, w, h, RQ_PIXELS_TEXTURE_SIDE);
+			} else if (png && (w % cols || h % rows || w / cols != h / rows || w / cols < OWN_SQUARE_MIN)) {
+				skin_problem(c, o, true, "skin pictures that are refused", "its picture %s is %d by %d, which does not cut "
+				             "into %d by %d squares of one size, at least %d pixels each (grid gives the columns and rows)",
+				             o->picture, w, h, cols, rows, OWN_SQUARE_MIN);
+			} else if (png) {
+				o->s.pic_w = w;
+				o->s.pic_h = h;
+				o->s.tile_px = w / cols;
+				o->s.inset_px = o->s.tile_px >= 64 ? 1 : 0;
+				o->s.own_picture = true;
+				o->s.picture = o->picture;
+				struct mod_src *s = xcalloc(1, sizeof *s);
+				s->refs = 1;
+				s->path = xstrdup(o->picture);
+				s->bytes = png;
+				s->size = psize;
+				o->picture_src = s;
+				png = NULL;
+			}
+			free(png);
+		}
+	}
+
+	/* the floor tiles */
+	const cJSON *jf = cJSON_GetObjectItemCaseSensitive(root, "floors");
+	if (jf) {
+		int n = cJSON_IsObject(jf) ? cJSON_GetArraySize(jf) : 0;
+		if (n < 1 || n > OWN_FLOORS) {
+			skin_problem(c, o, true, "skins of another shape", "floors must be 1 to %d floor tiles by name, { \"stone\": "
+			             "[0, 3], ... }, the first the default", OWN_FLOORS);
+		} else {
+			int i = 0;
+			for (const cJSON *k = jf->child; k; k = k->next, i++) {
+				if (!own_name_ok(k->string)) {
+					skin_problem(c, o, true, "skins of another shape", "floors: \"%.40s\" must be a name of lower-case "
+					             "letters, digits and '-', up to %d", k->string, OWN_NAME);
+					continue;
+				}
+				strcpy(o->floor_names[i], k->string);
+				own_floor(c, o, k, i, cols, rows);
+			}
+			o->s.floors = o->floors;
+			o->s.nfloors = n;
+		}
+	}
+
+	/* the walls, the top, its rim, the skirt, a drop's cliff */
+	const cJSON *jw = cJSON_GetObjectItemCaseSensitive(root, "walls");
+	int col, row;
+	bool gave[GAVE_N] = { false };
+	if (cJSON_IsArray(jw)) {
+		if (own_square(c, o, jw, "walls", cols, rows, 1, 1, &col, &row)) {
+			struct square q = { (int8_t)col, (int8_t)row };
+			o->s.wall_left = o->s.wall_mid = o->s.wall_right = o->s.wall_one = q;
+		}
+		gave[GAVE_LEFT] = gave[GAVE_MID] = gave[GAVE_RIGHT] = gave[GAVE_ONE] = true;
+	} else if (cJSON_IsObject(jw)) {
+		static const char *const WKEYS[] = { "left", "middle", "right", "one", "low" };
+		struct square *dst[] = { &o->s.wall_left, &o->s.wall_mid, &o->s.wall_right, &o->s.wall_one, &o->s.wall_low };
+		const cJSON *mid = cJSON_GetObjectItemCaseSensitive(jw, "middle");
+		for (const cJSON *k = jw->child; k; k = k->next) {
+			int at = -1;
+			for (int i = 0; i < COUNT(WKEYS); i++) {
+				if (!strcmp(k->string, WKEYS[i]))
+					at = i;
+			}
+			if (at < 0) {
+				skin_problem(c, o, true, "keys a skin does not have", "walls has a key \"%.40s\" RQ MOD does not know "
+				             "(left, middle, right, one, low)", k->string);
+				continue;
+			}
+			if (at == 4 && !base->rough) {
+				skin_problem(c, o, true, "skins of another shape", "walls.low is a rough wall's lower tier: the %s skin's "
+				             "walls are straight", base->name);
+				continue;
+			}
+			char field[40];
+			snprintf(field, sizeof field, "walls.%s", WKEYS[at]);
+			if (own_square(c, o, k, field, cols, rows, 1, 1, &col, &row)) {
+				dst[at]->col = (int8_t)col;
+				dst[at]->row = (int8_t)row;
+				o->s.has_wall_low |= at == 4;
+			}
+			gave[GAVE_LEFT + at] = true;
+		}
+		if (mid && own_square(c, o, mid, "walls.middle", cols, rows, 1, 1, &col, &row)) {
+			/* the middle's for the ends and the wall of one cell it does not give */
+			for (int i = 0; i < 4; i++) {
+				if (i != 1 && !cJSON_GetObjectItemCaseSensitive(jw, WKEYS[i])) {
+					dst[i]->col = (int8_t)col;
+					dst[i]->row = (int8_t)row;
+					gave[GAVE_LEFT + i] = true;
+				}
+			}
+		}
+	} else if (jw) {
+		skin_problem(c, o, true, "skins of another shape", "walls must be a square, [column, row], or { \"left\", "
+		             "\"middle\", \"right\", \"one\" }");
+	}
+	struct {
+		const char *key;
+		struct square *dst;
+		bool *flag;
+		bool ok;
+		int gave, side;
+		const char *whose;
+	} singles[] = {
+		{ "top", &o->s.top, NULL, true, GAVE_TOP, 1, "" },
+		{ "top_near", &o->s.top_near, &o->s.has_top_near, base->rough != NULL, GAVE_TOP_NEAR, 1, "natural" },
+		{ "top_patch", &o->s.top_patch, NULL, base->top_patches > 0, GAVE_TOP_PATCH, 3, "forest's" },
+		{ "skirt", &o->s.skirt, NULL, true, GAVE_SKIRT, 1, "" },
+		{ "drop", &o->s.drop_wall, NULL, base->drop != NULL, GAVE_DROP, 1, "dropping" },
+	};
+	for (int i = 0; i < COUNT(singles); i++) {
+		const cJSON *v = cJSON_GetObjectItemCaseSensitive(root, singles[i].key);
+		if (!v)
+			continue;
+		gave[singles[i].gave] = true;
+		if (!singles[i].ok) {
+			skin_problem(c, o, true, "skins of another shape", "%s is a %s skin's: the %s skin has none", singles[i].key,
+			             singles[i].whose, base->name);
+			continue;
+		}
+		if (own_square(c, o, v, singles[i].key, cols, rows, singles[i].side, singles[i].side, &col, &row)) {
+			singles[i].dst->col = (int8_t)col;
+			singles[i].dst->row = (int8_t)row;
+			if (singles[i].flag)
+				*singles[i].flag = true;
+		}
+	}
+
+	/* the light */
+	const cJSON *jl = cJSON_GetObjectItemCaseSensitive(root, "light");
+	if (jl && !cJSON_IsObject(jl)) {
+		skin_problem(c, o, true, "skins of another shape", "light must be { \"wall\": [r, g, b], \"open\": ... }");
+	} else if (jl) {
+		struct {
+			const char *key;
+			uint8_t *dst;
+			bool *flag;
+		} lights[] = {
+			{ "wall", o->s.light_wall, NULL }, { "open", o->s.light_open, NULL }, { "foot", o->s.light_foot, NULL },
+			{ "wall_foot", o->s.wall_foot, NULL }, { "wall_top", o->s.wall_top, NULL }, { "rim", o->s.rim, NULL },
+			{ "top", o->s.top_light, NULL }, { "shadow", o->s.shadow, NULL },
+			{ "skirt", o->s.skirt_light, &o->s.skirt_lit }, { "middle", o->s.wall_middle, &o->s.has_wall_middle },
+			{ "drop", o->s.drop_light, NULL },
+		};
+		for (const cJSON *k = jl->child; k; k = k->next) {
+			int at = -1;
+			for (int i = 0; i < COUNT(lights); i++) {
+				if (!strcmp(k->string, lights[i].key))
+					at = i;
+			}
+			if (at < 0) {
+				skin_problem(c, o, true, "keys a skin does not have", "light has a key \"%.40s\" RQ MOD does not know "
+				             "(wall, open, foot, wall_foot, wall_top, rim, top, shadow, skirt, middle, drop)", k->string);
+				continue;
+			}
+			if (own_colour(c, o, k, lights[at].key, lights[at].dst) && lights[at].flag)
+				*lights[at].flag = true;
+		}
+	}
+
+	/* the props: the base's, then the file's in their place or past them */
+	int np = base->nprops < OWN_PROPS ? base->nprops : OWN_PROPS;
+	for (int i = 0; i < np; i++) {
+		o->props[i] = base->props[i];
+		snprintf(o->prop_names[i], sizeof o->prop_names[i], "%s", base->props[i].name);
+		o->props[i].name = o->prop_names[i];
+	}
+	const cJSON *jr = cJSON_GetObjectItemCaseSensitive(root, "props");
+	if (jr && !cJSON_IsObject(jr)) {
+		skin_problem(c, o, true, "skins of another shape", "props must be { \"lamp\": { \"model\": ..., \"mesh\": ..., "
+		             "\"stands\": \"wall\" }, \"window\": false }");
+	} else if (jr) {
+		for (const cJSON *k = jr->child; k; k = k->next) {
+			if (!own_name_ok(k->string)) {
+				skin_problem(c, o, true, "skins of another shape", "props: \"%.40s\" must be a name of lower-case letters, "
+				             "digits and '-', up to %d", k->string, OWN_NAME);
+				continue;
+			}
+			int at = -1;
+			for (int i = 0; i < np; i++) {
+				if (!strcmp(o->prop_names[i], k->string))
+					at = i;
+			}
+			if (cJSON_IsFalse(k)) {
+				if (at < 0) {
+					skin_problem(c, o, true, "skins of another shape", "props.%s is false, which takes away one of the %s "
+					             "skin's props: it has none of that name", k->string, base->name);
+					continue;
+				}
+				memmove(&o->props[at], &o->props[at + 1], (size_t)(np - at - 1) * sizeof o->props[0]);
+				memmove(o->prop_names[at], o->prop_names[at + 1], (size_t)(np - at - 1) * sizeof o->prop_names[0]);
+				memmove(o->prop_meshes[at], o->prop_meshes[at + 1], (size_t)(np - at - 1) * sizeof o->prop_meshes[0]);
+				np--;
+				for (int i = 0; i < np; i++) {
+					o->props[i].name = o->prop_names[i];
+					if (o->props[i].model)
+						o->props[i].parts[0] = o->prop_meshes[i];
+				}
+				continue;
+			}
+			if (!cJSON_IsObject(k)) {
+				skin_problem(c, o, true, "skins of another shape", "props.%s must be { \"model\", \"mesh\", \"stands\" } "
+				             "(a mesh of the skin's own) or false (none of the base's)", k->string);
+				continue;
+			}
+			if (at < 0) {
+				if (np >= OWN_PROPS) {
+					skin_problem(c, o, true, "skins of another shape", "props: a skin has at most %d props, its base's "
+					             "among them", OWN_PROPS);
+					continue;
+				}
+				at = np++;
+				snprintf(o->prop_names[at], sizeof o->prop_names[at], "%s", k->string);
+			}
+			if (own_prop(c, o, game, k, &o->props[at], at))
+				o->own_props++;
+		}
+	}
+	o->s.props = o->props;
+	o->s.nprops = np;
+	if (o->s.own_picture)
+		base_squares_in(c, o, jf != NULL, gave, cols, rows);
+	cJSON_Delete(root);
+	if (c->nerrors > before)
+		goto fail;
+	return o;
+fail:
+	own_skin_free(o);
+	return NULL;
+}
 
 /* ---- the heights ---- */
 
@@ -1870,14 +2841,21 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 		problem(c, true, "layouts with no skin", "the layout has no skin: \"skin\": \"castle\" (RQ MOD's skins: %s)", names);
 	} else if (!cJSON_IsString(js)) {
 		problem(c, true, "layouts with no skin", "skin must be a text, one of RQ MOD's skins: %s", names);
+	} else if (ends_with(js->valuestring, ".json")) {
+		/* a skin file of the mod's own, its path from the mod's folder */
+		l->own = own_skin_read(c, l->game, js->valuestring);
+		if (l->own)
+			l->skin = &l->own->s;
+		else if (!c->nerrors)
+			problem(c, true, "skin files that cannot be read", "the skin %.60s cannot be read", js->valuestring);
 	} else {
 		for (int i = 0; i < NSKINS; i++) {
 			if (!strcmp(js->valuestring, SKINS[i].name))
 				l->skin = &SKINS[i];
 		}
 		if (!l->skin)
-			problem(c, true, "skins RQ MOD does not have", "skin \"%.40s\" is not one of RQ MOD's skins (%s)",
-			        js->valuestring, names);
+			problem(c, true, "skins RQ MOD does not have", "skin \"%.40s\" is not one of RQ MOD's skins (%s), nor a skin "
+			        "file of the mod's own (\"skins/crypt.json\")", js->valuestring, names);
 	}
 
 	/* the tiles: a character a floor tile of the skin; '.' the skin's first unless tiles names it */
@@ -4489,6 +5467,44 @@ static int find_copy(const struct pol *pol, const char *name, float e, float n)
 	return best;
 }
 
+/* The mesh named name exactly, with triangles (a skin file's prop's); -1 when the model has none. */
+static int find_exact(const struct pol *pol, const char *name)
+{
+	for (uint32_t i = 0; i < pol->nr_meshes; i++) {
+		const struct pol_mesh *m = pol->meshes[i];
+		if (m && m->name && !strcmp(m->name, name) && m->nr_vertices && m->nr_triangles)
+			return (int)i;
+	}
+	return -1;
+}
+
+/* The next mesh after at named as it is, with triangles: a skin file's model gives a node a mesh for
+ * each of its materials, all named by the node; -1 after the last. */
+static int next_named(const struct pol *pol, int at)
+{
+	const char *name = pol->meshes[at]->name;
+	for (uint32_t i = (uint32_t)at + 1; i < pol->nr_meshes; i++) {
+		const struct pol_mesh *m = pol->meshes[i];
+		if (m && m->name && !strcmp(m->name, name) && m->nr_vertices && m->nr_triangles)
+			return (int)i;
+	}
+	return -1;
+}
+
+/* The box of the meshes named as the mesh at is, from it on (a skin file's prop's node). */
+static void named_box(const struct pol *pol, int at, float lo[3], float hi[3])
+{
+	mesh_box(pol->meshes[at], lo, hi);
+	for (int i = next_named(pol, at); i >= 0; i = next_named(pol, i)) {
+		float l[3], h[3];
+		mesh_box(pol->meshes[i], l, h);
+		for (int k = 0; k < 3; k++) {
+			lo[k] = fminf(lo[k], l[k]);
+			hi[k] = fmaxf(hi[k], h[k]);
+		}
+	}
+}
+
 /* A prop's anchor where the stock room has it, from its copy's box: the box's middle along the wall
  * and the cell line its back is nearest (m east, m north), on a wall of face f. */
 static void copy_anchor(const struct pol_mesh *m, char f, float *e, float *n)
@@ -4509,8 +5525,10 @@ static void copy_anchor(const struct pol_mesh *m, char f, float *e, float *n)
 static int add_image(struct rq_layout *l, const char *folder, const char *name, const char *alpha)
 {
 	for (int i = 0; i < l->nimages; i++) {
-		if (!strcmp(l->images[i], name) && (alpha ? l->image_alphas[i] && !strcmp(l->image_alphas[i], alpha)
-		                                          : !l->image_alphas[i]))
+		bool place = l->image_folders[i][0] != MOD_FOLDER && folder[0] != MOD_FOLDER ? true
+		           : !strcmp(l->image_folders[i], folder);
+		if (place && !strcmp(l->images[i], name) && (alpha ? l->image_alphas[i] && !strcmp(l->image_alphas[i], alpha)
+		                                                   : !l->image_alphas[i]))
 			return i;
 	}
 	l->images = xrealloc(l->images, (l->nimages + 1) * sizeof *l->images);
@@ -4528,6 +5546,13 @@ static char *utf8_name(const char *sjis);
  * map in its alpha. */
 static char *image_name(const struct rq_layout *l, int i)
 {
+	if (l->image_folders[i][0] == MOD_FOLDER) {
+		/* a skin file's model's picture: "own0-t3.png", its model's number first */
+		char *own = xmalloc(strlen(l->images[i]) + (l->image_alphas[i] ? strlen(l->image_alphas[i]) : 0) + 24);
+		sprintf(own, "own%s-%s%s%s", l->image_folders[i] + 1, l->images[i], l->image_alphas[i] ? "+" : "",
+		        l->image_alphas[i] ? l->image_alphas[i] : "");
+		return own;
+	}
 	char *u = utf8_name(l->images[i]);
 	if (!l->image_alphas[i])
 		return u;
@@ -4573,6 +5598,17 @@ static const struct pol_material *triangle_material(const struct pol *pol, const
 /* A prim's light map that is the layout's own (LIGHT_IMAGE), not a picture of the game's. */
 #define LIGHT_OWN (-2)
 
+/* Whether a picture of a prop's material has an alpha channel: 1, 0, -1 when it is not there (the
+ * player's copy lacks it, or the skin file's model has no picture of that name). */
+static int picture_alpha_of(const struct rq_layout *l, const char *folder, const char *name)
+{
+	if (folder[0] == MOD_FOLDER) {
+		const struct mod_src *m = folder_src(l->own, folder);
+		return m && m->glb ? rq_glb_picture_alpha(m->glb, name) : -1;
+	}
+	return l->game && l->game->picture_alpha ? l->game->picture_alpha(l->game->ctx, folder, name) : -1;
+}
+
 /* The prim of a kind's part and material, made at its first use; own_light: lit by the layout's own
  * light map where the material takes the stock room's (the Mountain's mist under its cliffs). */
 static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct prop_prim **prims, int *nprims, int kind,
@@ -4604,9 +5640,8 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 	/* its alpha map, as a model's load takes one: a picture of its own, or the colour's file when it
 	 * has no alpha, whose red the game blends or cuts by; put into the picture's alpha here */
 	const char *am = mat->textures[ALPHA_MAP];
-	if (am && am[0] && l->game && l->game->picture_alpha &&
-	    l->game->picture_alpha(l->game->ctx, folder, mat->textures[COLOR_MAP]) >= 0) {
-		int has = l->game->picture_alpha(l->game->ctx, folder, am);
+	if (am && am[0] && picture_alpha_of(l, folder, mat->textures[COLOR_MAP]) >= 0) {
+		int has = picture_alpha_of(l, folder, am);
 		if (!strcmp(am, mat->textures[COLOR_MAP]) && has == 1) {
 			/* the colour's own alpha */
 		} else if (has >= 0) {
@@ -4614,7 +5649,7 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 		} else {
 			char *u = utf8_name(am);
 			problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s%s are drawn "
-			        "without their alpha map", u, strrchr(folder, '\\') + 1, l->skin->name, kind_name(l, kind),
+			        "without their alpha map", u, folder_shown(l->own, folder), l->skin->name, kind_name(l, kind),
 			        kind < l->skin->nprops ? " props" : "");
 			free(u);
 		}
@@ -4624,13 +5659,12 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 	p->light_image = !p->luv ? -1 : own_light ? LIGHT_OWN : add_image(l, folder, mat->textures[LIGHT_MAP], NULL);
 	p->col = m->nr_colors > 0;
 	p->alphas = m->nr_alphas > 0;
-	if (l->game && l->game->picture_alpha)
-		p->alpha = l->game->picture_alpha(l->game->ctx, l->image_folders[p->image], l->images[p->image]);
+	p->alpha = picture_alpha_of(l, l->image_folders[p->image], l->images[p->image]);
 	if (p->alpha < 0) {
 		p->skip = true;
 		char *u = utf8_name(l->images[p->image]);
 		problem(c, false, "props left out", "the player's copy of the game has no %s in %s: the %s skin's %s%s are drawn "
-		        "without their %s", u, strrchr(l->image_folders[p->image], '\\') + 1, l->skin->name,
+		        "without their %s", u, folder_shown(l->own, l->image_folders[p->image]), l->skin->name,
 		        kind_name(l, kind), kind < l->skin->nprops ? " props" : "", p->mesh_name);
 		free(u);
 	}
@@ -5159,8 +6193,10 @@ static void place_things(struct rq_layout *l)
 /* The layout's mesh props, copied from the skin's stock room's model: for each kind, its parts'
  * copies nearest its anchor there, turned and moved onto each of its places, a free prop's turned
  * and sized onto each of its things. The torches' pools too. Notes for a part the model lacks. */
-static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *pol, struct prop_prim **prims,
-                        int *nprims)
+/* The layout's props whose meshes are in pol: the skin's stock room's (model 0, folder its folder) or
+ * a skin file's model (model k + 1, its folder MOD_FOLDER and k). */
+static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *pol, const char *folder, int model,
+                        struct prop_prim **prims, int *nprims)
 {
 	const struct skin *s = l->skin;
 	int src[16][3];
@@ -5169,23 +6205,39 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 		const struct prop_kind *pk = &s->props[k];
 		ae[k] = pk->src_e;
 		an[k] = pk->src_n;
+		src[k][0] = src[k][1] = src[k][2] = -1;
+		if (pk->model != model)
+			continue;
 		bool used = false;
 		for (int i = 0; i < l->nprops; i++)
 			used |= l->props[i].kind == k;
 		for (int i = 0; i < l->nthings; i++)
 			used |= l->things[i].kind == k;
 		for (int p = 0; p < pk->nparts; p++) {
-			src[k][p] = pk->how != PROP_TILE ? find_copy(pol, pk->parts[p], pk->src_e, pk->src_n) : -1;
-			if (used && src[k][p] < 0)
+			src[k][p] = pk->how == PROP_TILE ? -1 : model ? find_exact(pol, pk->parts[p])
+			          : find_copy(pol, pk->parts[p], pk->src_e, pk->src_n);
+			if (used && src[k][p] < 0 && !model)
 				problem(c, false, "props left out", "the game's %s has no mesh %s: the %s skin's %s props are drawn "
 				        "without it", strrchr(s->folder, '\\') + 1, pk->parts[p], s->name, pk->name);
 		}
-		if (pk->how == PROP_MESH && pk->nparts && src[k][0] >= 0)
-			copy_anchor(pol->meshes[src[k][0]], pk->src_face, &ae[k], &an[k]);
+		if (pk->how == PROP_MESH && pk->nparts && src[k][0] >= 0) {
+			if (model) {
+				/* a skin file's: its back on z = 0, its middle along the wall its node's box's */
+				float lo[3], hi[3];
+				named_box(pol, src[k][0], lo, hi);
+				ae[k] = (lo[0] + hi[0]) / 2;
+				an[k] = 0;
+			} else {
+				copy_anchor(pol->meshes[src[k][0]], pk->src_face, &ae[k], &an[k]);
+			}
+		}
 		if (pk->how == PROP_FREE && pk->nparts && src[k][0] >= 0) {
-			/* a free prop's middle: its copy's box's */
+			/* a free prop's middle: its copy's box's (a skin file's node's) */
 			float lo[3], hi[3];
-			mesh_box(pol->meshes[src[k][0]], lo, hi);
+			if (model)
+				named_box(pol, src[k][0], lo, hi);
+			else
+				mesh_box(pol->meshes[src[k][0]], lo, hi);
 			ae[k] = (lo[0] + hi[0]) / 2;
 			an[k] = -(lo[2] + hi[2]) / 2;
 		}
@@ -5193,65 +6245,65 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 	for (int i = 0; i < l->nthings; i++) {
 		const struct thing *th = &l->things[i];
 		const struct prop_kind *pk = &s->props[th->kind];
-		if (th->kind >= 16)
+		if (th->kind >= 16 || pk->model != model)
 			continue;
 		float cy = cosf(th->yaw), sy = sinf(th->yaw);
 		for (int p = 0; p < pk->nparts; p++) {
-			if (src[th->kind][p] < 0)
-				continue;
-			const struct pol_mesh *m = pol->meshes[src[th->kind][p]];
-			for (uint32_t t = 0; t < m->nr_triangles; t++) {
-				const struct pol_triangle *tr = &m->triangles[t];
-				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, th->kind, p, m, mat, s->folder, false);
-				if (pp->skip)
-					continue;
-				bool ok = true;
-				for (int v = 0; v < 3; v++) {
-					ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
-					      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
-					      (!pp->col || tr->color_index[v] < m->nr_colors) &&
-					      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
-				}
-				if (!ok)
-					continue;
-				uint32_t at[3];
-				for (int v = 0; v < 3; v++) {
-					const float *sp = m->vertices[tr->vert_index[v]].pos;
-					float de = (sp[0] - ae[th->kind]) * th->across, dn = (-sp[2] - an[th->kind]) * th->across;
-					/* from the ground under the copy in the stock room to the ground under the thing */
-					float y = th->base == 0 && pk->ground == 0 ? sp[1] * th->up : th->base + (sp[1] - pk->ground) * th->up;
-					float pos[3] = { th->e + de * cy - dn * sy, y, -(th->n + de * sy + dn * cy) };
-					/* the normal through the sizes (their inverse), then turned */
-					float ne = tr->normals[v][0] / th->across, ny = tr->normals[v][1] / th->up;
-					float nn = -tr->normals[v][2] / th->across;
-					float len = sqrtf(ne * ne + ny * ny + nn * nn);
-					len = len > 0 ? len : 1;
-					float nrm[3] = { (ne * cy - nn * sy) / len, ny / len, -(ne * sy + nn * cy) / len };
-					float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
-					if (m->nr_uvs) {
-						uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
-						uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+			for (int mi = src[th->kind][p]; mi >= 0; mi = model ? next_named(pol, mi) : -1) {
+				const struct pol_mesh *m = pol->meshes[mi];
+				for (uint32_t t = 0; t < m->nr_triangles; t++) {
+					const struct pol_triangle *tr = &m->triangles[t];
+					const struct pol_material *mat = triangle_material(pol, m, tr);
+					struct prop_prim *pp = prim_for(c, l, prims, nprims, th->kind, p, m, mat, folder, false);
+					if (pp->skip)
+						continue;
+					bool ok = true;
+					for (int v = 0; v < 3; v++) {
+						ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
+						      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
+						      (!pp->col || tr->color_index[v] < m->nr_colors) &&
+						      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
 					}
-					if (pp->luv)
-						memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
-					if (pp->col) {
-						for (int q = 0; q < 3; q++)
-							col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+					if (!ok)
+						continue;
+					uint32_t at[3];
+					for (int v = 0; v < 3; v++) {
+						const float *sp = m->vertices[tr->vert_index[v]].pos;
+						float de = (sp[0] - ae[th->kind]) * th->across, dn = (-sp[2] - an[th->kind]) * th->across;
+						/* from the ground under the copy in the stock room to the ground under the thing */
+						float y = th->base == 0 && pk->ground == 0 ? sp[1] * th->up : th->base + (sp[1] - pk->ground) * th->up;
+						float pos[3] = { th->e + de * cy - dn * sy, y, -(th->n + de * sy + dn * cy) };
+						/* the normal through the sizes (their inverse), then turned */
+						float ne = tr->normals[v][0] / th->across, ny = tr->normals[v][1] / th->up;
+						float nn = -tr->normals[v][2] / th->across;
+						float len = sqrtf(ne * ne + ny * ny + nn * nn);
+						len = len > 0 ? len : 1;
+						float nrm[3] = { (ne * cy - nn * sy) / len, ny / len, -(ne * sy + nn * cy) / len };
+						float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
+						if (m->nr_uvs) {
+							uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
+							uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+						}
+						if (pp->luv)
+							memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
+						if (pp->col) {
+							for (int q = 0; q < 3; q++)
+								col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+						}
+						if (pp->alphas)
+							col[3] = m->alphas[tr->alpha_index[v]];
+						at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
 					}
-					if (pp->alphas)
-						col[3] = m->alphas[tr->alpha_index[v]];
-					at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
+					/* a turn keeps the triangles' way round; the sizes, all positive, keep it too */
+					geo_tri(&pp->g, at[0], at[1], at[2]);
 				}
-				/* a turn keeps the triangles' way round; the sizes, all positive, keep it too */
-				geo_tri(&pp->g, at[0], at[1], at[2]);
 			}
 		}
 	}
 	for (int i = 0; i < l->nprops; i++) {
 		const struct placed *pl = &l->props[i];
 		const struct prop_kind *pk = &s->props[pl->kind];
-		if (pk->how != PROP_MESH || pl->kind >= 16)
+		if (pk->how != PROP_MESH || pl->kind >= 16 || pk->model != model)
 			continue;
 		float te, tn;
 		anchor_of(pl->face, pl->x, pl->z, pl->shift, &te, &tn);
@@ -5265,50 +6317,50 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 			l->ntorches++;
 		}
 		for (int p = 0; p < pk->nparts; p++) {
-			if (src[pl->kind][p] < 0)
-				continue;
-			const struct pol_mesh *m = pol->meshes[src[pl->kind][p]];
-			for (uint32_t t = 0; t < m->nr_triangles; t++) {
-				const struct pol_triangle *tr = &m->triangles[t];
-				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat, s->folder, false);
-				if (pp->skip)
-					continue;
-				uint32_t at[3];
-				bool ok = true;
-				for (int v = 0; v < 3; v++) {
-					ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
-					      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
-					      (!pp->col || tr->color_index[v] < m->nr_colors) &&
-					      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
-				}
-				if (!ok)
-					continue;
-				for (int v = 0; v < 3; v++) {
-					const float *sp = m->vertices[tr->vert_index[v]].pos;
-					float de = sp[0] - ae[pl->kind], dn = -sp[2] - an[pl->kind];
-					turn(k, &de, &dn);
-					float pos[3] = { te + de, sp[1] + l->ch[cell_at(pl->x, pl->z)][0], -(tn + dn) };
-					float ne = tr->normals[v][0], nn = -tr->normals[v][2];
-					turn(k, &ne, &nn);
-					float nrm[3] = { ne, tr->normals[v][1], -nn };
-					float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
-					if (m->nr_uvs) {
-						/* the file's UVs carry the material's tiling */
-						uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
-						uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+			for (int mi = src[pl->kind][p]; mi >= 0; mi = model ? next_named(pol, mi) : -1) {
+				const struct pol_mesh *m = pol->meshes[mi];
+				for (uint32_t t = 0; t < m->nr_triangles; t++) {
+					const struct pol_triangle *tr = &m->triangles[t];
+					const struct pol_material *mat = triangle_material(pol, m, tr);
+					struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat, folder, false);
+					if (pp->skip)
+						continue;
+					uint32_t at[3];
+					bool ok = true;
+					for (int v = 0; v < 3; v++) {
+						ok &= tr->vert_index[v] < m->nr_vertices && (!m->nr_uvs || tr->uv_index[v] < m->nr_uvs) &&
+						      (!pp->luv || tr->light_uv_index[v] < m->nr_light_uvs) &&
+						      (!pp->col || tr->color_index[v] < m->nr_colors) &&
+						      (!pp->alphas || tr->alpha_index[v] < m->nr_alphas);
 					}
-					if (pp->luv)
-						memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
-					if (pp->col) {
-						for (int q = 0; q < 3; q++)
-							col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+					if (!ok)
+						continue;
+					for (int v = 0; v < 3; v++) {
+						const float *sp = m->vertices[tr->vert_index[v]].pos;
+						float de = sp[0] - ae[pl->kind], dn = -sp[2] - an[pl->kind];
+						turn(k, &de, &dn);
+						float pos[3] = { te + de, sp[1] + l->ch[cell_at(pl->x, pl->z)][0], -(tn + dn) };
+						float ne = tr->normals[v][0], nn = -tr->normals[v][2];
+						turn(k, &ne, &nn);
+						float nrm[3] = { ne, tr->normals[v][1], -nn };
+						float uv[2] = { 0, 0 }, luv[2] = { 0, 0 }, col[4] = { 1, 1, 1, 1 };
+						if (m->nr_uvs) {
+							/* the file's UVs carry the material's tiling */
+							uv[0] = m->uvs[tr->uv_index[v]][0] * mat->uv_tiling[0];
+							uv[1] = m->uvs[tr->uv_index[v]][1] * mat->uv_tiling[1];
+						}
+						if (pp->luv)
+							memcpy(luv, m->light_uvs[tr->light_uv_index[v]], sizeof luv);
+						if (pp->col) {
+							for (int q = 0; q < 3; q++)
+								col[q] = srgb_decode(m->colors[tr->color_index[v]][q]);
+						}
+						if (pp->alphas)
+							col[3] = m->alphas[tr->alpha_index[v]];
+						at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
 					}
-					if (pp->alphas)
-						col[3] = m->alphas[tr->alpha_index[v]];
-					at[v] = geo_point(&pp->g, pos, nrm, uv, luv, col);
+					geo_tri(&pp->g, at[0], at[1], at[2]);
 				}
-				geo_tri(&pp->g, at[0], at[1], at[2]);
 			}
 		}
 	}
@@ -6540,6 +7592,7 @@ static struct cg *make_light(void *arg)
 
 struct picture_arg {
 	const struct rq_layout_game *game;
+	struct mod_src *src;     /* a skin file's model whose picture it is (NULL: the game's) */
 	char folder[128];
 	char alpha[64];          /* an alpha map whose red goes into the picture's alpha ("": none) */
 	char name[];             /* in the archive's Shift-JIS */
@@ -6550,12 +7603,12 @@ struct picture_arg {
 static struct cg *make_picture(void *arg)
 {
 	const struct picture_arg *a = arg;
-	if (!a->game || !a->game->picture)
+	if (!a->src && (!a->game || !a->game->picture))
 		return NULL;
-	struct cg *cg = a->game->picture(a->game->ctx, a->folder, a->name);
+	struct cg *cg = a->src ? rq_glb_picture(a->src->glb, a->name) : a->game->picture(a->game->ctx, a->folder, a->name);
 	if (!cg || !cg->pixels || !a->alpha[0])
 		return cg;
-	struct cg *am = a->game->picture(a->game->ctx, a->folder, a->alpha);
+	struct cg *am = a->src ? rq_glb_picture(a->src->glb, a->alpha) : a->game->picture(a->game->ctx, a->folder, a->alpha);
 	if (am && am->pixels && am->metrics.w > 0 && am->metrics.h > 0) {
 		int w = cg->metrics.w, h = cg->metrics.h, aw = am->metrics.w, ah = am->metrics.h;
 		bool own = cg->metrics.has_alpha;
@@ -6576,27 +7629,58 @@ static struct cg *make_picture(void *arg)
 	return cg;
 }
 
+static void picture_arg_free(void *arg)
+{
+	struct picture_arg *pa = arg;
+	src_drop(pa->src);
+	free(pa);
+}
+
 static bool attach_picture(const struct rq_layout *l, struct rq_glb *glb, const char *image, const char *folder,
                            const char *name, const char *alpha)
 {
 	struct picture_arg *pa = xcalloc(1, sizeof *pa + strlen(name) + 1);
 	pa->game = l->game;
+	pa->src = src_keep(folder_src(l->own, folder));
 	snprintf(pa->folder, sizeof pa->folder, "%s", folder);
 	snprintf(pa->alpha, sizeof pa->alpha, "%s", alpha ? alpha : "");
 	strcpy(pa->name, name);
-	if (!rq_glb_image_maker(glb, image, make_picture, pa, free)) {
-		free(pa);
+	if (!rq_glb_image_maker(glb, image, make_picture, pa, picture_arg_free)) {
+		picture_arg_free(pa);
 		return false;
 	}
 	return true;
+}
+
+/* The skin file's own picture, decoded at each load from the bytes the room keeps. */
+static struct cg *make_own_picture(void *arg)
+{
+	const struct mod_src *m = arg;
+	char why[200] = "";
+	struct cg *cg = rq_pixels_png(m->bytes, m->size, RQ_PIXELS_TEXTURE_SIDE, why, sizeof why);
+	if (!cg)
+		WARNING("%s: does not decode%s%s: the room is drawn without it", m->path, why[0] ? ": " : "", why);
+	return cg;
+}
+
+static void own_picture_free(void *arg)
+{
+	src_drop(arg);
 }
 
 bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
 {
 	if (!l || !glb)
 		return false;
-	if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->folder, l->skin->picture, NULL))
+	if (l->skin->own_picture && l->own && l->own->picture_src) {
+		struct mod_src *m = src_keep(l->own->picture_src);
+		if (!rq_glb_image_maker(glb, ATLAS_IMAGE, make_own_picture, m, own_picture_free)) {
+			src_drop(m);
+			return false;
+		}
+	} else if (!attach_picture(l, glb, ATLAS_IMAGE, l->skin->folder, l->skin->picture, NULL)) {
 		return false;
+	}
 	for (int i = 0; i < l->nimages; i++) {
 		char *u = image_name(l, i);
 		bool ok = attach_picture(l, glb, u, l->image_folders[i], l->images[i], l->image_alphas[i]);
@@ -6870,27 +7954,41 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	 * among them */
 	place_things(l);
 	struct prop_prim *prims = NULL;
-	int nprims = 0, mesh_props = 0, tile_props = 0;
+	int nprims = 0, mesh_props = 0, tile_props = 0, stock_things = 0;
 	for (int i = 0; i < l->nprops; i++) {
-		mesh_props += l->skin->props[l->props[i].kind].how == PROP_MESH;
-		tile_props += l->skin->props[l->props[i].kind].how == PROP_TILE;
+		const struct prop_kind *pk = &l->skin->props[l->props[i].kind];
+		mesh_props += pk->how == PROP_MESH && !pk->model;
+		tile_props += pk->how == PROP_TILE;
 	}
-	if (mesh_props || l->nthings || l->skin->nroom_meshes) {
+	for (int i = 0; i < l->nthings; i++)
+		stock_things += !l->skin->props[l->things[i].kind].model;
+	if (mesh_props || stock_things || l->skin->nroom_meshes) {
 		struct pol *pol = game && game->model ? game->model(game->ctx, l->skin->folder) : NULL;
 		if (pol) {
-			build_props(&c, l, pol, &prims, &nprims);
+			build_props(&c, l, pol, l->skin->folder, 0, &prims, &nprims);
 			build_room_meshes(&c, l, pol, &prims, &nprims);
 			if (game->free_model)
 				game->free_model(game->ctx, pol);
-		} else if (mesh_props || l->nthings) {
+		} else if (mesh_props || stock_things) {
 			problem(&c, false, "props left out", "the player's copy of the game has no %s: the layout's %d props of the "
-			        "%s skin's meshes are left out%s", strrchr(l->skin->folder, '\\') + 1, mesh_props + l->nthings,
+			        "%s skin's meshes are left out%s", strrchr(l->skin->folder, '\\') + 1, mesh_props + stock_things,
 			        l->skin->name, l->skin->nroom_meshes ? ", and its room's own" : "");
 			l->nshades = 0;
 		} else {
 			problem(&c, false, "props left out", "the player's copy of the game has no %s: the %s skin's room meshes are "
 			        "left out", strrchr(l->skin->folder, '\\') + 1, l->skin->name);
 		}
+	}
+	/* the skin file's own props from its models, whose meshes are kept no longer */
+	for (int k = 0; l->own && k < l->own->nmodels; k++) {
+		struct mod_src *m = l->own->models[k];
+		char folder[8] = { MOD_FOLDER, 0 };
+		snprintf(folder + 1, sizeof folder - 1, "%d", k);
+		if (m->pol)
+			build_props(&c, l, m->pol, folder, k + 1, &prims, &nprims);
+		if (m->pol)
+			pol_free(m->pol);
+		m->pol = NULL;
 	}
 	/* the stairs from the skin's stairs' stock room's model */
 	if (l->npieces) {
@@ -6923,8 +8021,11 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 
 	struct rq_layout_info *info = &l->info;
 	info->skin = l->skin->name;
+	info->base = l->skin->base ? l->skin->base : l->skin->name;
+	info->own = l->own != NULL;
+	info->own_props = l->own ? l->own->own_props : 0;
 	info->kind = l->skin->kind;
-	info->folder = l->skin->folder;
+	info->folder = l->skin->own_picture ? "" : l->skin->folder;
 	info->picture = l->skin->picture;
 	info->floor = ncells;   /* the layout's, before the stream */
 	info->walls = counts.walls;
@@ -6986,6 +8087,7 @@ void rq_layout_free(struct rq_layout *l)
 {
 	if (!l)
 		return;
+	own_skin_free(l->own);
 	free(l->marks.spots);
 	free(l->marks.wide);
 	free(l->glb);

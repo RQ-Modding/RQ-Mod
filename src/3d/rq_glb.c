@@ -4177,6 +4177,18 @@ struct cg *rq_glb_picture(const struct rq_glb *glb, const char *name)
 	return cg;
 }
 
+int rq_glb_picture_alpha(const struct rq_glb *glb, const char *name)
+{
+	const struct glb_picture *p = NULL;
+	for (int i = 0; name && i < glb->npics; i++) {
+		if (!strcmp(glb->pics[i].name, name))
+			p = &glb->pics[i];
+	}
+	if (!p)
+		return -1;
+	return p->role == ROLE_COLOR && p->alpha_mode != cgltf_alpha_mode_opaque;
+}
+
 int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report)
 {
 	struct build b;

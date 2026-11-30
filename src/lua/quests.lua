@@ -1699,7 +1699,7 @@ do
       error(info or (who .. ": the room cannot be made"), 2)
     end
     local r = old or { id = id, no = no, mod = mod }
-    r.file, r.layout, r.skin, r.name, r.info = file, layout, got.skin, name, info
+    r.file, r.layout, r.skin, r.base, r.name, r.info = file, layout, got.skin, got.base, name, info
     r.start, r.exits, r.spots, r.wide, r.row = marks.start, marks.exits, marks.spots, marks.wide, room_row(marks)
     room_by_id[id], room_by_no[no] = r, r
     hook_rooms()
@@ -1717,7 +1717,8 @@ do
       for i, c in ipairs(r.spots) do spots[i] = copy(c) end
       for i, c in ipairs(r.wide) do wide[i] = copy(c) end
       out[#out + 1] = { id = r.id, mod = r.mod, no = r.no, file = r.file, layout = r.layout, skin = r.skin,
-        start = { x = r.start.x, z = r.start.z, facing = r.start.facing }, exits = exits, spots = spots, wide = wide,
+        base = r.base, start = { x = r.start.x, z = r.start.z, facing = r.start.facing }, exits = exits, spots = spots,
+        wide = wide,
         triangles = r.info.triangles, walk = r.info.walk, floor = r.info.floor }
     end
     table.sort(out, function(a, b) return a.id < b.id end)

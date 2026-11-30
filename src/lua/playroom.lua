@@ -68,9 +68,10 @@ local function room_row(id)
 end
 
 local function tileset_of(room)
-  if room.skin then
+  local skin = room.base or room.skin
+  if skin then
     for _, s in ipairs(rq.dungeon.skins()) do
-      if s.name == room.skin then return s.tileset end
+      if s.name == skin then return s.tileset end
     end
   end
   return rq.ids.map_kind and rq.ids.map_kind.CAVE or 1

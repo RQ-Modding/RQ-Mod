@@ -97,6 +97,20 @@
  * top and no skirt there, and a mist hanging from the cliffs' feet down to 8 m under the floor,
  * fading out, lit by the room's light map; the solid cells the floor closes in rise as rock 5.6 m high, two tiers of
  * two pictures. Its props stand in floor cells, the scattered fences and trees at the cliffs' rims.
+ *
+ * A skin of the mod's own: "skin" a skin file's path from the mod's folder ("skins/crypt.json", at
+ * most RQ_LAYOUT_MAX_SKIN bytes), read through the game's mod_file call. It takes one of RQ MOD's
+ * skins as its "base" (its walls, heights, light map, scatter, water, sky, drops and tileset), and
+ * gives in its place what it names: "picture" (a PNG beside it, cut into "grid" squares of one size,
+ * at least 16 pixels), "floors" (floor tiles by name, the first the default: a square [column, row]
+ * or { "pattern": "one" | "patches" | "checker" | "mix" | "large" | "mix-large" | "stairs", ... }),
+ * "walls" (a square, or { "left", "middle", "right", "one", "low" }), "top", "top_near",
+ * "top_patch", "skirt", "drop" (squares), "light" (the light map's and the walls' colours by name)
+ * and "props" (a base's prop by name taken away with false, or a mesh of a glTF file beside it in its
+ * place or added: { "model", "mesh", "stands": "wall" | "floor" | "top", "width", "light", "shade" };
+ * a wall's prop with its back on z = 0 facing +z, a standing one with its foot at the origin). With
+ * a picture of its own, every square of its base it keeps must lie in its grid. The picture's bytes
+ * and the models stay with the room, decoded at each load.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -113,6 +127,8 @@ struct pol;
 
 /* The largest layout file, in bytes. */
 #define RQ_LAYOUT_MAX_FILE (1024u * 1024)
+/* The largest skin file of a mod's own, in bytes. */
+#define RQ_LAYOUT_MAX_SKIN (64u * 1024)
 
 struct rq_layout;
 
@@ -129,6 +145,12 @@ struct rq_layout_game {
 	/* a stock room's model (the folder's .POL of its last part's name), parsed, or NULL */
 	struct pol *(*model)(void *ctx, const char *folder);
 	void (*free_model)(void *ctx, struct pol *pol);
+	/* a file of the mod's folder by its path there ("skins/crypt.json", "/" between its parts), for a
+	 * skin of a mod's own: the skin file, its picture, its props' models (and a .gltf's buffers and
+	 * pictures). Its bytes, which the builder frees with free(), or NULL with the reason in why (why
+	 * may be NULL). NULL itself in a host with no mod's folder, which refuses such a skin. Called only
+	 * while rq_layout_build runs: what the room needs later stays with it. */
+	void *(*mod_file)(void *ctx, const char *path, size_t *size, char *why, size_t why_len);
 };
 
 /*
@@ -168,9 +190,13 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb);
 
 struct rq_layout_info {
-	const char *skin;       /* its name, "castle" */
+	const char *skin;       /* its name, "castle", or a skin file's path from the mod's folder */
+	const char *base;       /* the RQ MOD skin whose rules it takes: skin itself, or a skin file's base */
+	bool own;               /* a skin file of the mod's own */
+	int own_props;          /* the skin file's own props (meshes of its models) */
 	int kind;               /* the game's map kind (tileset) whose pictures it takes */
-	const char *folder;     /* the skin's picture: its folder and name in the game's archive */
+	const char *folder;     /* the skin's picture: its folder and name in the game's archive; folder ""
+	                         * and picture its path from the mod's folder for a skin file's own */
 	const char *picture;
 	int floor;              /* floor cells */
 	int walls, top, skirt;  /* quads */
