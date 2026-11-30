@@ -1390,6 +1390,8 @@ extern const char rq_scene_lua[];
 extern const unsigned rq_scene_lua_len;
 extern const char rq_scene_file_lua[];
 extern const unsigned rq_scene_file_lua_len;
+extern const char rq_playroom_lua[];
+extern const unsigned rq_playroom_lua_len;
 extern const char rq_scene_check_lua[];
 extern const unsigned rq_scene_check_lua_len;
 
@@ -1843,9 +1845,25 @@ void rq_scene_open(lua_State *L, int rq_index)
 		return;
 	}
 	check = lua_gettop(L);
+	/* rqmod-ctl playroom (lua/playroom.lua, loader 2.75.0): RQ Map Editor's Play, a mod's room on a
+	 * quest of RQ MOD's own; its handler answers the pipe through scene_file.lua's. */
+	if (luaL_loadbuffer(L, rq_playroom_lua, rq_playroom_lua_len, "=playroom") != LUA_OK) {
+		rq_log("playroom: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+		lua_pushnil(L);
+	} else {
+		lua_pushvalue(L, rq_index);
+		rq_private_push(L);
+		lua_pushcfunction(L, rq_lua_run_as_mod);
+		if (lua_pcall(L, 3, 1, 0) != LUA_OK) {
+			rq_log("playroom: %s", lua_tostring(L, -1));
+			lua_pop(L, 1);
+			lua_pushnil(L);
+		}
+	}
 	if (luaL_loadbuffer(L, rq_scene_file_lua, rq_scene_file_lua_len, "=scene_file") != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
-		lua_pop(L, 2);
+		lua_pop(L, 3);
 		return;
 	}
 	lua_pushvalue(L, rq_index);
@@ -1855,11 +1873,12 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, l_ps_poll);
 	lua_pushcfunction(L, l_ps_answer);
 	lua_pushvalue(L, check);
-	if (lua_pcall(L, 7, 0, 0) != LUA_OK) {
+	lua_pushvalue(L, check + 1);
+	if (lua_pcall(L, 8, 0, 0) != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 	}
-	lua_pop(L, 1);
+	lua_pop(L, 2);
 }
 
 #endif /* RQ_MODLOADER */

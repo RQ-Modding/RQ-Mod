@@ -118,6 +118,17 @@ int main(int argc, char **argv)
 			"  rqmod-ctl playscene status   idle, waiting MOD FILE, or a line per file playing:\n"
 			"                               playing MOD FILE PLACE (the step playing or waiting)\n"
 			"  rqmod-ctl scenefunctions MOD ok, then the names MOD gave rq.scene.functions\n"
+			"  rqmod-ctl playroom MOD FILE [X,Z[,F]]\n"
+			"                               from the hub: build a room of mod MOD (a layout's .json\n"
+			"                               or a room's glTF file, a path in its folder) as\n"
+			"                               rq.dungeon.room does and play it on a quest of RQ MOD's\n"
+			"                               own, the party on its start or on cell X,Z facing F\n"
+			"                               (N, E, S or W); each exit leads back into the room; no\n"
+			"                               save is written and the quest leaves nothing; on that\n"
+			"                               quest's map: build the room again and walk into it\n"
+			"  rqmod-ctl playroom stop      end the play as with the escape device, to the hub\n"
+			"  rqmod-ctl playroom status    idle, starting MOD FILE, playing MOD FILE QUEST or\n"
+			"                               stopping MOD FILE QUEST\n"
 			"  rqmod-ctl grid               JSON 2D room (walls, pits, events, player)\n"
 			"  rqmod-ctl goto <x> <z>       walk to that map cell, avoiding event tiles\n"
 			"  rqmod-ctl goto portal        walk to the eastmost teleporter in the room\n"
@@ -196,9 +207,10 @@ int main(int argc, char **argv)
 	}
 	for (i = 1; i < argc; i++) {
 		int len = (int)strlen(argv[i]);
-		/* playscene's FILE and a name=value may hold a space: the game reads a quoted word as
-		 * one (a word cannot hold a double quote). */
-		int quote = i > 1 && _stricmp(argv[1], "playscene") == 0 && strchr(argv[i], ' ') != NULL;
+		/* playscene's and playroom's FILE and a name=value may hold a space: the game reads a
+		 * quoted word as one (a word cannot hold a double quote). */
+		int quote = i > 1 && (_stricmp(argv[1], "playscene") == 0 || _stricmp(argv[1], "playroom") == 0)
+			    && strchr(argv[i], ' ') != NULL;
 		if (used + len + 4 >= (int)sizeof line)
 			break;
 		if (used)

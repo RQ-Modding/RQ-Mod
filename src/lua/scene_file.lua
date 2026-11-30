@@ -1,12 +1,13 @@
 -- Scenes from files (loader 2.60.0): rq.scene.file, rq.scene.check, rq.scene.functions and
--- rqmod-ctl playscene and scenefunctions.
+-- rqmod-ctl playscene and scenefunctions; the pipe's requests also bring rqmod-ctl playroom, which
+-- lua/playroom.lua answers (2.75.0).
 --
 -- A scene file is JSON in a mod's folder; the docs' schemas/scene.schema.json is its specification,
 -- and scene_check.lua (check, below) says the same. It is read and checked each time it plays, so an
 -- edit shows at the next play. It runs as its mod: run_as_mod (modloader_sandbox.c) puts the mod on
 -- the call stack, so the read flags of its lines, its pictures (rq.image.add), io.open and rq.log's
 -- tag are the mod's, also when it plays from rq.scene.start or from the preview.
-local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check = ...
+local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom = ...
 local scene = rq.scene
 local NULL, ARRAY = check.NULL, check.ARRAY
 local is_array, is_int, is_name, is_place = check.is_array, check.is_int, check.is_name, check.is_place
@@ -644,6 +645,7 @@ local function pipe(req)
   local cmd = table.remove(w, 1)
   if cmd == "playscene" then return playscene(w) end
   if cmd == "scenefunctions" then return scenefunctions(w) end
+  if cmd == "playroom" and playroom then return playroom(w) end -- lua/playroom.lua (2.75.0)
   return "err no command " .. tostring(cmd)
 end
 

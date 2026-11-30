@@ -796,7 +796,12 @@ local function register_all()
   for id, n in pairs(no_cache) do
     local _, kept = id_at(n)
     if not defs[id] then
-      if kept == nil then
+      if id:sub(1, 11) == "rqmod-play:" then
+        -- rqmod-ctl playroom's quest, which no save should hold (lua/playroom.lua): freed
+        call("Ｑ初期化", n)
+        no_cache[id] = nil
+        logf("rq.quests: quest %d (%s): a play's quest in this save; its number freed", n, id)
+      elseif kept == nil then
         set("Ｑ", n, "チェック", "rq" .. gint("Ｑ", n, "状態") .. ":" .. id)
         set("Ｑ", n, "状態", 0)
         logf("rq.quests: quest %d (%s): no mod defines it; hidden until it is defined again", n, id)
@@ -3357,6 +3362,29 @@ priv.floor_of = function(q)
   local def = id and defs[id]
   if not def or not def.map then return nil end
   return ways.floor_now(id, def)
+end
+
+-- rqmod-ctl playroom's quest (lua/playroom.lua) at its end: its definition forgotten and its number
+-- freed (the entry as Ｑ初期化 leaves it, so free_no finds it again), so nothing of it stays in the
+-- save. memory_only at a return to the title, where the next load brings the game's entries. Its
+-- number, or nil.
+priv.quest_forget = function(id, memory_only)
+  local n = no_cache[id] and no_of(id)
+  if defs[id] then
+    defs[id] = nil
+    for i, v in ipairs(def_list) do
+      if v == id then
+        table.remove(def_list, i)
+        break
+      end
+    end
+  end
+  no_cache[id] = nil
+  if n and not memory_only then
+    call("Ｑ初期化", n)
+    ways.forget_floors(id)
+  end
+  return n
 end
 
 -- The world transfer starts the mods' quests anew (transfer, above, empties their entries): the

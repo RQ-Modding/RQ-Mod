@@ -260,17 +260,24 @@ function encounters.info()
   }
 end
 
-function encounters.hold(on)
-  if type(on) ~= "boolean" then error("rq.encounters.hold: expected true or false", 2) end
+local function hold_as(key, on)
   if not hold_hooked then
     hold_hooked = true
     hook("ランダムエンカウント_あり", { after = function(h)
       if next(holds) ~= nil then h.result = false end
     end })
   end
-  holds[mod_id()] = on or nil
+  holds[key] = on or nil
   bar_show()
 end
+
+function encounters.hold(on)
+  if type(on) ~= "boolean" then error("rq.encounters.hold: expected true or false", 2) end
+  hold_as(mod_id(), on)
+end
+
+-- rqmod-ctl playroom's hold (lua/playroom.lua), under a key of its own, so a mod's own stays.
+priv.encounters_hold = hold_as
 
 function encounters.set_steps(n)
   need_game("rq.encounters.set_steps")
