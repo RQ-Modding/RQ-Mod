@@ -174,6 +174,13 @@ typedef struct cg *(*rq_glb_make_fn)(void *arg);
 bool rq_glb_image_maker(struct rq_glb *glb, const char *image, rq_glb_make_fn make, void *arg,
                         void (*done)(void *arg));
 
+/* An image of the file by its name there (a glTF image's name), as the file holds it or its maker
+ * makes it: a new 8-bit RGBA cg, as decoded, before a material's use of it (no tint, its alpha as
+ * the file gives it), or NULL for a name the file does not have or a picture that does not decode.
+ * For a program that writes the file again with its pictures in it (Rance Browser's export of a room
+ * built from a layout, for Blender); the game never calls it. */
+struct cg *rq_glb_image(const struct rq_glb *glb, const char *image);
+
 struct rq_glb_info {
 	int bones;          /* 0: a still model; an animations file: the game model's */
 	int moved;          /* an animations file: the game model's bones it names (the rest held) */

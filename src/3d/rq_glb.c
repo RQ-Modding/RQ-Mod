@@ -4211,6 +4211,28 @@ int rq_glb_check_pictures(const struct rq_glb *glb, struct rq_glb_report *report
 	return bad;
 }
 
+struct cg *rq_glb_image(const struct rq_glb *glb, const char *image)
+{
+	for (int i = 0; glb && image && i < glb->nimages && (cgltf_size)i < glb->data->images_count; i++) {
+		const char *in = glb->data->images[i].name;
+		if (!in || strcmp(in, image))
+			continue;
+		const struct glb_image *im = &glb->images[i];
+		if (!im->ok)
+			return NULL;
+		char why[200] = "";
+		struct cg *cg = im->make ? im->make(im->make_arg)
+		              : im->jpeg ? cg_load_buffer((uint8_t *)im->data, im->size)
+		                         : rq_pixels_png(im->data, im->size, RQ_PIXELS_TEXTURE_SIDE, why, sizeof why);
+		if (cg && (!cg->pixels || cg->metrics.w <= 0 || cg->metrics.h <= 0)) {
+			cg_free(cg);
+			cg = NULL;
+		}
+		return cg;
+	}
+	return NULL;
+}
+
 bool rq_glb_image_maker(struct rq_glb *glb, const char *image, rq_glb_make_fn make, void *arg, void (*done)(void *arg))
 {
 	for (int i = 0; glb && image && i < glb->nimages && (cgltf_size)i < glb->data->images_count; i++) {
