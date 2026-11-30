@@ -305,7 +305,48 @@ struct rq_layout_prop_info {
 	bool light;
 	bool scattered;
 	bool top;
+	/* a skin file's prop of its own model: the model's path from the mod's folder and its node's
+	 * name; NULL for one of the game's */
+	const char *file;
+	const char *node;
 };
 bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out);
+
+/*
+ * A skin file of a mod's own read alone, as a layout that names it reads it (its path from the mod's
+ * folder, read through game's mod_file), for a program that shows a mod's skins: a layout with no
+ * cells (rq_layout_glb gives none), or NULL after an error; report (may be NULL) gets every problem.
+ * The calls below read its skin; free it with rq_layout_free. RQ MOD itself never calls these.
+ */
+struct rq_layout *rq_layout_read_skin(const char *path, const struct rq_layout_game *game, struct rq_glb_report *report);
+
+/* A layout's skin file of the mod's own (a layout built on one, or rq_layout_read_skin's): false on
+ * one of RQ MOD's skins. skin (may be NULL) gets it as rq_layout_skin gives one of RQ MOD's, its name
+ * the file's path and its picture the file's own picture's path (the base's without one). */
+struct rq_layout_own {
+	const char *path;           /* the skin file's, from the mod's folder */
+	int base;                   /* its base, rq_layout_skin's index */
+	const char *picture;        /* its picture's path from the mod's folder; NULL: the base's picture */
+	int picture_w, picture_h;   /* the picture's size in pixels (the base's without one of its own) */
+	int columns, rows;          /* its grid of squares */
+	int square_px;              /* a square's side in pixels */
+	int own_props;              /* its props of its own models */
+	int models;                 /* the models it read */
+};
+bool rq_layout_own(const struct rq_layout *l, struct rq_layout_own *out, struct rq_layout_skin *skin);
+/* Its own picture's PNG bytes as read (NULL without one); they live as long as the layout. */
+const uint8_t *rq_layout_own_picture(const struct rq_layout *l, size_t *size);
+/* Its floor tile k and its prop k, as rq_layout_skin_floor and rq_layout_skin_prop give RQ MOD's. */
+bool rq_layout_own_floor(const struct rq_layout *l, int k, struct rq_layout_tile_info *out);
+bool rq_layout_own_prop(const struct rq_layout *l, int k, struct rq_layout_prop_info *out);
+
+/* The squares of a layout's skin's picture the room is drawn with, each with what takes it
+ * ("floors.moss", "walls.middle", "top", "props.door"; a square two things take is given once for
+ * each), on RQ MOD's skins as on a skin file: how many there are; out (may be NULL) gets up to max. */
+struct rq_layout_square {
+	int col, row;
+	char what[48];
+};
+int rq_layout_squares(const struct rq_layout *l, struct rq_layout_square *out, int max);
 
 #endif /* RQ_LAYOUT_H */

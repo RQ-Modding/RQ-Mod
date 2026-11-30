@@ -967,11 +967,8 @@ const char *rq_layout_skin_name(int i)
 	return i >= 0 && i < NSKINS ? SKINS[i].name : NULL;
 }
 
-bool rq_layout_skin(int i, struct rq_layout_skin *out)
+static void skin_info(const struct skin *s, struct rq_layout_skin *out)
 {
-	if (i < 0 || i >= NSKINS)
-		return false;
-	const struct skin *s = &SKINS[i];
 	memset(out, 0, sizeof *out);
 	out->name = s->name;
 	out->kind = s->kind;
@@ -992,25 +989,36 @@ bool rq_layout_skin(int i, struct rq_layout_skin *out)
 	}
 	out->stairs_folder = s->stairs_folder;
 	out->stairs_model = s->stairs_folder ? strrchr(s->stairs_folder, '\\') + 1 : NULL;
+}
+
+bool rq_layout_skin(int i, struct rq_layout_skin *out)
+{
+	if (i < 0 || i >= NSKINS)
+		return false;
+	skin_info(&SKINS[i], out);
 	return true;
+}
+
+static void floor_info(const struct skin *s, int k, struct rq_layout_tile_info *out)
+{
+	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix", "stairs", "large", "mix-large" };
+	const struct tile *t = &s->floors[k];
+	out->name = t->name;
+	out->pattern = PATTERNS[t->kind];
 }
 
 bool rq_layout_skin_floor(int i, int k, struct rq_layout_tile_info *out)
 {
 	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nfloors)
 		return false;
-	static const char *const PATTERNS[] = { "one", "patches", "checker", "mix", "stairs", "large", "mix-large" };
-	const struct tile *t = &SKINS[i].floors[k];
-	out->name = t->name;
-	out->pattern = PATTERNS[t->kind];
+	floor_info(&SKINS[i], k, out);
 	return true;
 }
 
-bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out)
+static void prop_info(const struct skin *s, int k, struct rq_layout_prop_info *out)
 {
-	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nprops)
-		return false;
-	const struct prop_kind *p = &SKINS[i].props[k];
+	const struct prop_kind *p = &s->props[k];
+	memset(out, 0, sizeof *out);
 	out->name = p->name;
 	out->mesh = p->how == PROP_MESH;
 	out->free = p->how == PROP_FREE;
@@ -1019,8 +1027,15 @@ bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out)
 	out->light = p->torch;
 	out->top = p->how == PROP_FREE && p->top;
 	out->scattered = false;
-	for (int r = 0; r < SKINS[i].nscatters; r++)
-		out->scattered |= !strcmp(SKINS[i].scatters[r].prop, p->name);
+	for (int r = 0; r < s->nscatters; r++)
+		out->scattered |= !strcmp(s->scatters[r].prop, p->name);
+}
+
+bool rq_layout_skin_prop(int i, int k, struct rq_layout_prop_info *out)
+{
+	if (i < 0 || i >= NSKINS || k < 0 || k >= SKINS[i].nprops)
+		return false;
+	prop_info(&SKINS[i], k, out);
 	return true;
 }
 
@@ -8122,6 +8137,171 @@ const struct rq_glb_marks *rq_layout_marks(const struct rq_layout *l)
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out)
 {
 	*out = l->info;
+}
+
+struct rq_layout *rq_layout_read_skin(const char *path, const struct rq_layout_game *game, struct rq_glb_report *report)
+{
+	struct ctx c = { report, NULL, 0, 0 };
+	struct rq_layout *l = NULL;
+	if (report)
+		memset(report, 0, sizeof *report);
+	if (!path || !ends_with(path, ".json")) {
+		problem(&c, true, "skins RQ MOD does not have", "\"%.60s\" is no skin file: a skin file's path from the mod's "
+		        "folder ends in .json, \"skins/crypt.json\"", path ? path : "");
+	} else {
+		struct own_skin *o = own_skin_read(&c, game, path);
+		if (o) {
+			l = xcalloc(1, sizeof *l);
+			l->game = game;
+			l->rough = 1;
+			memset(l->pin_at, 0xff, sizeof l->pin_at);
+			l->own = o;
+			l->skin = &o->s;
+			l->info.skin = o->s.name;
+			l->info.base = o->s.base;
+			l->info.own = true;
+			l->info.own_props = o->own_props;
+			l->info.folder = o->s.own_picture ? "" : o->s.folder;
+			l->info.picture = o->s.picture;
+		} else if (!c.nerrors) {
+			problem(&c, true, "skin files that cannot be read", "the skin %.60s cannot be read", path);
+		}
+	}
+	report_rest(&c);
+	return l;
+}
+
+bool rq_layout_own(const struct rq_layout *l, struct rq_layout_own *out, struct rq_layout_skin *skin)
+{
+	if (!l || !l->own)
+		return false;
+	const struct own_skin *o = l->own;
+	const struct skin *s = &o->s;
+	memset(out, 0, sizeof *out);
+	out->path = o->path;
+	out->base = -1;
+	for (int i = 0; i < NSKINS; i++) {
+		if (!strcmp(SKINS[i].name, s->base))
+			out->base = i;
+	}
+	out->picture = s->own_picture ? o->picture : NULL;
+	out->picture_w = s->pic_w;
+	out->picture_h = s->pic_h;
+	out->square_px = s->tile_px;
+	out->columns = s->tile_px ? s->pic_w / s->tile_px : 0;
+	out->rows = s->tile_px ? s->pic_h / s->tile_px : 0;
+	out->own_props = o->own_props;
+	out->models = o->nmodels;
+	if (skin)
+		skin_info(s, skin);
+	return true;
+}
+
+const uint8_t *rq_layout_own_picture(const struct rq_layout *l, size_t *size)
+{
+	const struct mod_src *src = l && l->own ? l->own->picture_src : NULL;
+	if (size)
+		*size = src ? src->size : 0;
+	return src ? src->bytes : NULL;
+}
+
+bool rq_layout_own_floor(const struct rq_layout *l, int k, struct rq_layout_tile_info *out)
+{
+	if (!l || !l->own || k < 0 || k >= l->own->s.nfloors)
+		return false;
+	floor_info(&l->own->s, k, out);
+	return true;
+}
+
+bool rq_layout_own_prop(const struct rq_layout *l, int k, struct rq_layout_prop_info *out)
+{
+	if (!l || !l->own || k < 0 || k >= l->own->s.nprops)
+		return false;
+	const struct own_skin *o = l->own;
+	prop_info(&o->s, k, out);
+	const struct prop_kind *p = &o->s.props[k];
+	if (p->model > 0 && p->model <= o->nmodels) {
+		out->file = o->models[p->model - 1]->path;
+		out->node = p->parts[0];
+	}
+	return true;
+}
+
+/* One square the skin draws with, and what takes it, into out[*n] while there is room. */
+static void square_of(struct rq_layout_square *out, int max, int *n, int col, int row, const char *fmt, const char *name)
+{
+	if (out && *n < max) {
+		out[*n].col = col;
+		out[*n].row = row;
+		snprintf(out[*n].what, sizeof out[*n].what, fmt, name);
+	}
+	(*n)++;
+}
+
+/* A block of w by h squares from col, row. */
+static void squares_of(struct rq_layout_square *out, int max, int *n, int col, int row, int w, int h, const char *fmt,
+                       const char *name)
+{
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++)
+			square_of(out, max, n, col + x, row + y, fmt, name);
+	}
+}
+
+int rq_layout_squares(const struct rq_layout *l, struct rq_layout_square *out, int max)
+{
+	if (!l || !l->skin)
+		return 0;
+	const struct skin *s = l->skin;
+	int n = 0;
+	for (int i = 0; i < s->nfloors; i++) {
+		const struct tile *t = &s->floors[i];
+		switch (t->kind) {
+		case TILE_ONE: square_of(out, max, &n, t->col, t->row, "floors.%s", t->name); break;
+		case TILE_NINE: squares_of(out, max, &n, t->col, t->row, 3, 3, "floors.%s", t->name); break;
+		case TILE_LARGE: squares_of(out, max, &n, t->col, t->row, 2, 2, "floors.%s", t->name); break;
+		case TILE_CHECKER:
+			square_of(out, max, &n, t->col, t->row, "floors.%s", t->name);
+			square_of(out, max, &n, t->col2, t->row2, "floors.%s", t->name);
+			break;
+		case TILE_MIX:
+		case TILE_MIX_LARGE:
+			for (int k = 0; k < t->nmix; k++)
+				square_of(out, max, &n, t->mix[k].col, t->mix[k].row, "floors.%s", t->name);
+			if (t->kind == TILE_MIX_LARGE)
+				squares_of(out, max, &n, t->col, t->row, t->corners ? 3 : 2, t->corners ? 3 : 2, "floors.%s", t->name);
+			break;
+		default:
+			break;
+		}
+	}
+	struct {
+		const char *what;
+		const struct square *q;
+		int side;
+		bool used;
+	} sq[] = {
+		{ "walls.left", &s->wall_left, 1, true },
+		{ "walls.middle", &s->wall_mid, 1, true },
+		{ "walls.right", &s->wall_right, 1, true },
+		{ "walls.one", &s->wall_one, 1, true },
+		{ "walls.low", &s->wall_low, 1, s->has_wall_low },
+		{ "top", &s->top, 1, true },
+		{ "top_near", &s->top_near, 1, s->has_top_near },
+		{ "top_patch", &s->top_patch, 3, s->top_patches > 0 },
+		{ "skirt", &s->skirt, 1, true },
+		{ "drop", &s->drop_wall, 1, s->drop != NULL },
+	};
+	for (int i = 0; i < COUNT(sq); i++) {
+		if (sq[i].used)
+			squares_of(out, max, &n, sq[i].q->col, sq[i].q->row, sq[i].side, sq[i].side, "%s", sq[i].what);
+	}
+	for (int k = 0; k < s->nprops; k++) {
+		const struct prop_kind *pk = &s->props[k];
+		for (int t = 0; pk->how == PROP_TILE && t < pk->ntiles; t++)
+			square_of(out, max, &n, pk->tiles[t].col, pk->tiles[t].row, "props.%s", pk->name);
+	}
+	return n;
 }
 
 int rq_layout_corners(const struct rq_layout *l, struct rq_layout_corner *out, int max)
