@@ -64,18 +64,29 @@
  * or less, the piece the game's rooms use with its walk between its balustrades.
  *
  * A natural skin (the Cave's, the Water Cave's, the Snow's, the Forest's, the Field's, the Burning
- * Forest's) has rough walls, as the game's natural rooms: two tiers from the floor to the top,
- * leaning back into the solid, each corner of the floor's outline moved by its own amount (a hash of
- * its place), so its floor is all at 0 m; its walk mesh lies on those corners, the walls' feet, as
- * the game's caves have it. The forests' walls are half as high, their top at 2 m. It scatters its
- * props (rocks; the Water Cave's water weeds and grass, by the walls most often; the Snow's trees,
- * standing in the rock behind its walls; the forests' trees on the top, thickest a cell or two from
- * the floor, the Field's fences along the walls' tops and its cows) over the floor cells and the
- * top, none on a marker's cell or beside an exit, unless "scatter" is false; a free prop of the
- * layout's ({ "kind": "rock", "at": [x, z] }) stands in its cell's middle, one that stands on the
- * top (a forest's tree, the Field's house) in a solid cell of the room's square. The Water Cave's
- * water lies over the room, the Snow's and the forests' sky round it and the Burning Forest's fire
- * over it, each copied from the skin's stock room.
+ * Forest's, the Waterside's, the Mountain's) has rough walls, as the game's natural rooms: two
+ * tiers from the floor to the top, leaning back into the solid, each corner of the floor's outline
+ * moved by its own amount (a hash of its place), so its floor is all at 0 m; its walk mesh lies on
+ * those corners, the walls' feet, as the game's caves have it. The forests' walls are half as high,
+ * their top at 2 m, the Waterside's three quarters, its top at 3 m. It scatters its props (rocks;
+ * the Water Cave's water weeds and grass, by the walls most often; the Snow's trees, standing in
+ * the rock behind its walls; the forests' trees on the top, thickest a cell or two from the floor,
+ * the Field's fences along the walls' tops and its cows) over the floor cells and the top, none on
+ * a marker's cell or beside an exit, unless "scatter" is false; a free prop of the layout's
+ * ({ "kind": "rock", "at": [x, z] }) stands in its cell's middle, one that stands on the top (a
+ * forest's tree, the Field's house) in a solid cell of the room's square. The Water Cave's water
+ * lies over the room, the Snow's and the forests' sky round it and the Burning Forest's fire over
+ * it, each copied from the skin's stock room.
+ *
+ * The Waterside's floor is a stream's bed under the game's water, which the party wades at 1.3 m;
+ * the bed goes on from each exit through the solid cells to the room's square's edge, drawn and lit
+ * as the floor but not walked (no walk mesh, no marker, no prop of the top there). The Mountain's
+ * solid cells whose region (cells side by side) reaches the square's edge drop away: each corner of
+ * the floor's outline beside them gets an edge and a foot drawn as the game's cliffs (their means,
+ * spreads and correlation), a cliff of rock from the floor's edge down to about 3.8 m under it, no
+ * top and no skirt there, and a mist hanging from the cliffs' feet down to 8 m under the floor,
+ * fading out, lit by the room's light map; the solid cells the floor closes in rise as rock 5.6 m high, two tiers of
+ * two pictures. Its props stand in floor cells, the scattered fences and trees at the cliffs' rims.
  */
 
 #ifndef RQ_LAYOUT_H
@@ -175,6 +186,9 @@ struct rq_layout_info {
 	int on_top;             /* the things standing on the top (the layout's and the scattered) */
 	int water;              /* cells under the skin's water (0 for none) */
 	bool sky;               /* the skin's sky drawn round the room */
+	int drops;              /* the solid cells of the square that drop away (a skin with drops) */
+	int cliffs;             /* the walls that are a drop's cliffs */
+	int stream;             /* the stream's cells past the exits (a skin with a stream) */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
 
@@ -194,6 +208,9 @@ struct rq_layout_skin {
 	bool rough;             /* its walls rough, its floor all at 0 m (a natural skin) */
 	bool water;             /* water over its floor, as the game's room has it */
 	bool sky;               /* its stock room's sky round the room */
+	bool drop;              /* its solid cells drop away where they reach the room's square's edge, a cliff
+	                         * down from the floor (the Mountain); the rest rise as rock */
+	bool stream;            /* its floor goes on past each exit to the square's edge (the Waterside) */
 	const char *stairs_folder;   /* its stairs' stock room, "Data\PolyData\Map\mapE_0c"; NULL for none */
 	const char *stairs_model;    /* the folder's model, "mapE_0c" */
 };

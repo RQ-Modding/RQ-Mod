@@ -250,6 +250,8 @@ struct scatter {
 	                        * neighbours: 1 beside it) and 6 or more */
 	float space;           /* how far from every other spaced thing it stands at least (m; 0 anywhere):
 	                        * the trees, spread as the game's designers spread theirs */
+	bool drop_only;        /* SCATTER_WALLS: only behind a drop's edge (the Mountain's fences and trees on
+	                        * its rim) */
 };
 
 /* The room's own meshes beside its props, copied from the skin's stock room: a sheet over the floor
@@ -259,6 +261,8 @@ struct scatter {
 enum room_mesh_how {
 	ROOM_SHEET,
 	ROOM_AS_IS,
+	ROOM_DROP,             /* a skirt under each drop's cliff, from its bottom down to y, fading out (the
+	                        * Mountain's mist under its plateau), on the stock mesh's square u[0], v[0] */
 };
 
 struct room_mesh {
@@ -268,6 +272,9 @@ struct room_mesh {
 	float y;               /* ROOM_SHEET: its height (m) */
 	float u[3], v[3];      /* ROOM_SHEET: its UVs, m east * [0] + m north * [1] + [2] */
 	bool exact;            /* the mesh of that name exactly, not a numbered copy (two of one name) */
+	float fade;            /* ROOM_SHEET: its alpha from 0 at the floor's outline to 1 this far (m) into the
+	                        * floor, on points 2 m apart (the Waterside's, as the game's water thins out
+	                        * toward its banks); 0: 1 where a floor cell touches its corner (the Water Cave's) */
 };
 
 /* A rough wall's point at a corner of the floor's outline: how far into the solid (m; less than 0
@@ -346,6 +353,27 @@ struct skin {
 	int nscatters;
 	const struct room_mesh *room_meshes;
 	int nroom_meshes;
+	/* a skin whose solid cells drop away where their region reaches the room's square's edge (the
+	 * Mountain's plateau in the sky): drop is the cliff's profile (tier 0 its edge at the floor, tier 2
+	 * its bottom, the middle on the line between them), drop_y its bottom's height (m, under 0) and
+	 * drop_y_spread its spread, drop_wall its square, drop_light its faces' light, drop_dark how dark
+	 * its edge makes the floor against a wall's foot (a share); its other solid cells rise as rock */
+	const struct rough *drop;
+	float drop_y, drop_y_spread, drop_dark;
+	struct square drop_wall;
+	uint8_t drop_light[3];
+	/* a rough wall's lower tier's own square (the Mountain's rock), the upper the wall's; its light at
+	 * its middle, from the foot's to it and from it to the top's (the Mountain's rock dark to its
+	 * middle) */
+	bool has_wall_low;
+	struct square wall_low;
+	bool has_wall_middle;
+	uint8_t wall_middle[3];
+	/* the floor's inner corners moved about this far (m; 0 none), as the Mountain's are */
+	float jitter;
+	/* the floor goes on past each exit through the solid cells to the room's square's edge, drawn but
+	 * not walked (the Waterside's stream) */
+	bool stream;
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -608,6 +636,132 @@ static const struct room_mesh BURNING_FOREST_MESHES[] = {
 	{ "fire", ROOM_AS_IS, "ef(alpha)001", 0, { 0 }, { 0 }, true },
 };
 
+/* The Waterside (mapN): the forests' picture of 8 squares by 4 in its own colouring, the Cave's rough
+ * walls at three quarters of its height (their tops at 3 m), its floor a stream's dark bed under two
+ * sheets of water 1.4 and 1.5 m over it, which the party wades at 1.3 m, the bed going on past each
+ * exit to the room's square's edge; its banks' grass and earth on the top. On its ten stock rooms'
+ * 1515 floor cells and 7517 solid cells of the square: rocks, grass and lotus leaves on the floor
+ * (most by the walls; the leaves on the water), wooden piles in the banks behind the walls, the
+ * grass, daffodils, rocks, two kinds of trees and fireflies on the top (by how far from the floor),
+ * fireflies over the water too; the sky under the room. */
+static const struct tile WATERSIDE_FLOORS[] = {
+	{ "bed", TILE_ONE, 6, 3 },
+	{ "earth", TILE_LARGE, 6, 0 },
+	{ "grassy-earth", TILE_LARGE, 3, 0 },
+	{ "lawn", TILE_ONE, 1, 3 },
+	{ "clearing", TILE_NINE, 0, 0 },
+};
+
+static const struct prop_kind WATERSIDE_PROPS[] = {
+	{ "rock", PROP_FREE, { "rockA" }, 1, 99.10f, 69.74f, 'N', false, { { 0 } }, 0, 1.43f, 2.0f, 0.8f },
+	{ "grass", PROP_FREE, { "kusaA(both)" }, 1, 90.52f, 87.37f, 'N', false, { { 0 } }, 0, 2.50f, 0, 0, 0, false, 3.0f },
+	{ "lotus", PROP_FREE, { "hasuA" }, 1, 102.40f, 89.73f, 'N', false, { { 0 } }, 0, 1.65f },
+	{ "pile", PROP_FREE, { "kui" }, 1, 148.32f, 92.89f, 'N', false, { { 0 } }, 0, 0.71f },
+	{ "daffodils", PROP_FREE, { "suisennA(both)" }, 1, 95.56f, 71.09f, 'N', false, { { 0 } }, 0, 2.74f, 0, 0, 0, true, 3.0f },
+	{ "firefly", PROP_FREE, { "hotaru(alpha)" }, 1, 54.44f, 105.56f, 'N', false, { { 0 } }, 0, 0.68f, 0, 0, 0, false, 3.0f },
+	{ "firefly-2", PROP_FREE, { "hotaruC(alpha)" }, 1, 66.65f, 93.24f, 'N', false, { { 0 } }, 0, 0.66f, 0, 0, 0, false, 3.0f },
+	{ "tree", PROP_FREE, { "treeA" }, 1, 63.82f, 126.20f, 'N', false, { { 0 } }, 0, 10.52f, 7.4f, 0.88f, 2.6f, true, 3.0f },
+	{ "tree-2", PROP_FREE, { "treeB" }, 1, 96.52f, 84.84f, 'N', false, { { 0 } }, 0, 10.23f, 7.2f, 0.88f, 2.5f, true, 3.0f },
+};
+
+static const struct scatter WATERSIDE_SCATTERS[] = {
+	{ "rock", 255, SCATTER_FLOOR, 700, 0.6f, 2.8f, -0.8f, 2.6f, SIZE_ALIKE, 400, 0.65f, 1.6f, 50 },
+	{ "grass", 635, SCATTER_FLOOR, 850, 0.6f, 2.8f, -0.8f, 2.8f, SIZE_ALIKE, 600, 0.6f, 1.6f, 70 },
+	{ "lotus", 660, SCATTER_FLOOR, 800, 0.6f, 2.8f, -0.3f, 3.0f, SIZE_ALIKE, 300, 0.3f, 2.2f, 180 },
+	{ "firefly", 37, SCATTER_FLOOR, 600, 0.6f, 2.8f, 0.0f, 2.8f, SIZE_ALIKE, 1000, 1, 1, 230 },
+	{ "firefly-2", 49, SCATTER_FLOOR, 600, 0.6f, 2.8f, 0.0f, 2.8f, SIZE_ALIKE, 1000, 1, 1, 240 },
+	{ "pile", 310, SCATTER_WALLS, 1000, 0.4f, 3.2f, -2.4f, 2.25f, SIZE_ALIKE, 500, 0.6f, 1.5f, 200 },
+	{ "rock", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ALIKE, 400, 0.65f, 1.6f, 130, false, false, { 60, 124, 43, 11, 7, 0 } },
+	{ "grass", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ALIKE, 600, 0.6f, 1.6f, 140, false, false,
+	  { 640, 692, 174, 44, 15, 5 } },
+	{ "daffodils", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ALIKE, 600, 0.55f, 1.5f, 190, false, false,
+	  { 203, 247, 43, 13, 8, 3 } },
+	{ "firefly", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ALIKE, 1000, 1, 1, 210, false, false, { 149, 151, 23, 6, 4, 1 } },
+	{ "firefly-2", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ALIKE, 1000, 1, 1, 220, false, false, { 197, 199, 31, 7, 6, 1 } },
+	{ "tree", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ACROSS, 0, 0.62f, 1.45f, 110, false, false, { 5, 27, 45, 32, 11, 8 },
+	  7.5f },
+	{ "tree-2", 0, SCATTER_TOP, 0, 0, 0, 0, 0, SIZE_ACROSS, 0, 0.66f, 1.33f, 115, false, false, { 3, 33, 34, 13, 3, 4 },
+	  7.5f },
+};
+
+/* The Waterside's water thins out toward its banks: over its ten stock rooms the water's alpha 0.92 at
+ * 2 m into the floor from its outline, 0.79 at 1.5, 0.51 at 1, 0.20 at 0.5 and 0.13 on the line (0 to
+ * 0.06 past it); a sheet's alpha from 0 at 0.1 m in to 1 at 2.1 m (0.95, 0.70, 0.45, 0.20 and 0). */
+#define WATERSIDE_FADE 2.0f
+#define FADE_INSET 0.1f
+
+static const struct room_mesh WATERSIDE_MESHES[] = {
+	{ "water", ROOM_SHEET, "waterA(alpha)", 1.37f, { 0.04151f, 0.04144f, -7.5085f }, { 0.04144f, -0.04149f, 0.5160f }, false,
+	  WATERSIDE_FADE },
+	{ "water", ROOM_SHEET, "waterB(alpha)", 1.47f, { 0.04145f, -0.04147f, 0.3586f }, { -0.04151f, -0.04142f, 8.8810f }, false,
+	  WATERSIDE_FADE },
+	{ "sky", ROOM_AS_IS, "BG_sky", 0, { 0 }, { 0 } },
+};
+
+/* The Mountain (mapG): a plateau in the sky. Its floor grass with patches of earth two cells by two
+ * (the corners of the picture's nine-patch of earth in grass) over most of it, its inner corners moved
+ * about half a metre; the solid cells round it whose region reaches the room's square's edge drop
+ * away, a cliff of rock from the floor's edge down to about 3.8 m under it and a mist under the cliff
+ * down to 8 m under the floor, fading out, the sky far under the room; the solid cells the floor closes in rise as rock,
+ * 5.6 m high, its lower tier and its upper of two squares, grass on its top. Measured on its ten
+ * stock rooms: the cliffs' edges and bottoms at each corner of the floor's outline (their means,
+ * spreads and correlations), the rock's walls, the light; rocks, grass and a stump now and then on the
+ * floor, fences and trees on the cliffs' rims. */
+static const struct weighted MOUNTAIN_GRASS[] = { { 0, 5, 183 }, { 2, 3, 78 }, { 2, 4, 70 } };
+static const struct weighted MOUNTAIN_TRODDEN[] = {
+	{ 0, 3, 1 }, { 1, 3, 1 }, { 2, 3, 1 }, { 0, 4, 1 }, { 1, 4, 1 }, { 2, 4, 1 },
+};
+
+static const struct tile MOUNTAIN_FLOORS[] = {
+	{ "grass", TILE_MIX_LARGE, 0, 0, 0, 0, MOUNTAIN_GRASS, COUNT(MOUNTAIN_GRASS), 800, true },
+	{ "lawn", TILE_ONE, 0, 5 },
+	{ "clearing", TILE_NINE, 0, 0 },
+	{ "earth", TILE_ONE, 1, 1 },
+	{ "trodden", TILE_MIX, 0, 0, 0, 0, MOUNTAIN_TRODDEN, COUNT(MOUNTAIN_TRODDEN) },
+};
+
+static const struct prop_kind MOUNTAIN_PROPS[] = {
+	{ "rock", PROP_FREE, { "rockA" }, 1, 90.82f, 63.72f, 'N', false, { { 0 } }, 0, 1.25f, 1.2f, 0.5f },
+	{ "grass", PROP_FREE, { "kusaA(both)" }, 1, 124.46f, 82.74f, 'N', false, { { 0 } }, 0, 1.77f },
+	{ "stump", PROP_FREE, { "kirikabu" }, 1, 107.78f, 60.87f, 'N', false, { { 0 } }, 0, 1.74f, 1.0f, 0.5f },
+	{ "fence", PROP_FREE, { "sakuA" }, 1, 113.46f, 96.63f, 'N', false, { { 0 } }, 0, 4.97f },
+	{ "tree", PROP_FREE, { "treeC" }, 1, 109.59f, 98.65f, 'N', false, { { 0 } }, 0, 7.36f, 2.5f, 0.5f, 0.5f },
+};
+
+static const struct scatter MOUNTAIN_SCATTERS[] = {
+	{ "rock", 390, SCATTER_FLOOR, 700, 0.6f, 2.8f, -1.4f, 3.2f, SIZE_ALIKE, 400, 0.65f, 1.6f, 50 },
+	{ "grass", 590, SCATTER_FLOOR, 800, 0.6f, 2.8f, -1.4f, 3.0f, SIZE_ALIKE, 600, 0.7f, 1.6f, 70 },
+	{ "stump", 18, SCATTER_FLOOR, 900, 0.6f, 2.8f, -1.0f, 1.6f, SIZE_ALIKE, 1000, 1, 1, 100 },
+	{ "fence", 350, SCATTER_WALLS, 1000, 1.5f, 1.0f, -1.2f, 1.0f, SIZE_ALIKE, 1000, 1, 1, 170, false, true, { 0 }, 0, true },
+	{ "tree", 180, SCATTER_WALLS, 1000, 0.4f, 3.2f, -1.4f, 2.4f, SIZE_ACROSS, 0, 0.78f, 1.12f, 110, false, false, { 0 },
+	  6.0f, true },
+};
+
+static const struct room_mesh MOUNTAIN_MESHES[] = {
+	{ "sky", ROOM_AS_IS, "sky(alpha)", 0, { 0 }, { 0 } },
+	{ "mist", ROOM_DROP, "suso(alpha)", -8.0f, { 3 }, { 2 } },
+};
+
+/* The Mountain's rock (the cells the floor closes in), over its ten stock rooms' straight, outer and
+ * inner corners: the Cave's spreads and correlations, its own means. */
+static const struct rough MOUNTAIN_ROCK = {
+	.mid = 0.51f, .mid_spread = 0.097f,
+	.straight = { { { 0.26f, 0.46f }, { 1.15f, 0.67f }, { 2.06f, 0.63f } }, 0.73f, 0.78f, 0.67f },
+	.outer = { { { -0.73f, 0.69f }, { 0.14f, 0.89f }, { 0.99f, 0.96f } }, 0.78f, 0.81f, 0.75f },
+	.inner = { { { 1.43f, 0.57f }, { 2.54f, 0.75f }, { 3.45f, 0.70f } }, 0.51f, 0.70f, 0.63f },
+	.along = 0.75f, .corner_along = 0.6f,
+};
+
+/* Its cliffs: the edge (tier 0) and the bottom (tier 2) into the open sky at each kind of corner, with
+ * the correlation of the two (ft); the middle is on the line between them. */
+static const struct rough MOUNTAIN_DROP = {
+	.mid = 0.5f,
+	.straight = { { { 1.57f, 0.75f }, { 2.75f, 0 }, { 3.93f, 1.06f } }, 0, 0, 0.63f },
+	.outer = { { { 0.28f, 0.85f }, { 1.38f, 0 }, { 2.49f, 1.14f } }, 0, 0, 0.72f },
+	.inner = { { { 3.09f, 0.86f }, { 3.98f, 0 }, { 4.88f, 0.84f } }, 0, 0, 0.49f },
+	.along = 0.75f, .corner_along = 0.6f,
+};
+
 static const struct rough CAVE_ROUGH = {
 	.mid = 0.5f, .mid_spread = 0.097f,
 	/* over the Cave's ten stock rooms (the Forest's and the Snow's the same): each kind's foot, middle
@@ -757,6 +911,43 @@ static const struct skin SKINS[] = {
 		.scatters = BURNING_FOREST_SCATTERS, .nscatters = COUNT(BURNING_FOREST_SCATTERS),
 		.room_meshes = BURNING_FOREST_MESHES, .nroom_meshes = COUNT(BURNING_FOREST_MESHES),
 	},
+	{
+		.name = "waterside", .kind = 13,
+		.folder = "Data\\PolyData\\Map\\mapN_news01", .picture = "mapN_base.png", .material = "baseA",
+		.pic_w = 1024, .pic_h = 512, .tile_px = 128, .inset_px = 1,
+		.height = 3.0f, .walk_y = 1.3f,
+		.floors = WATERSIDE_FLOORS, .nfloors = COUNT(WATERSIDE_FLOORS),
+		.wall_left = { 5, 3 }, .wall_mid = { 5, 3 }, .wall_right = { 5, 3 }, .wall_one = { 5, 3 },
+		.top = { 1, 3 }, .skirt = { 7, 3 }, .top_map = true, .skirt_down = 4.0f, .corner = 0.3f,
+		.light_wall = { 137, 164, 123 }, .light_open = { 182, 203, 170 }, .top_light = { 228, 240, 218 },
+		.shadow = { 30, 70, 40 },
+		.wall_foot = { 95, 130, 87 }, .wall_top = { 201, 217, 191 }, .rim = { 217, 229, 212 },
+		.light_foot = { 75, 110, 65 }, .foot_core = 0.1f, .foot_reach = 1.5f,
+		.top_patches = 230, .top_patch = { 0, 0 },
+		.props = WATERSIDE_PROPS, .nprops = COUNT(WATERSIDE_PROPS),
+		.rough = &CAVE_ROUGH, .scatters = WATERSIDE_SCATTERS, .nscatters = COUNT(WATERSIDE_SCATTERS),
+		.room_meshes = WATERSIDE_MESHES, .nroom_meshes = COUNT(WATERSIDE_MESHES),
+		.stream = true,
+	},
+	{
+		.name = "mountain", .kind = 7,
+		.folder = "Data\\PolyData\\Map\\mapG_news01", .picture = "mapG_base.png", .material = "baseA",
+		.pic_w = 512, .pic_h = 1024, .tile_px = 128, .inset_px = 1,
+		.height = 5.58f, .walk_y = 0.0557f,
+		.floors = MOUNTAIN_FLOORS, .nfloors = COUNT(MOUNTAIN_FLOORS),
+		.wall_left = { 3, 1 }, .wall_mid = { 3, 1 }, .wall_right = { 3, 1 }, .wall_one = { 3, 1 },
+		.has_wall_low = true, .wall_low = { 3, 3 }, .has_wall_middle = true, .wall_middle = { 133, 129, 68 },
+		.top = { 0, 5 }, .skirt = { 3, 1 },
+		.light_wall = { 192, 188, 145 }, .light_open = { 232, 228, 199 },
+		.wall_foot = { 128, 124, 63 }, .wall_top = { 224, 218, 179 }, .rim = { 233, 228, 200 },
+		.light_foot = { 127, 122, 61 }, .foot_core = 0.1f, .foot_reach = 1.35f,
+		.top_lit = true, .corner = 0.3f, .jitter = 0.5f,
+		.props = MOUNTAIN_PROPS, .nprops = COUNT(MOUNTAIN_PROPS),
+		.rough = &MOUNTAIN_ROCK, .scatters = MOUNTAIN_SCATTERS, .nscatters = COUNT(MOUNTAIN_SCATTERS),
+		.room_meshes = MOUNTAIN_MESHES, .nroom_meshes = COUNT(MOUNTAIN_MESHES),
+		.drop = &MOUNTAIN_DROP, .drop_y = -3.84f, .drop_y_spread = 0.34f, .drop_dark = 0.41f,
+		.drop_wall = { 3, 1 }, .drop_light = { 199, 193, 145 },
+	},
 };
 #define NSKINS COUNT(SKINS)
 
@@ -782,6 +973,8 @@ bool rq_layout_skin(int i, struct rq_layout_skin *out)
 		out->mesh_props |= s->props[k].how != PROP_TILE;
 	out->mesh_props |= s->nroom_meshes > 0;
 	out->rough = s->rough != NULL;
+	out->drop = s->drop != NULL;
+	out->stream = s->stream;
 	for (int k = 0; k < s->nroom_meshes; k++) {
 		out->water |= s->room_meshes[k].how == ROOM_SHEET;
 		out->sky |= s->room_meshes[k].how == ROOM_AS_IS;
@@ -918,6 +1111,12 @@ struct rq_layout {
 	char **image_alphas;          /* and the alpha map put into each one's alpha (NULL: none) */
 	int nimages;
 	int water_cells;              /* the cells under the skin's sheets of water */
+	/* a skin with drops: the solid cells that drop away (1) and those that rise as rock (0); a skin
+	 * with a stream: the cells of the stream past the exits (1 to 4, from the N, S, E or W exit), drawn
+	 * as floor but not walked */
+	uint8_t drop[GRID * GRID];
+	uint8_t stream[GRID * GRID];
+	int drop_cells, stream_cells;
 	bool sky;                     /* the skin's sky copied under the room */
 	int x0, z0, x1, z1;           /* the room's square */
 	struct light_map light;
@@ -931,6 +1130,20 @@ struct rq_layout {
 static bool is_floor(const struct rq_layout *l, int x, int z)
 {
 	return x >= 0 && x < GRID && z >= 0 && z < GRID && l->cells[x + GRID * z] != SOLID;
+}
+
+/* A floor cell the party walks on: not a stream's past an exit. */
+static bool is_walk(const struct rq_layout *l, int x, int z)
+{
+	return is_floor(l, x, z) && !l->stream[x + GRID * z];
+}
+
+/* A solid cell that drops away (outside the grid too). */
+static bool is_drop(const struct rq_layout *l, int x, int z)
+{
+	if (x < 0 || x >= GRID || z < 0 || z >= GRID)
+		return l->skin->drop != NULL;
+	return l->cells[x + GRID * z] == SOLID && l->drop[x + GRID * z];
 }
 
 /* ---- the report ---- */
@@ -1981,6 +2194,13 @@ static bool read_props(struct ctx *c, struct rq_layout *l, const cJSON *root)
 			}
 			bool on_top = !is_floor(l, x, z);
 			bool past = x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1;
+			int in_stream = x >= 0 && x < GRID && z >= 0 && z < GRID ? l->stream[cell_at(x, z)] : 0;
+			if (pk->top && in_stream) {
+				problem(c, true, "props in the stream", "%s (a %s) is on cell %d,%d, where the stream runs on from the %c "
+				        "exit to the room's edge: a %s stands on the top, in a solid cell the stream leaves", field,
+				        pk->name, x, z, "NSEW"[in_stream - 1], pk->name);
+				continue;
+			}
 			if (pk->top && !on_top) {
 				problem(c, true, "props on the floor", "%s (a %s) is on cell %d,%d, which is floor: a %s stands on the "
 				        "top, in a solid cell ('#')", field, pk->name, x, z, pk->name);
@@ -2008,7 +2228,8 @@ static bool read_props(struct ctx *c, struct rq_layout *l, const cJSON *root)
 				if (is_floor(l, px, pz) || px < l->x0 || px > l->x1 || pz < l->z0 || pz > l->z1) {
 					problem(c, true, "props on the floor", "%s (a %s) is offset to cell %d,%d, which is %s: a %s on the top "
 					        "stands in a solid cell of the room's square", field, pk->name, px, pz,
-					        is_floor(l, px, pz) ? "floor" : "past the top", pk->name);
+					        is_walk(l, px, pz) ? "floor" : is_floor(l, px, pz) ? "the stream past an exit" : "past the top",
+					        pk->name);
 					continue;
 				}
 			}
@@ -2682,6 +2903,7 @@ static int edge_face(struct geo *g, const struct rq_layout *l, int x, int z, cha
 /* What the drawn mesh holds, counted. */
 struct counts {
 	int floor, walls, top, skirt;   /* quads (a wall each face toward a solid cell, its bands one) */
+	int drops;                      /* the walls that are a drop's cliffs */
 	int ledges, steps;              /* edges between floors of two heights, between tops of two heights */
 };
 
@@ -2696,10 +2918,15 @@ static float edge_top(const struct rq_layout *l, int x, int z)
 static void build_skirt(struct rq_layout *l, struct geo *g, struct counts *k);
 
 /* A rough wall's three points at a grid corner (foot, middle, top; m east, m north), the middle's
- * height: the corner's own place, but on a corner of the floor's outline. */
+ * height and the top's: the corner's own place, but on a corner of the floor's outline. At a drop's
+ * corner the three are its cliff's edge (at the floor), middle and bottom, top_y under 0, and the walk
+ * mesh's point (we, wn) is the rock's foot drawn there, short of the edge, along (ie, in) into the
+ * solid; elsewhere the walk mesh's point is the foot. */
 struct rough_corner {
 	float e[3], n[3];
-	float mid_y;
+	float mid_y, top_y;
+	bool drop;
+	float we, wn, ie, in;
 };
 
 #define CORNERS (GRID + 1)
@@ -2713,6 +2940,13 @@ struct rough_corner {
 #define ROUGH_CORNER_REACH 1.5f
 #define ROUGH_CORNER_DEEP 3.0f
 #define ROUGH_CORNER_ALONG 1.0f
+/* A drop's cliff the same way, its bottom further out: into open sky two cells deep or more as far as
+ * the Mountain's (its straight cliffs' bottoms 2.2 to 5.7 m out from the 5th to the 95th percentile,
+ * its inner corners' 4.9 m along the diagonal), into a strip one cell wide its two cliffs apart. */
+#define DROP_REACH 1.9f
+#define DROP_REACH_DEEP 6.0f
+#define DROP_CORNER_REACH 1.7f
+#define DROP_CORNER_DEEP 4.5f
 /* The spread of each of a corner's points along the wall about the corner's own move (m). */
 #define ROUGH_LEAN 0.15f
 /* A point's draw about its mean: a triangle this many times its spread wide on each side, so its
@@ -2748,10 +2982,13 @@ static bool rough_quad_ok(const float pe[4], const float pn[4])
 /* Whether a rough wall's tier between corners a and b (tier 0 from the foot to the middle, 1 from the
  * middle to the top; the wall's solid side dx, dz) faces the floor and does not overhang, split along
  * either diagonal: a wall short between two corners drawn toward each other and leaning unlike at its
- * two ends twists, and one of its triangles turns over. */
-static bool rough_wall_ok(const struct rough_corner *a, const struct rough_corner *b, int t, float H, int dx, int dz)
+ * two ends twists, and one of its triangles turns over. A drop's cliff faces away from the floor and
+ * up. */
+static bool rough_wall_ok(const struct rough_corner *a, const struct rough_corner *b, int t, int dx, int dz)
 {
-	float ya0 = t ? a->mid_y : 0, yb0 = t ? b->mid_y : 0, ya1 = t ? H : a->mid_y, yb1 = t ? H : b->mid_y;
+	float ya0 = t ? a->mid_y : 0, yb0 = t ? b->mid_y : 0, ya1 = t ? a->top_y : a->mid_y, yb1 = t ? b->top_y : b->mid_y;
+	/* a drop's cliff faces away from the floor, down and out */
+	float way = a->drop ? -1.0f : 1.0f;
 	const float q[4][3] = {
 		{ a->e[t], ya0, a->n[t] }, { b->e[t], yb0, b->n[t] }, { b->e[t + 1], yb1, b->n[t + 1] },
 		{ a->e[t + 1], ya1, a->n[t + 1] },
@@ -2767,7 +3004,7 @@ static bool rough_wall_ok(const struct rough_corner *a, const struct rough_corne
 		if (len < 1e-4f)
 			continue;
 		/* toward the floor (minus the solid side) and up, by the same turn for all four */
-		float floor_way = -(c[0] * (float)dx + c[2] * (float)dz) / len, up = c[1] / len;
+		float floor_way = -way * (c[0] * (float)dx + c[2] * (float)dz) / len, up = c[1] / len;
 		if (ref == 0)
 			ref = floor_way < 0 ? -1.0f : 1.0f;
 		if (floor_way * ref < 0.1f || up * ref < -0.05f)
@@ -2794,13 +3031,12 @@ static void rough_draw_back(struct rough_corner *rc, int cx, int cz)
 static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
 {
 	static const int qx[4] = { 0, 1, 1, 0 }, qz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
-	const float H = l->skin->height;
 	for (int round = 0; round < 40; round++) {
 		bool changed = false;
 		for (int z = 0; z < GRID; z++) {
 			for (int x = 0; x < GRID; x++) {
 				bool floor = is_floor(l, x, z);
-				if (!floor && (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1))
+				if (!floor && (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1 || is_drop(l, x, z)))
 					continue;
 				int t = floor ? 0 : 2;
 				float pe[4], pn[4];
@@ -2832,7 +3068,7 @@ static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
 						rough_draw_back(rc, bx, bz);
 						changed = true;
 					}
-					if (!rough_wall_ok(a, b, 0, H, dx, dz) || !rough_wall_ok(a, b, 1, H, dx, dz)) {
+					if (!rough_wall_ok(a, b, 0, dx, dz) || !rough_wall_ok(a, b, 1, dx, dz)) {
 						rough_draw_back(rc, ax, az);
 						rough_draw_back(rc, bx, bz);
 						changed = true;
@@ -2871,10 +3107,68 @@ static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
  * past the middle), within reach (further into rock two cells deep) and within the room's square, then
  * unfolded (rough_unfold); elsewhere (inside the floor or the solid, a corner two floor cells share
  * across) the corner itself. */
+/* The walk mesh's point at each corner, after the unfold: the foot, but at a drop's corner the rock's
+ * foot drawn there, never past the edge the unfold left; a floor cell whose walk quad would fold draws
+ * its drops' points halfway back to their grid corners, at last onto them. */
+static void rough_walk(const struct rq_layout *l, struct rough_corner *rc)
+{
+	static const int qx[4] = { 0, 1, 1, 0 }, qz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
+	for (int cz = 0; cz < CORNERS; cz++) {
+		for (int cx = 0; cx < CORNERS; cx++) {
+			struct rough_corner *c = &rc[cx + CORNERS * cz];
+			if (!c->drop) {
+				c->we = c->e[0];
+				c->wn = c->n[0];
+				continue;
+			}
+			float ge = CELL * cx, gn = CELL * cz;
+			float edge = (c->e[0] - ge) * c->ie + (c->n[0] - gn) * c->in;
+			float walk = (c->we - ge) * c->ie + (c->wn - gn) * c->in;
+			if (walk > edge) {
+				c->we -= (walk - edge) * c->ie;
+				c->wn -= (walk - edge) * c->in;
+			}
+		}
+	}
+	if (!l->skin->drop)
+		return;
+	for (int round = 0; round <= 8; round++) {
+		bool changed = false;
+		for (int z = 0; z < GRID; z++) {
+			for (int x = 0; x < GRID; x++) {
+				if (!is_walk(l, x, z))
+					continue;
+				float pe[4], pn[4];
+				bool drops = false;
+				for (int k = 0; k < 4; k++) {
+					const struct rough_corner *c = &rc[(x + qx[k]) + CORNERS * (z + qz[k])];
+					pe[k] = c->we;
+					pn[k] = c->wn;
+					drops |= c->drop;
+				}
+				if (!drops || rough_quad_ok(pe, pn))
+					continue;
+				for (int k = 0; k < 4; k++) {
+					struct rough_corner *c = &rc[(x + qx[k]) + CORNERS * (z + qz[k])];
+					if (!c->drop)
+						continue;
+					float ge = CELL * (x + qx[k]), gn = CELL * (z + qz[k]);
+					float f = round < 8 ? 0.5f : 0.0f;
+					c->we = ge + f * (c->we - ge);
+					c->wn = gn + f * (c->wn - gn);
+				}
+				changed = true;
+			}
+		}
+		if (!changed)
+			break;
+	}
+}
+
 static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 {
-	const struct rough *r = l->skin->rough;
-	const float H = l->skin->height;
+	const struct skin *s = l->skin;
+	const float H = s->height;
 	float e_lo = CELL * l->x0, e_hi = CELL * (l->x1 + 1), n_lo = CELL * l->z0, n_hi = CELL * (l->z1 + 1);
 	for (int cz = 0; cz < CORNERS; cz++) {
 		for (int cx = 0; cx < CORNERS; cx++) {
@@ -2883,12 +3177,33 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 				c->e[t] = CELL * cx;
 				c->n[t] = CELL * cz;
 			}
-			c->mid_y = H * r->mid;
+			c->mid_y = H * s->rough->mid;
+			c->top_y = H;
+			c->drop = false;
+			c->ie = c->in = 0;
 			/* the cells round it: south-west, south-east, north-east, north-west */
 			bool q[4] = { is_floor(l, cx - 1, cz - 1), is_floor(l, cx, cz - 1), is_floor(l, cx, cz), is_floor(l, cx - 1, cz) };
 			int nf = q[0] + q[1] + q[2] + q[3];
+			if (nf == 4 && s->jitter > 0) {
+				/* inside the floor: moved a little, as the Mountain's floor's corners are */
+				float je = clampf(s->jitter * ROUGH_DRAW * hash_tri(cx, cz, 40), -2 * s->jitter, 2 * s->jitter);
+				float jn = clampf(s->jitter * ROUGH_DRAW * hash_tri(cx, cz, 41), -2 * s->jitter, 2 * s->jitter);
+				for (int t = 0; t < 3; t++) {
+					c->e[t] += je;
+					c->n[t] += jn;
+				}
+				continue;
+			}
 			if (nf == 0 || nf == 4 || (nf == 2 && q[0] == q[2]))
 				continue;
+			/* its solid cells (all of one region: two of two regions meet only across a corner two floor
+			 * cells share) drop away or rise as rock */
+			static const int qd[4][2] = { { -1, -1 }, { 0, -1 }, { 0, 0 }, { -1, 0 } };
+			bool drop = false;
+			for (int k = 0; k < 4; k++)
+				drop |= !q[k] && is_drop(l, cx + qd[k][0], cz + qd[k][1]);
+			const struct rough *r = drop ? s->drop : s->rough;
+			c->drop = drop;
 			/* into the solid: from the corner toward the solid cells' middles */
 			static const float mid[4][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
 			float ie = 0, in = 0;
@@ -2906,7 +3221,6 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			/* the rock behind it two cells deep or more: the cells one further into it from each of
 			 * its solid cells all solid (none of the game's stock rooms has a strip one cell wide) */
 			int sx = ie > 0.1f ? 1 : ie < -0.1f ? -1 : 0, sz = in > 0.1f ? 1 : in < -0.1f ? -1 : 0;
-			static const int qd[4][2] = { { -1, -1 }, { 0, -1 }, { 0, 0 }, { -1, 0 } };
 			bool deep = true;
 			for (int k = 0; k < 4 && deep; k++) {
 				if (q[k])
@@ -2936,14 +3250,48 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			}
 			/* the foot no more than 0.6 m into a straight wall's floor, 1.4 m into an outer corner's
 			 * (the game's 5th percentiles 0.57 and 1.72); each tier at least 0.1 m past the one under it */
-			into[0] = clampf(into[0], straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
-			                 straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
-			into[1] = fmaxf(into[1], into[0] + 0.1f);
-			into[2] = fmaxf(into[2], into[1] + 0.1f);
-			for (int t = 0; t < 3; t++) {
-				float de = into[t] * ie - al[t] * in, dn = into[t] * in + al[t] * ie;
+			if (drop) {
+				/* the walk mesh's point: the rock's foot drawn there (the game's Mountain walks on its
+				 * caves' walk mesh, at their walls' feet, not out to the cliff's edge) */
+				const struct rough_kind *wk = nf == 2 ? &s->rough->straight : nf == 1 ? &s->rough->outer
+				                                                                    : &s->rough->inner;
+				float wi = clampf(wk->tier[0].into + wk->tier[0].spread * z0, straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
+				                  straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
+				/* a drop's edge from its grid line to 3 m out (the Mountain's 5th and 95th percentiles 0.4
+				 * and 2.8 m on a straight cliff), its bottom past it, the middle on the line between */
+				into[0] = clampf(into[0], straight ? 0.0f : nf == 1 ? -1.2f : 1.0f,
+				                 straight ? (deep ? 3.0f : 1.5f) : deep ? 4.0f : 1.6f);
+				into[2] = fmaxf(into[2], into[0] + 0.2f);
+				into[1] = 0.5f * (into[0] + into[2]);
+				al[1] = 0.5f * (al[0] + al[2]);
+				wi = fminf(wi, into[0]);
+				float de = wi * ie - al[0] * in, dn = wi * in + al[0] * ie;
 				float reach = straight ? (deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
 				                       : (deep ? ROUGH_CORNER_DEEP : ROUGH_CORNER_REACH);
+				if (straight) {
+					float lim_e = ie != 0 ? reach : ROUGH_ALONG, lim_n = in != 0 ? reach : ROUGH_ALONG;
+					de = clampf(de, -lim_e, lim_e);
+					dn = clampf(dn, -lim_n, lim_n);
+				} else {
+					de = clampf(de, -reach, reach);
+					dn = clampf(dn, -reach, reach);
+				}
+				c->we = clampf(CELL * cx + de, e_lo, e_hi);
+				c->wn = clampf(CELL * cz + dn, n_lo, n_hi);
+				c->ie = ie;
+				c->in = in;
+			} else {
+				into[0] = clampf(into[0], straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
+				                 straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
+				into[1] = fmaxf(into[1], into[0] + 0.1f);
+				into[2] = fmaxf(into[2], into[1] + 0.1f);
+			}
+			for (int t = 0; t < 3; t++) {
+				float de = into[t] * ie - al[t] * in, dn = into[t] * in + al[t] * ie;
+				float reach = drop ? (straight ? (deep ? DROP_REACH_DEEP : DROP_REACH)
+				                               : (deep ? DROP_CORNER_DEEP : DROP_CORNER_REACH))
+				                   : straight ? (deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
+				                              : (deep ? ROUGH_CORNER_DEEP : ROUGH_CORNER_REACH);
 				if (straight) {
 					/* into the solid along one axis, along the wall along the other */
 					float lim_e = ie != 0 ? reach : ROUGH_ALONG, lim_n = in != 0 ? reach : ROUGH_ALONG;
@@ -2956,10 +3304,18 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 				c->e[t] = clampf(CELL * cx + de, e_lo, e_hi);
 				c->n[t] = clampf(CELL * cz + dn, n_lo, n_hi);
 			}
-			c->mid_y = clampf(H * (r->mid + 2 * r->mid_spread * hash_tri(cx, cz, 30)), 0.3f * H, 0.7f * H);
+			if (drop) {
+				/* the cliff's bottom about the skin's, the middle halfway down */
+				c->top_y = clampf(s->drop_y + s->drop_y_spread * ROUGH_DRAW * hash_tri(cx, cz, 31), 1.4f * s->drop_y,
+				                  0.6f * s->drop_y);
+				c->mid_y = 0.5f * c->top_y;
+			} else {
+				c->mid_y = clampf(H * (r->mid + 2 * r->mid_spread * hash_tri(cx, cz, 30)), 0.3f * H, 0.7f * H);
+			}
 		}
 	}
 	rough_unfold(l, rc);
+	rough_walk(l, rc);
 }
 
 /* A face of four points (m east, height, m north; south-west, south-east, north-east, north-west for
@@ -3066,17 +3422,21 @@ static void smooth_apply(struct smoothing *s, struct geo *g)
 
 /* A natural skin's room: the floor and the top on the rough corners, a wall of two tiers on each edge
  * between a floor cell and a solid one (or the grid's edge), the skirt as a built skin's. Its floor
- * all at 0 m. */
+ * all at 0 m. In a skin with drops, a cliff down from the floor's edge on each edge toward a solid
+ * cell that drops away, no top over those cells and no skirt. */
 static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 {
 	const struct skin *s = l->skin;
-	const float H = s->height;
-	float white[4] = { 1, 1, 1, 1 }, black[4] = { 0, 0, 0, 1 }, foot[4], wtop[4], rim[4];
+	float white[4] = { 1, 1, 1, 1 }, black[4] = { 0, 0, 0, 1 }, foot[4], wtop[4], rim[4], cliff[4], wmid[4];
 	colour(foot, s->wall_foot);
 	colour(wtop, s->wall_top);
+	colour(wmid, s->wall_middle);
 	colour(rim, s->rim);
+	colour(cliff, s->drop_light);
 	struct rect top = tile_rect(s, s->top.col, s->top.row);
 	struct rect wall = tile_rect(s, s->wall_mid.col, s->wall_mid.row);
+	struct rect low = s->has_wall_low ? tile_rect(s, s->wall_low.col, s->wall_low.row) : wall;
+	struct rect drop_wall = tile_rect(s, s->drop_wall.col, s->drop_wall.row);
 	memset(k, 0, sizeof *k);
 	struct rough_corner *rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
 	rough_corners(l, rc);
@@ -3104,8 +3464,10 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 			 * the floor */
 			for (int q = 0; q < 4; q++) {
 				char f = FACES[q];
-				if (is_floor(l, x + (f == 'E') - (f == 'W'), z + (f == 'N') - (f == 'S')))
+				int ox = x + (f == 'E') - (f == 'W'), oz = z + (f == 'N') - (f == 'S');
+				if (is_floor(l, ox, oz))
 					continue;
+				bool drop = is_drop(l, ox, oz);
 				int lx, lz, rx, rz;
 				float ne = 0, nn = 0;   /* out of the wall, into the floor */
 				switch (f) {
@@ -3138,18 +3500,41 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 				int ka = lx + CORNERS * lz, kb = rx + CORNERS * rz;
 				for (int tier = 0; tier < 2; tier++) {
 					float ya = tier ? a->mid_y : 0, yb = tier ? b->mid_y : 0;
-					float ya1 = tier ? H : a->mid_y, yb1 = tier ? H : b->mid_y;
+					float ya1 = tier ? a->top_y : a->mid_y, yb1 = tier ? b->top_y : b->mid_y;
 					float wp[4][3] = {
 						{ a->e[tier], ya, a->n[tier] }, { b->e[tier], yb, b->n[tier] },
 						{ b->e[tier + 1], yb1, b->n[tier + 1] }, { a->e[tier + 1], ya1, a->n[tier + 1] },
 					};
-					float v[4] = { 1 - ya / H, 1 - yb / H, 1 - yb1 / H, 1 - ya1 / H };
+					/* the square from the foot (v 1) to the top (v 0), each tier its own in a skin whose
+					 * rock has a lower square; a cliff's from its edge (0) to its bottom (1) */
+					const struct rough_corner *pc[4] = { a, b, b, a };
+					float v[4];
+					for (int p = 0; p < 4; p++) {
+						float y = wp[p][1], lo = 0, hi = pc[p]->top_y;
+						if (drop) {
+							v[p] = y / pc[p]->top_y;
+							continue;
+						}
+						if (s->has_wall_low) {
+							lo = tier ? pc[p]->mid_y : 0;
+							hi = tier ? pc[p]->top_y : pc[p]->mid_y;
+						}
+						v[p] = 1 - (y - lo) / (hi - lo);
+					}
 					float wu[4] = { su[0][tier], su[1][tier], su[1][tier + 1], su[0][tier + 1] };
 					float wc[4][4];
 					for (int p = 0; p < 4; p++) {
-						float t = wp[p][1] / H;
-						for (int c4 = 0; c4 < 4; c4++)
-							wc[p][c4] = foot[c4] + (wtop[c4] - foot[c4]) * t;
+						float y = wp[p][1], t = y / pc[p]->top_y, m = pc[p]->mid_y;
+						for (int c4 = 0; c4 < 4; c4++) {
+							if (drop)
+								wc[p][c4] = cliff[c4];
+							else if (!s->has_wall_middle)
+								wc[p][c4] = foot[c4] + (wtop[c4] - foot[c4]) * t;
+							else if (y <= m)
+								wc[p][c4] = foot[c4] + (wmid[c4] - foot[c4]) * (y / m);
+							else
+								wc[p][c4] = wmid[c4] + (wtop[c4] - wmid[c4]) * ((y - m) / (pc[p]->top_y - m));
+						}
 					}
 					/* its normal from its points (east, up, north), turned to face the floor */
 					float e1[3], e2[3];
@@ -3161,15 +3546,16 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 					                e1[0] * e2[1] - e1[1] * e2[0] };
 					float d = nm[0] * ne + nm[2] * nn;
 					float len = sqrtf(nm[0] * nm[0] + nm[1] * nm[1] + nm[2] * nm[2]);
-					float sg = (d < 0 ? -1.0f : 1.0f) / (len > 0 ? len : 1);
+					/* a cliff faces away from the floor */
+					float sg = ((d < 0) != drop ? -1.0f : 1.0f) / (len > 0 ? len : 1);
 					float fn[3] = { nm[0] * sg, nm[1] * sg, -nm[2] * sg };   /* the file's z is minus north */
 					if (len <= 0) {
-						fn[0] = ne;
+						fn[0] = drop ? -ne : ne;
 						fn[1] = 0;
-						fn[2] = -nn;
+						fn[2] = drop ? nn : -nn;
 					}
 					uint32_t at0 = (uint32_t)g->n;
-					rough_wall(g, l, wp, fn, wall, wu, s_lo, s_span, v, wc);
+					rough_wall(g, l, wp, fn, drop ? drop_wall : tier ? wall : low, wu, s_lo, s_span, v, wc);
 					/* its points for the smooth normals: the corner and the level of each (foot, middle,
 					 * top), the face's way and its size */
 					static const int lev[2][4] = { { 0, 0, 1, 1 }, { 1, 1, 2, 2 } };
@@ -3178,6 +3564,7 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 						smooth_add(&sm, key[p] * 3 + lev[tier][p], at0 + (uint32_t)p, fn, len);
 				}
 				k->walls++;
+				k->drops += drop;
 			}
 		}
 	}
@@ -3188,7 +3575,7 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 	struct rect near = s->has_top_near ? tile_rect(s, s->top_near.col, s->top_near.row) : top;
 	for (int z = l->z0; z <= l->z1; z++) {
 		for (int x = l->x0; x <= l->x1; x++) {
-			if (is_floor(l, x, z))
+			if (is_floor(l, x, z) || is_drop(l, x, z))
 				continue;
 			float pt[4][3], col[4][4];
 			for (int q = 0; q < 4; q++) {
@@ -3215,7 +3602,8 @@ static void build_rough(struct rq_layout *l, struct geo *g, struct counts *k)
 		}
 	}
 	free(rc);
-	build_skirt(l, g, k);
+	if (!s->drop)
+		build_skirt(l, g, k);
 }
 
 static void build_geometry(struct rq_layout *l, struct geo *g, struct counts *k)
@@ -3503,7 +3891,7 @@ static void build_walk(const struct rq_layout *l, float **pos_out, int *np, uint
 	}
 	for (int z = 0; z < GRID; z++) {
 		for (int x = 0; x < GRID; x++) {
-			if (!is_floor(l, x, z))
+			if (!is_walk(l, x, z))
 				continue;
 			int i = cell_at(x, z);
 			int p = l->piece[i];
@@ -3539,8 +3927,8 @@ static void build_walk(const struct rq_layout *l, float **pos_out, int *np, uint
 				ring[nring][2] = CELL * (z + cz[k]);
 				if (rc) {
 					const struct rough_corner *rk = &rc[(x + cx[k]) + CORNERS * (z + cz[k])];
-					ring[nring][0] = rk->e[0];
-					ring[nring][2] = rk->n[0];
+					ring[nring][0] = rk->we;
+					ring[nring][2] = rk->wn;
 				}
 				nring++;
 				float e[3];
@@ -3593,7 +3981,8 @@ struct prop_prim {
 	float specular_color[3], specular_power;
 	char *mat_name;
 	uint32_t mat_flags;
-	int image, light_image; /* in l->images: its colour and its light map, -1 when none */
+	int image, light_image; /* in l->images: its colour and its light map, -1 when none (light_image
+	                         * LIGHT_OWN: the layout's own) */
 	int alpha;              /* its picture's alpha channel: 1, 0, -1 when it is not there */
 	bool alpha_map;         /* its picture made with its material's alpha map in its alpha */
 	bool luv, col, alphas;  /* it has light UVs, colours, alphas */
@@ -3799,8 +4188,14 @@ static const struct pol_material *triangle_material(const struct pol *pol, const
 
 /* The prim of kind's part on material mat, made when it is the first (a note when the player's copy
  * lacks its picture, which leaves it out); its pictures in folder. */
+/* A prim's light map that is the layout's own (LIGHT_IMAGE), not a picture of the game's. */
+#define LIGHT_OWN (-2)
+
+/* The prim of a kind's part and material, made at its first use; own_light: lit by the layout's own
+ * light map where the material takes the stock room's (the Mountain's mist under its cliffs). */
 static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct prop_prim **prims, int *nprims, int kind,
-                                  int part, const struct pol_mesh *m, const struct pol_material *mat, const char *folder)
+                                  int part, const struct pol_mesh *m, const struct pol_material *mat, const char *folder,
+                                  bool own_light)
 {
 	for (int i = 0; i < *nprims; i++) {
 		if ((*prims)[i].kind == kind && (*prims)[i].part == part && (*prims)[i].mat == mat)
@@ -3844,7 +4239,7 @@ static struct prop_prim *prim_for(struct ctx *c, struct rq_layout *l, struct pro
 	}
 	p->image = add_image(l, folder, mat->textures[COLOR_MAP], p->alpha_map ? am : NULL);
 	p->luv = m->nr_light_uvs > 0 && mat->textures[LIGHT_MAP];
-	p->light_image = p->luv ? add_image(l, folder, mat->textures[LIGHT_MAP], NULL) : -1;
+	p->light_image = !p->luv ? -1 : own_light ? LIGHT_OWN : add_image(l, folder, mat->textures[LIGHT_MAP], NULL);
 	p->col = m->nr_colors > 0;
 	p->alphas = m->nr_alphas > 0;
 	if (l->game && l->game->picture_alpha)
@@ -3988,6 +4383,61 @@ static bool top_clear(const struct rq_layout *l, const struct rough_corner *rc, 
 		}
 	}
 	return true;
+}
+
+static bool in_quad(const float q[4][2], float e, float n);
+
+/* Whether e, n (m east, m north) is on the floor as drawn: in a floor cell's quad on the walls' feet. */
+static bool on_drawn_floor(const struct rq_layout *l, const struct rough_corner *rc, float e, float n)
+{
+	static const int qx[4] = { 0, 1, 1, 0 }, qz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
+	int cx = (int)floorf(e / CELL), cz = (int)floorf(n / CELL);
+	for (int z = cz - 1; z <= cz + 1; z++) {
+		for (int x = cx - 1; x <= cx + 1; x++) {
+			if (!is_floor(l, x, z))
+				continue;
+			float q[4][2];
+			for (int k = 0; k < 4; k++) {
+				const struct rough_corner *c = &rc[(x + qx[k]) + CORNERS * (z + qz[k])];
+				q[k][0] = c->e[0];
+				q[k][1] = c->n[0];
+			}
+			if (in_quad(q, e, n))
+				return true;
+		}
+	}
+	return false;
+}
+
+/* How far inside a drop's edge a thing on the floor stands at least (m). */
+#define RIM_IN 0.4f
+
+/* A thing on the floor of cell x, z at e, n past a drop's edge (over the cliff) drawn back toward the
+ * cell's middle until it stands RIM_IN inside the edge (by a wall's rock it may stand in the foot). */
+static void rim_pull(const struct rq_layout *l, const struct rough_corner *rc, int x, int z, float *e, float *n)
+{
+	if (!rc || !l->skin->drop || on_drawn_floor(l, rc, *e, *n))
+		return;
+	int px = (int)floorf(*e / CELL), pz = (int)floorf(*n / CELL);
+	bool by_drop = false;
+	for (int dz = -1; dz <= 1; dz++) {
+		for (int dx = -1; dx <= 1; dx++)
+			by_drop |= is_drop(l, px + dx, pz + dz);
+	}
+	if (!by_drop)
+		return;
+	float me = CELL * x + CELL / 2, mn = CELL * z + CELL / 2, ve = *e - me, vn = *n - mn;
+	float len = sqrtf(ve * ve + vn * vn), lo = 0, hi = 1;
+	for (int k = 0; k < 12; k++) {
+		float t = 0.5f * (lo + hi);
+		if (on_drawn_floor(l, rc, me + ve * t, mn + vn * t))
+			lo = t;
+		else
+			hi = t;
+	}
+	float t = len > 0 ? fmaxf(0, lo - RIM_IN / len) : 0;
+	*e = me + ve * t;
+	*n = mn + vn * t;
 }
 
 /* A thing's size by its rule: across and up against the copy's. */
@@ -4237,13 +4687,14 @@ static void place_things(struct rq_layout *l)
 		bool big = sc->top && s->props[kind].width >= TOP_BIG;
 		for (int z = 0; z < GRID; z++) {
 			for (int x = 0; x < GRID; x++) {
-				if (!is_floor(l, x, z) || taken[cell_at(x, z)] || marker_near(l, x, z))
+				if (!is_walk(l, x, z) || taken[cell_at(x, z)] || marker_near(l, x, z))
 					continue;
 				char walls[4];
 				int nw = 0;
 				for (int k = 0; k < 4; k++) {
 					char f = FACES[k];
-					if (!is_floor(l, x + (f == 'E') - (f == 'W'), z + (f == 'N') - (f == 'S')))
+					int ox = x + (f == 'E') - (f == 'W'), oz = z + (f == 'N') - (f == 'S');
+					if (!is_floor(l, ox, oz) && (!sc->drop_only || is_drop(l, ox, oz)))
 						walls[nw++] = f;
 				}
 				if ((sc->where == SCATTER_WALLS && !nw) || place_hash(x, z, salt) % 1000 >= (uint32_t)sc->share)
@@ -4276,6 +4727,9 @@ static void place_things(struct rq_layout *l)
 						a += TWO_PI / 2;
 					t->yaw = a + 0.25f * hash_tri(x, z, salt + 9);
 				}
+				/* on the floor of a skin with drops: not over a cliff */
+				if (!sc->top)
+					rim_pull(l, rc, x, z, &t->e, &t->n);
 				if (sc->space > 0) {
 					/* a spaced one (the Snow's trees) its space from every other */
 					if (!spaced_clear(&sp, t->e, t->n, sc->space)) {
@@ -4367,7 +4821,7 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 			for (uint32_t t = 0; t < m->nr_triangles; t++) {
 				const struct pol_triangle *tr = &m->triangles[t];
 				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, th->kind, p, m, mat, s->folder);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, th->kind, p, m, mat, s->folder, false);
 				if (pp->skip)
 					continue;
 				bool ok = true;
@@ -4435,7 +4889,7 @@ static void build_props(struct ctx *c, struct rq_layout *l, const struct pol *po
 			for (uint32_t t = 0; t < m->nr_triangles; t++) {
 				const struct pol_triangle *tr = &m->triangles[t];
 				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat, s->folder);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, pl->kind, p, m, mat, s->folder, false);
 				if (pp->skip)
 					continue;
 				uint32_t at[3];
@@ -4524,7 +4978,7 @@ static void build_stairs(struct ctx *c, struct rq_layout *l, const struct pol *p
 		for (uint32_t t = 0; t < m->nr_triangles; t++) {
 			const struct pol_triangle *tr = &m->triangles[t];
 			const struct pol_material *mat = triangle_material(pol, m, tr);
-			struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->stairs_folder);
+			struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->stairs_folder, false);
 			if (pp->skip)
 				continue;
 			bool ok = true;
@@ -4575,6 +5029,165 @@ static void build_stairs(struct ctx *c, struct rq_layout *l, const struct pol *p
  * a corner, on its top's place), its UVs from their places, its alpha 1 where a floor cell touches
  * the corner and 0 beyond, with the stock mesh's material, flags and colour; or the stock mesh copied
  * where it stands. A note when the model lacks it. */
+/* The skirt under a skin's drops (ROOM_DROP, the Mountain's mist): on each floor cell's side toward a
+ * solid cell that drops away, from its cliff's bottom (its corners' tier 2) down to rm->y and
+ * DROP_SKIRT_OUT m further out along each corner's way, opaque at the top and clear at the bottom, the
+ * skin's square rm->u[0], rm->v[0] across each side from its top to its bottom (as the game's), under
+ * the floor's light map. */
+#define DROP_SKIRT_OUT 1.5f
+
+static void build_drop_skirt(struct rq_layout *l, const struct room_mesh *rm, struct prop_prim *pp,
+                             const struct rough_corner *rc)
+{
+	const struct skin *s = l->skin;
+	struct rect sq = tile_rect(s, (int)rm->u[0], (int)rm->v[0]);
+	float none[2] = { 0, 0 };
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			if (!is_floor(l, x, z))
+				continue;
+			for (int q = 0; q < 4; q++) {
+				char f = FACES[q];
+				int ox = x + (f == 'E') - (f == 'W'), oz = z + (f == 'N') - (f == 'S');
+				if (is_floor(l, ox, oz) || !is_drop(l, ox, oz))
+					continue;
+				int ends[2][2];
+				float ne = 0, nn = 0;   /* out of the floor */
+				switch (f) {
+				case 'N': ends[0][0] = x; ends[0][1] = z + 1; ends[1][0] = x + 1; ends[1][1] = z + 1; nn = 1; break;
+				case 'S': ends[0][0] = x + 1; ends[0][1] = z; ends[1][0] = x; ends[1][1] = z; nn = -1; break;
+				case 'E': ends[0][0] = x + 1; ends[0][1] = z + 1; ends[1][0] = x + 1; ends[1][1] = z; ne = 1; break;
+				default: ends[0][0] = x; ends[0][1] = z; ends[1][0] = x; ends[1][1] = z + 1; ne = -1; break;
+				}
+				uint32_t pt[2][2];   /* [end][top, bottom] */
+				float pos[2][2][3];
+				for (int k = 0; k < 2; k++) {
+					int ci = ends[k][0] + CORNERS * ends[k][1];
+					const struct rough_corner *c = &rc[ci];
+					float we = c->e[2] - c->e[0], wn = c->n[2] - c->n[0], wl = sqrtf(we * we + wn * wn);
+					if (wl < 1e-4f) {
+						we = ne;
+						wn = nn;
+						wl = 1;
+					}
+					float p[2][3] = {
+						{ c->e[2], c->top_y, -c->n[2] },
+						{ c->e[2] + DROP_SKIRT_OUT * we / wl, rm->y, -(c->n[2] + DROP_SKIRT_OUT * wn / wl) },
+					};
+					for (int b = 0; b < 2; b++) {
+						memcpy(pos[k][b], p[b], sizeof p[b]);
+						float luv[2] = { none[0], none[1] }, col[4] = { 1, 1, 1, b ? 0.0f : 1.0f };
+						float nrm[3] = { we / wl, 0, -wn / wl };
+						float uv[2] = { sq.u0 + (k ? sq.w : 0), sq.v0 + (b ? sq.h : 0) };
+						if (pp->luv)
+							project(&l->light, p[b], luv);
+						pt[k][b] = geo_point(&pp->g, p[b], nrm, uv, luv, col);
+					}
+				}
+				/* wound to face out of the floor */
+				float e1[3], e2[3];
+				for (int k = 0; k < 3; k++) {
+					e1[k] = pos[1][0][k] - pos[0][0][k];
+					e2[k] = pos[0][1][k] - pos[0][0][k];
+				}
+				float cr[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+				if (cr[0] * ne - cr[2] * nn >= 0) {
+					geo_tri(&pp->g, pt[0][0], pt[1][0], pt[1][1]);
+					geo_tri(&pp->g, pt[0][0], pt[1][1], pt[0][1]);
+				} else {
+					geo_tri(&pp->g, pt[0][0], pt[1][1], pt[1][0]);
+					geo_tri(&pp->g, pt[0][0], pt[0][1], pt[1][1]);
+				}
+			}
+		}
+	}
+}
+
+/* How far a point (m east, m north) is from the floor's outline into the floor: 0 on it or past it,
+ * up to 3 m (the cells round its cell). */
+static float floor_depth(const struct rq_layout *l, float e, float n)
+{
+	int px = (int)floorf(e / CELL), pz = (int)floorf(n / CELL);
+	float best = 3;
+	for (int z = pz - 1; z <= pz + 1; z++) {
+		for (int x = px - 1; x <= px + 1; x++) {
+			if (is_floor(l, x, z))
+				continue;
+			float de = fmaxf(fmaxf(CELL * x - e, e - CELL * x - CELL), 0);
+			float dn = fmaxf(fmaxf(CELL * z - n, n - CELL * z - CELL), 0);
+			best = fminf(best, sqrtf(de * de + dn * dn));
+		}
+	}
+	return best;
+}
+
+/* A sheet over the floor cells and the cells round them (rm's height and UVs, colour col) on points 2 m
+ * apart, each cell's corners (on the rough walls' tops at the floor's outline), its edges' middles and
+ * its middle, each one's alpha by how far its place on the grid is into the floor (rm->fade). The cells
+ * it covers. */
+static int sheet_faded(struct rq_layout *l, const struct room_mesh *rm, struct prop_prim *pp,
+                       const struct rough_corner *rc, const float col[4])
+{
+	static const float up[3] = { 0, 1, 0 };
+	/* the points at the half corners of the grid, (2 CORNERS - 1) a side, made once each */
+	const int side = 2 * CORNERS - 1;
+	int32_t *at = xmalloc((size_t)side * side * sizeof *at);
+	for (int i = 0; i < side * side; i++)
+		at[i] = -1;
+	int cells = 0;
+	for (int z = l->z0; z <= l->z1; z++) {
+		for (int x = l->x0; x <= l->x1; x++) {
+			bool under = false;
+			for (int dz = -1; dz <= 1; dz++) {
+				for (int dx = -1; dx <= 1; dx++)
+					under |= is_floor(l, x + dx, z + dz);
+			}
+			if (!under)
+				continue;
+			cells++;
+			/* the cell's corners where the sheet lies: SW, SE, NE, NW */
+			float ce[4], cn[4];
+			static const int cx[4] = { 0, 1, 1, 0 }, cz[4] = { 0, 0, 1, 1 };
+			for (int v = 0; v < 4; v++) {
+				int ci = (x + cx[v]) + CORNERS * (z + cz[v]);
+				ce[v] = rc ? rc[ci].e[2] : CELL * (x + cx[v]);
+				cn[v] = rc ? rc[ci].n[2] : CELL * (z + cz[v]);
+			}
+			uint32_t q[3][3];
+			for (int j = 0; j < 3; j++) {
+				for (int i = 0; i < 3; i++) {
+					int hi = 2 * x + i, hj = 2 * z + j;
+					int32_t *slot = &at[hi + side * hj];
+					if (*slot < 0) {
+						/* bilinear over the cell's four corners */
+						float s = 0.5f * i, t = 0.5f * j;
+						float e = (1 - s) * (1 - t) * ce[0] + s * (1 - t) * ce[1] + s * t * ce[2] + (1 - s) * t * ce[3];
+						float n = (1 - s) * (1 - t) * cn[0] + s * (1 - t) * cn[1] + s * t * cn[2] + (1 - s) * t * cn[3];
+						float pos[3] = { e, rm->y, -n };
+						float uv[2] = { rm->u[0] * e + rm->u[1] * n + rm->u[2], rm->v[0] * e + rm->v[1] * n + rm->v[2] };
+						float luv[2] = { 0, 0 };
+						if (pp->luv)
+							project(&l->light, pos, luv);
+						float c4[4] = { col[0], col[1], col[2], 0 };
+						float d = floor_depth(l, CELL * x + 0.5f * CELL * s, CELL * z + 0.5f * CELL * t);
+						c4[3] = clampf((d - FADE_INSET) / rm->fade, 0, 1);
+						*slot = (int32_t)geo_point(&pp->g, pos, up, uv, luv, c4);
+					}
+					q[j][i] = (uint32_t)*slot;
+				}
+			}
+			for (int j = 0; j < 2; j++) {
+				for (int i = 0; i < 2; i++) {
+					geo_tri(&pp->g, q[j][i], q[j][i + 1], q[j + 1][i + 1]);
+					geo_tri(&pp->g, q[j][i], q[j + 1][i + 1], q[j + 1][i]);
+				}
+			}
+		}
+	}
+	free(at);
+	return cells;
+}
+
 static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct pol *pol, struct prop_prim **prims,
                               int *nprims)
 {
@@ -4606,7 +5219,7 @@ static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct p
 			for (uint32_t t = 0; t < m->nr_triangles; t++) {
 				const struct pol_triangle *tr = &m->triangles[t];
 				const struct pol_material *mat = triangle_material(pol, m, tr);
-				struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->folder);
+				struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, mat, s->folder, false);
 				if (pp->skip)
 					continue;
 				bool ok = true;
@@ -4641,13 +5254,18 @@ static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct p
 			continue;
 		}
 		struct prop_prim *pp = prim_for(c, l, prims, nprims, kind, 0, m, triangle_material(pol, m, &m->triangles[0]),
-		                                s->folder);
+		                                s->folder, rm->how == ROOM_DROP);
 		if (pp->skip)
 			continue;
 		pp->col = pp->alphas = true;
 		if (s->rough && !rc) {
 			rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
 			rough_corners(l, rc);
+		}
+		if (rm->how == ROOM_DROP) {
+			if (rc)
+				build_drop_skirt(l, rm, pp, rc);
+			continue;
 		}
 		if (!at)
 			at = xmalloc(CORNERS * CORNERS * sizeof *at);
@@ -4656,9 +5274,14 @@ static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct p
 		float col[4] = { 1, 1, 1, 1 };
 		for (int q = 0; q < 3 && m->nr_colors; q++)
 			col[q] = srgb_decode(m->colors[0][q]);
+		if (rm->fade > 0) {
+			l->water_cells = sheet_faded(l, rm, pp, rc, col);
+			continue;
+		}
 		int cells = 0;
-		for (int z = 0; z < GRID; z++) {
-			for (int x = 0; x < GRID; x++) {
+		/* within the room's square (a stream reaches its edge) */
+		for (int z = l->z0; z <= l->z1; z++) {
+			for (int x = l->x0; x <= l->x1; x++) {
 				bool under = false;
 				for (int dz = -1; dz <= 1; dz++) {
 					for (int dx = -1; dx <= 1; dx++)
@@ -4674,8 +5297,13 @@ static void build_room_meshes(struct ctx *c, struct rq_layout *l, const struct p
 						float e = rc ? rc[ci].e[2] : CELL * (x + cx[v]), n = rc ? rc[ci].n[2] : CELL * (z + cz[v]);
 						float pos[3] = { e, rm->y, -n };
 						float uv[2] = { rm->u[0] * e + rm->u[1] * n + rm->u[2], rm->v[0] * e + rm->v[1] * n + rm->v[2] };
+						/* the floor's light under it, where the stock mesh takes the light map (the
+						 * Waterside's) */
+						float luv[2] = { none[0], none[1] };
+						if (pp->luv)
+							project(&l->light, pos, luv);
 						col[3] = corner_on_floor(l, x + cx[v], z + cz[v]) ? 1.0f : 0.0f;
-						at[ci] = (int32_t)geo_point(&pp->g, pos, up, uv, none, col);
+						at[ci] = (int32_t)geo_point(&pp->g, pos, up, uv, luv, col);
 					}
 					q[v] = (uint32_t)at[ci];
 				}
@@ -5042,7 +5670,9 @@ static void write_glb(struct rq_layout *l, const struct geo *g, const float *wpo
 		flag_words(words, sizeof words, p->mat_flags, false);
 		if (words[0])
 			cJSON_AddStringToObject(ex, "rq_flags", words);
-		if (p->light_image >= 0) {
+		if (p->light_image == LIGHT_OWN) {
+			cJSON_AddStringToObject(ex, "rq_light_map", LIGHT_IMAGE);
+		} else if (p->light_image >= 0) {
 			char *u = image_name(l, p->light_image);
 			cJSON_AddStringToObject(ex, "rq_light_map", u);
 			free(u);
@@ -5129,6 +5759,10 @@ struct light_arg {
 	bool rough;
 	uint8_t foot[3];
 	float foot_core, foot_reach;
+	/* the solid cells that drop away (a skin with drops), whose cliff's edge darkens the floor by
+	 * drop_dark of a wall's foot */
+	uint8_t drop[GRID * GRID];
+	float drop_dark;
 	float *feet;             /* after the shades, in the same block */
 	int ntorches, nshades;
 	struct shade *shades;    /* after the torches, in the same block */
@@ -5188,6 +5822,7 @@ static float foot_shade(const struct light_arg *a, float d)
  * length squared, its way (a unit run). */
 struct foot_seg {
 	float pe, pn, se, sn, inv_ll, we, wn;
+	float w;                 /* how dark it makes the floor: 1 a wall's foot, less a drop's edge */
 };
 
 /* A rough skin's floor for the light map, made once a picture: each floor cell's quad on the feet and
@@ -5226,6 +5861,9 @@ static void foot_map_make(const struct light_arg *a, struct foot_map *fm)
 				continue;
 			const float *p = fm->quad[i][side[k][0]], *r = fm->quad[i][side[k][1]];
 			struct foot_seg *s = &fm->segs[m++];
+			int ni = (x + ox[k]) + GRID * (z + oz[k]);
+			bool off = x + ox[k] < 0 || x + ox[k] >= GRID || z + oz[k] < 0 || z + oz[k] >= GRID;
+			s->w = (off ? a->drop_dark > 0 : a->drop[ni]) ? a->drop_dark : 1;
 			s->pe = p[0];
 			s->pn = p[1];
 			s->se = r[0] - p[0];
@@ -5299,15 +5937,19 @@ static bool foot_dark(const struct light_arg *a, const struct foot_map *fm, floa
 		}
 	}
 	if (!in) {
-		/* off the floor: under a wall's foot (a pixel the floor's edge filters from) as the foot */
-		*dark = 1;
+		/* off the floor: under a wall's foot (a pixel the floor's edge filters from) as the foot, past a
+		 * drop's edge as dark as the edge makes the floor */
+		*dark = s1 ? s1->w : 1;
 		return s1 && d1 < FOOT_EDGE_M * FOOT_EDGE_M;
 	}
+	const struct foot_seg *s2 = NULL;
 	for (int i = 0; s1 && i < m; i++) {
-		if (dist[i] < d2 && fabsf(seg[i]->we * s1->we + seg[i]->wn * s1->wn) < 0.7f)
+		if (dist[i] < d2 && fabsf(seg[i]->we * s1->we + seg[i]->wn * s1->wn) < 0.7f) {
 			d2 = dist[i];
+			s2 = seg[i];
+		}
 	}
-	float o1 = s1 ? foot_shade(a, sqrtf(d1)) : 0, o2 = d2 < 1e29f ? foot_shade(a, sqrtf(d2)) : 0;
+	float o1 = s1 ? s1->w * foot_shade(a, sqrtf(d1)) : 0, o2 = s2 ? s2->w * foot_shade(a, sqrtf(d2)) : 0;
 	*dark = o1 + a->corner * o2 * (1 - o1);
 	return true;
 }
@@ -5601,6 +6243,8 @@ bool rq_layout_attach(const struct rq_layout *l, struct rq_glb *glb)
 		}
 		free(rc);
 		memcpy(la->foot, l->skin->light_foot, 3);
+		memcpy(la->drop, l->drop, sizeof la->drop);
+		la->drop_dark = l->skin->drop ? l->skin->drop_dark : 0;
 		la->foot_core = l->skin->foot_core;
 		la->foot_reach = l->skin->foot_reach > 0 ? l->skin->foot_reach : 1.3f;
 	}
@@ -5667,6 +6311,70 @@ static int prim_cmp(const void *pa, const void *pb)
 	if (a->kind != b->kind)
 		return a->kind - b->kind;
 	return a->part - b->part;
+}
+
+/* A skin with a stream (the Waterside's): from each exit (the call's, else the layout's) on through
+ * the solid cells it faces to the room's square's edge, one cell wide, the floor's default (the game's
+ * waterside rooms carry their stream so out of the room), drawn and lit as floor, never walked. */
+static void make_stream(struct rq_layout *l)
+{
+	if (!l->skin->stream)
+		return;
+	static const int dx[4] = { 0, 0, 1, -1 }, dz[4] = { 1, -1, 0, 0 };   /* the markers' N, S, E, W */
+	for (int k = 0; k < 4; k++) {
+		const struct rq_glb_marks *m = l->call && l->call->has_exit[k] ? l->call : &l->marks;
+		if (!m->has_exit[k] || !is_floor(l, m->exits[k].x, m->exits[k].z))
+			continue;
+		int x = m->exits[k].x + dx[k], z = m->exits[k].z + dz[k];
+		while (x >= l->x0 && x <= l->x1 && z >= l->z0 && z <= l->z1 && !is_floor(l, x, z)) {
+			int i = cell_at(x, z);
+			l->cells[i] = '.';
+			l->stream[i] = (uint8_t)(1 + k);
+			l->piece[i] = -1;
+			l->stream_cells++;
+			x += dx[k];
+			z += dz[k];
+		}
+	}
+}
+
+/* A skin with drops (the Mountain's): the solid cells whose region (side by side) reaches the room's
+ * square's edge drop away, the rest (enclosed by floor) rise as rock. */
+static void find_drops(struct rq_layout *l)
+{
+	if (!l->skin->drop)
+		return;
+	int *queue = xmalloc(GRID * GRID * sizeof *queue);
+	int qh = 0, qt = 0;
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			int i = cell_at(x, z);
+			bool edge = x <= l->x0 || x >= l->x1 || z <= l->z0 || z >= l->z1;
+			if (edge && l->cells[i] == SOLID) {
+				l->drop[i] = 1;
+				queue[qt++] = i;
+			}
+		}
+	}
+	while (qh < qt) {
+		int i = queue[qh++], x = i % GRID, z = i / GRID;
+		static const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+		for (int k = 0; k < 4; k++) {
+			int x2 = x + dx[k], z2 = z + dz[k];
+			if (x2 < 0 || x2 >= GRID || z2 < 0 || z2 >= GRID)
+				continue;
+			int j = cell_at(x2, z2);
+			if (l->cells[j] == SOLID && !l->drop[j]) {
+				l->drop[j] = 1;
+				queue[qt++] = j;
+			}
+		}
+	}
+	free(queue);
+	for (int z = l->z0; z <= l->z1; z++) {
+		for (int x = l->x0; x <= l->x1; x++)
+			l->drop_cells += l->drop[cell_at(x, z)];
+	}
 }
 
 struct rq_layout *rq_layout_build(const void *json, size_t size, const char *name, const struct rq_layout_game *game,
@@ -5746,9 +6454,11 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	l->z1 = fz1 + MARGIN > SQUARE_HI ? (fz1 + MARGIN > GRID - 1 ? GRID - 1 : fz1 + MARGIN) : SQUARE_HI;
 
 	read_marks(&c, root, &l->marks);
+	make_stream(l);
 	read_props(&c, l, root);
 	if (c.nerrors)
 		goto fail;
+	find_drops(l);
 	place_quarters(l);
 
 	/* the light map over the square, centred, with its white border */
@@ -5830,7 +6540,7 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->kind = l->skin->kind;
 	info->folder = l->skin->folder;
 	info->picture = l->skin->picture;
-	info->floor = ncells;
+	info->floor = ncells;   /* the layout's, before the stream */
 	info->walls = counts.walls;
 	info->top = counts.top;
 	info->skirt = counts.skirt;
@@ -5864,6 +6574,9 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->on_top = l->on_top;
 	info->water = l->water_cells;
 	info->sky = l->sky;
+	info->drops = l->drop_cells;
+	info->cliffs = counts.drops;
+	info->stream = l->stream_cells;
 	info->pictures = 2 + l->nimages;
 	prims_free(prims, nprims);
 	geo_free(&g);
@@ -5970,7 +6683,7 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 	}
 	/* the floor the start reaches, over cells side by side whose floors meet (no ledge between) */
 	uint8_t *reached = xcalloc(GRID * GRID, 1);
-	bool start_on = m->has_start && is_floor(l, m->start.x, m->start.z);
+	bool start_on = m->has_start && is_walk(l, m->start.x, m->start.z);
 	if (start_on) {
 		int *queue = xmalloc(GRID * GRID * sizeof *queue);
 		int qh = 0, qt = 0;
@@ -6001,7 +6714,7 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 		if (!in)
 			problem(&c, true, k->arrival ? "exits whose arrival is off the grid" : "markers off the grid", "%s is outside "
 			        "the grid's %d by %d cells", what, GRID, GRID);
-		else if (!is_floor(l, k->x, k->z))
+		else if (!is_walk(l, k->x, k->z))
 			problem(&c, true, k->arrival ? "exits whose arrival is solid" : "markers on solid cells", "%s is on a solid "
 			        "cell: %s", what, k->arrival ? "the cell beside an exit toward the room must be floor"
 			                                     : "put it on a floor cell");
@@ -6021,7 +6734,7 @@ int rq_layout_check_marks(const struct rq_layout *l, const struct rq_glb_marks *
 	if (start_on) {
 		int ncells = 0, unreached = 0, first = -1;
 		for (int i = 0; i < GRID * GRID; i++) {
-			if (l->cells[i] == SOLID)
+			if (l->cells[i] == SOLID || l->stream[i])
 				continue;
 			ncells++;
 			if (!reached[i] && !unreached++)

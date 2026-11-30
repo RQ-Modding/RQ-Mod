@@ -450,7 +450,7 @@ static const struct rq_layout_game LAYOUT_GAME = {
 };
 
 /* layout_skins() -> the skins a layout takes (rq.dungeon.skins): each { name, tileset, folder,
- * picture, model, installed, rough, water, sky, floors = { { name, pattern } }, props = { { name, type
+ * picture, model, installed, rough, water, sky, drop, stream, floors = { { name, pattern } }, props = { { name, type
  * ("mesh", "standing" or "tile"), scattered, width, faces, light, top } } }, installed whether the player's
  * ReignData.red has the skin's picture and, when some of its props are meshes, its stock room's
  * model. */
@@ -491,6 +491,10 @@ static int l_layout_skins(lua_State *L)
 		lua_setfield(L, -2, "water");
 		lua_pushboolean(L, s.sky);
 		lua_setfield(L, -2, "sky");
+		lua_pushboolean(L, s.drop);
+		lua_setfield(L, -2, "drop");
+		lua_pushboolean(L, s.stream);
+		lua_setfield(L, -2, "stream");
 		lua_createtable(L, s.nfloors, 0);
 		for (k = 0; k < s.nfloors; k++) {
 			struct rq_layout_tile_info t;
@@ -555,7 +559,7 @@ static int l_model_layout_stage(lua_State *L)
 	const uint8_t *built;
 	uint8_t *data;
 	size_t size = 0, built_size = 0;
-	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[160];
+	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[256];
 	int notes, r, more = 0;
 	uint64_t t0 = SDL_GetPerformanceCounter(), t_read, t_built;
 
@@ -614,11 +618,16 @@ static int l_model_layout_stage(lua_State *L)
 		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
 		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
 	else if (li.rough) {
-		char top[48] = "";
+		char top[48] = "", drops[96] = "", stream[48] = "";
 		if (li.on_top)
 			snprintf(top, sizeof top, ", %d on the top", li.on_top);
-		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s%s", li.scattered,
-		         li.standing, top, li.water ? ", water over the room" : "", li.sky ? ", the sky round it" : "");
+		if (li.cliffs)
+			snprintf(drops, sizeof drops, ", %d cells dropping away (%d cliffs)", li.drops, li.cliffs);
+		if (li.stream)
+			snprintf(stream, sizeof stream, ", a stream of %d cells past the exits", li.stream);
+		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s%s%s%s", li.scattered,
+		         li.standing, top, drops, stream, li.water ? ", water over the room" : "",
+		         li.sky ? ", the sky round it" : "");
 	}
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "
 	       "cells, %d walls, a top of %d cells, %d props (%d wall tiles, %d meshes of %d triangles), %d torches, %d "
