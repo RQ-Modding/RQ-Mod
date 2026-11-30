@@ -84,7 +84,7 @@ Mods are Lua 5.4. A mod is a folder in `mods` with an `init.lua` and a `mod.json
 - Version history of the API: [CHANGELOG.md](CHANGELOG.md).
 - Guides and the API reference: [rq-modding.github.io/rq-modding-docs](https://rq-modding.github.io/rq-modding-docs/). The release has the reference offline too, in `xsystem4\api.html`.
 - A template to start a mod from, with a workflow that publishes its release zip: [rq-mod-template](https://github.com/RQ-Modding/rq-mod-template).
-- Programs in the release's `xsystem4` folder: [RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) (`rq-scene-editor.exe`) writes a mod's scenes as files, without Lua, and plays them in the running game; [Rance Browser](https://github.com/RQ-Modding/rance-browser) (`rance-browser.exe`) shows the game's pictures, Flash animations, 3D models, music and sounds, each with the Lua line that replaces or plays it, saves a 3D model as a glTF file for Blender, and tries a mod's picture or colours on a model's texture; `rqmod-aff.exe` makes a mod's Flash animation from PNG frames and WAV sounds and checks it by the game's rules ([Animations](https://rq-modding.github.io/rq-modding-docs/guide/animations)).
+- Programs in the release's `xsystem4` folder: [RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) (`rq-scene-editor.exe`) writes a mod's scenes as files, without Lua, and plays them in the running game; [RQ Map Editor](https://github.com/RQ-Modding/rq-map-editor) (`rq-map-editor.exe`) draws a mod's rooms of cells for `rq.dungeon.room` (the floor, its tiles and heights, the props, the markers, a natural skin's walls by hand), checks each change with RQ MOD's own builder and shows the room in 3D beside the grid; [Rance Browser](https://github.com/RQ-Modding/rance-browser) (`rance-browser.exe`) shows the game's pictures, Flash animations, 3D models, music and sounds, each with the Lua line that replaces or plays it, saves a 3D model as a glTF file for Blender, and tries a mod's picture or colours on a model's texture; `rqmod-aff.exe` makes a mod's Flash animation from PNG frames and WAV sounds and checks it by the game's rules ([Animations](https://rq-modding.github.io/rq-modding-docs/guide/animations)).
 
 ## Community
 
@@ -107,7 +107,7 @@ meson setup build --buildtype=release
 ninja -C build
 ```
 
-This gives `build/src/xsystem4.exe`, `build/tools/rqmod-ctl/rqmod-ctl.exe` and `build/tools/rqmod-aff/rqmod-aff.exe`, and from the submodules `build/subprojects/rance-browser/rance-browser.exe` and `build/subprojects/rq-scene-editor/rq-scene-editor.exe`. To run it, copy into the game's `xsystem4` folder: `xsystem4.exe`, `glew32.dll` (from `/ucrt64/bin`), and the `fonts` and `shaders` folders. Then copy the contents of `dist/` into the game folder.
+This gives `build/src/xsystem4.exe`, `build/tools/rqmod-ctl/rqmod-ctl.exe` and `build/tools/rqmod-aff/rqmod-aff.exe`, and from the submodules `build/subprojects/rance-browser/rance-browser.exe`, `build/subprojects/rq-scene-editor/rq-scene-editor.exe` and `build/subprojects/rq-map-editor/rq-map-editor.exe`. To run it, copy into the game's `xsystem4` folder: `xsystem4.exe`, `glew32.dll` (from `/ucrt64/bin`), and the `fonts` and `shaders` folders. Then copy the contents of `dist/` into the game folder.
 
 meson takes [cglm](https://github.com/recp/cglm) from GitHub at the first setup (`subprojects/cglm.wrap`) and builds it into the exe, and into Rance Browser's, whose 3D tab draws with a copy of the engine's 3D renderer.
 
@@ -126,7 +126,7 @@ Rance Quest plays no movie, so the release has no FFmpeg: meson builds xsystem4'
 | `tools/rqmod-aff/` | `rqmod-aff`: builds an `.aff` animation from PNG frames and WAV sounds, checks a Flash file by the engine's rules, unpacks the game's |
 | `res/` | Icon and Windows resources |
 | `third_party/lua/` | Lua 5.4.7 |
-| `subprojects/` | libsys4, Rance Browser and RQ Scene Editor, as git submodules (the two programs have their own repositories) |
+| `subprojects/` | libsys4, Rance Browser, RQ Scene Editor and RQ Map Editor, as git submodules (the three programs have their own repositories) |
 | everything else | The xsystem4 engine |
 
 ## License

@@ -559,7 +559,7 @@ static int l_model_layout_stage(lua_State *L)
 	const uint8_t *built;
 	uint8_t *data;
 	size_t size = 0, built_size = 0;
-	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[256];
+	char ms[32], disk[32], build_ms[32], path[RQ_PATH_MAX], heights[320];
 	int notes, r, more = 0;
 	uint64_t t0 = SDL_GetPerformanceCounter(), t_read, t_built;
 
@@ -618,15 +618,18 @@ static int l_model_layout_stage(lua_State *L)
 		snprintf(heights, sizeof heights, "; heights: %d cells raised (up to %g m), %d ramp cells, %d stairs, %d "
 		         "ledges, %d steps in the top", li.raised, li.highest, li.ramps, li.stairs, li.ledges, li.steps);
 	else if (li.rough) {
-		char top[48] = "", drops[96] = "", stream[48] = "";
+		char top[48] = "", drops[96] = "", stream[48] = "", walls[96] = "";
+		if (li.variation != 1 || li.seed || li.corners)
+			snprintf(walls, sizeof walls, " (rough %g, seed %d, %d corner%s placed by hand)", (double)li.variation,
+			         li.seed, li.corners, li.corners == 1 ? "" : "s");
 		if (li.on_top)
 			snprintf(top, sizeof top, ", %d on the top", li.on_top);
 		if (li.cliffs)
 			snprintf(drops, sizeof drops, ", %d cells dropping away (%d cliffs)", li.drops, li.cliffs);
 		if (li.stream)
 			snprintf(stream, sizeof stream, ", a stream of %d cells past the exits", li.stream);
-		snprintf(heights, sizeof heights, "; rough walls, %d props scattered, %d standing%s%s%s%s%s", li.scattered,
-		         li.standing, top, drops, stream, li.water ? ", water over the room" : "",
+		snprintf(heights, sizeof heights, "; rough walls%s, %d props scattered, %d standing%s%s%s%s%s", walls,
+		         li.scattered, li.standing, top, drops, stream, li.water ? ", water over the room" : "",
 		         li.sky ? ", the sky round it" : "");
 	}
 	rq_log("model: %s: %s built in %s ms (%s of them reading the file, %s building the room): the %s skin, %d floor "

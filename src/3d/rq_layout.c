@@ -133,6 +133,8 @@
 #include "rq_layout.h"
 
 #define GRID RQ_GLB_ROOM_CELLS
+/* The grid's corners on each axis: corner x,z is cell x,z's south-west corner. */
+#define CORNERS (GRID + 1)
 #define CELL 4.0f
 #define TWO_PI 6.28318531f
 /* The game's rooms' square, which the top and the skirt cover at least, and the cells of top they
@@ -147,6 +149,9 @@
 #define LIGHT_BORDER 2
 /* Problems of one kind written out; the rest are counted. */
 #define MAX_PER_KIND 3
+/* A layout's "rough" at most (twice the game's variation) and its "seed" at most. */
+#define ROUGH_MOST 2.0f
+#define SEED_MOST 999999
 
 /* ---- the skins ---- */
 
@@ -1074,9 +1079,25 @@ struct stairs {
 #define OPEN_S 4
 #define OPEN_W 8
 
+/* A corner of a natural skin's rough walls the layout places by hand ("corners"): its grid corner, its
+ * three points' places (m into the rock and along the wall from the corner), its place in the list. */
+struct pin {
+	int x, z;
+	float into[3], along[3];
+	int index;
+};
+
 struct rq_layout {
 	const struct skin *skin;
 	const struct rq_layout_game *game;
+	/* a natural skin's rough walls: how much they vary (the layout's "rough", 1 the game's), the draw's
+	 * seed mixed into every hash (the layout's "seed", 0 none), the corners the layout places by hand
+	 * and each grid corner's place among them (-1 none) */
+	float rough;
+	uint32_t seed, seed_mix;
+	struct pin *pins;
+	int npins;
+	int16_t pin_at[CORNERS * CORNERS];
 	uint8_t cells[GRID * GRID];   /* x + GRID * z */
 	int8_t tile_of[128];          /* a cell's character -> its floor tile's place in the skin's list */
 	struct square face_tile[GRID * GRID * 4];   /* a prop's wall square on a face, col -1 when none */
@@ -1383,8 +1404,8 @@ static void read_marks(struct ctx *c, const cJSON *root, struct rq_glb_marks *m)
 	m->nwide = read_cells(c, cJSON_GetObjectItemCaseSensitive(root, "wide"), "wide", &m->wide);
 }
 
-static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "levels", "tiles", "props", "scatter", "start",
-                                    "exits", "spots", "wide" };
+static const char *const KEYS[] = { "$schema", "skin", "at", "cells", "levels", "tiles", "props", "scatter", "rough",
+                                    "seed", "corners", "start", "exits", "spots", "wide" };
 
 /* ---- the heights ---- */
 
@@ -1831,7 +1852,8 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 			known |= !strcmp(k->string, KEYS[i]);
 		if (!known)
 			problem(c, true, "keys a layout does not have", "the layout has a key \"%.40s\" RQ MOD does not know (a "
-			        "layout's keys: skin, cells, at, levels, tiles, props, scatter, start, exits, spots, wide)", k->string);
+			        "layout's keys: skin, cells, at, levels, tiles, props, scatter, rough, seed, corners, start, exits, spots, "
+			        "wide)", k->string);
 		for (const cJSON *p = root->child; p != k; p = p->next) {
 			if (!strcmp(p->string, k->string)) {
 				problem(c, true, "keys given twice", "the key \"%.40s\" is given twice", k->string);
@@ -2009,6 +2031,35 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 	if (jsc && l->scatter && !l->skin->nscatters)
 		problem(c, false, "scatter on a skin that scatters nothing", "scatter: the %s skin scatters nothing over its floor",
 		        l->skin->name);
+
+	/* the rough walls' variation and the draw's seed */
+	l->rough = 1;
+	const cJSON *jr = cJSON_GetObjectItemCaseSensitive(root, "rough");
+	if (jr && !l->skin->rough) {
+		problem(c, true, "rough on straight walls", "rough: the %s skin's walls are straight on the cells' sides; rough "
+		        "is how much a natural skin's rough walls vary", l->skin->name);
+		return false;
+	}
+	if (jr && (!cJSON_IsNumber(jr) || !(jr->valuedouble >= 0 && jr->valuedouble <= ROUGH_MOST))) {
+		problem(c, true, "rough of another shape", "rough must be a number from 0 (the walls straight on the cells' "
+		        "sides) to %g (twice the game's variation): 1, the game's, without it", (double)ROUGH_MOST);
+		return false;
+	}
+	if (jr)
+		l->rough = (float)jr->valuedouble;
+	const cJSON *jseed = cJSON_GetObjectItemCaseSensitive(root, "seed");
+	if (jseed && (!cJSON_IsNumber(jseed) || !(jseed->valuedouble >= 0 && jseed->valuedouble <= SEED_MOST) ||
+	              jseed->valuedouble != floor(jseed->valuedouble))) {
+		problem(c, true, "seed of another shape", "seed must be a whole number from 0 to %d: another draw of the "
+		        "layout's rough walls, its scattered props and the patches on its floor and its top (0, the "
+		        "builder's own, without it)", SEED_MOST);
+		return false;
+	}
+	if (jseed) {
+		l->seed = (uint32_t)jseed->valuedouble;
+		/* an odd multiplier: each seed its own mix, 0 none */
+		l->seed_mix = l->seed * 0x9e3779b1u;
+	}
 	return resolve_levels(c, l);
 }
 
@@ -2463,10 +2514,12 @@ static struct rect large_rect(const struct skin *s, int col, int row, int q)
 	return r;
 }
 
-/* A hash of a place and a salt: the same layout always gives the same room. */
-static uint32_t place_hash(int x, int z, uint32_t salt)
+/* A hash of a place and a salt: the same layout always gives the same room, and its "seed" another
+ * (0 none, so a layout without it gives the room it gave before the key). */
+static uint32_t place_hash(const struct rq_layout *l, int x, int z, uint32_t salt)
 {
 	uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u ^ salt * 83492791u;
+	h ^= l->seed_mix;
 	h ^= h >> 13;
 	h *= 0x5bd1e995u;
 	h ^= h >> 15;
@@ -2476,14 +2529,14 @@ static uint32_t place_hash(int x, int z, uint32_t salt)
 }
 
 /* From the hash: a number from 0 to 1 (below 1), from -1 to 1 most often near 0 (a triangle's). */
-static float hash_unit(int x, int z, uint32_t salt)
+static float hash_unit(const struct rq_layout *l, int x, int z, uint32_t salt)
 {
-	return (float)(place_hash(x, z, salt) >> 8) / 16777216.0f;
+	return (float)(place_hash(l, x, z, salt) >> 8) / 16777216.0f;
 }
 
-static float hash_tri(int x, int z, uint32_t salt)
+static float hash_tri(const struct rq_layout *l, int x, int z, uint32_t salt)
 {
-	return hash_unit(x, z, salt) + hash_unit(x, z, salt + 7919) - 1;
+	return hash_unit(l, x, z, salt) + hash_unit(l, x, z, salt + 7919) - 1;
 }
 
 /* The large pictures of the mixes that have them: from the south-west, each block of 2 by 2 cells of
@@ -2502,7 +2555,7 @@ static void place_quarters(struct rq_layout *l)
 				int i = cell_at(x + dx[q], z + dz[q]);
 				free = l->cells[i] == me && l->quarter[i] < 0;
 			}
-			if (!free || place_hash(x, z, 1) % 1000 >= (uint32_t)l->skin->floors[l->tile_of[me]].share)
+			if (!free || place_hash(l, x, z, 1) % 1000 >= (uint32_t)l->skin->floors[l->tile_of[me]].share)
 				continue;
 			for (int q = 0; q < 4; q++)
 				l->quarter[cell_at(x + dx[q], z + dz[q])] = (int8_t)q;
@@ -2517,7 +2570,7 @@ static void place_quarters(struct rq_layout *l)
 			bool free = true;
 			for (int q = 0; q < 4 && free; q++)
 				free = !is_floor(l, x + dx[q], z + dz[q]) && l->top_quarter[cell_at(x + dx[q], z + dz[q])] < 0;
-			if (!free || place_hash(x, z, 2) % 1000 >= (uint32_t)l->skin->top_patches)
+			if (!free || place_hash(l, x, z, 2) % 1000 >= (uint32_t)l->skin->top_patches)
 				continue;
 			for (int q = 0; q < 4; q++)
 				l->top_quarter[cell_at(x + dx[q], z + dz[q])] = (int8_t)q;
@@ -2927,9 +2980,12 @@ struct rough_corner {
 	float mid_y, top_y;
 	bool drop;
 	float we, wn, ie, in;
+	/* on the outline: its kind (1 a straight wall's, 2 the floor's outer corner, 3 its inner corner; 0
+	 * not on it), the rock (or the open) two cells deep behind it, placed by the layout's "corners" */
+	int8_t kind;
+	bool deep, pin;
 };
 
-#define CORNERS (GRID + 1)
 /* How far a rough wall's point goes from its corner on each axis at most (m). Into a strip of rock one
  * cell wide the tops of its two walls stay apart (REACH, CORNER_REACH); into rock two cells deep or
  * more a wall reaches as far as the game's (its straight walls' tops 0.52 to 2.96 m into the rock from
@@ -3013,85 +3069,158 @@ static bool rough_wall_ok(const struct rough_corner *a, const struct rough_corne
 	return true;
 }
 
-/* A corner's points drawn back toward the corner itself. */
-static void rough_draw_back(struct rough_corner *rc, int cx, int cz)
+/* A corner's points drawn back toward the corner itself; false for a corner the layout places, which
+ * stays. */
+static bool rough_draw_back(struct rough_corner *rc, int cx, int cz)
 {
 	struct rough_corner *c = &rc[cx + CORNERS * cz];
+	if (c->pin)
+		return false;
 	for (int t = 0; t < 3; t++) {
 		c->e[t] = CELL * cx + (c->e[t] - CELL * cx) * ROUGH_DRAW_BACK;
 		c->n[t] = CELL * cz + (c->n[t] - CELL * cz) * ROUGH_DRAW_BACK;
 	}
+	return true;
 }
 
+static void rough_folds_tell(struct ctx *c, const struct rq_layout *l, uint8_t *told, int x, int z, const int *cxs,
+                             const int *czs, int n, const char *what);
+
 /* The drawn corners checked as the room uses them: each floor cell on its feet, each top cell of the
- * room's square on its tops, each wall's middle points in order along it; a cell or a wall whose
- * points would fold (a wall drawn deep into a corner's way, two moved far along toward each other) has
- * its corners' points drawn back together until none does. A cell on its corners themselves is a
- * square, so it ends; in the game's stock rooms' cells it draws back a few corners a room. */
-static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
+ * room's square on its tops, each wall's middle points in order along it, and at each of its two
+ * corners no point nearer the floor than the one under it. Without c, a pass that mends: a cell or a
+ * wall whose points would fold (a wall drawn deep into a corner's way, two moved far along toward each
+ * other) has its corners' points drawn back together, a tier under its step stepped into the rock, a
+ * corner the layout places left as it is; true when it changed one. With c, it changes nothing and
+ * tells each failure at a corner the layout places (told: one a corner). */
+static bool rough_pass(const struct rq_layout *l, struct rough_corner *rc, struct ctx *c, uint8_t *told)
 {
 	static const int qx[4] = { 0, 1, 1, 0 }, qz[4] = { 0, 0, 1, 1 };   /* SW, SE, NE, NW */
-	for (int round = 0; round < 40; round++) {
-		bool changed = false;
-		for (int z = 0; z < GRID; z++) {
-			for (int x = 0; x < GRID; x++) {
-				bool floor = is_floor(l, x, z);
-				if (!floor && (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1 || is_drop(l, x, z)))
-					continue;
-				int t = floor ? 0 : 2;
-				float pe[4], pn[4];
-				for (int k = 0; k < 4; k++) {
-					const struct rough_corner *c = &rc[(x + qx[k]) + CORNERS * (z + qz[k])];
-					pe[k] = c->e[t];
-					pn[k] = c->n[t];
-				}
-				if (!rough_quad_ok(pe, pn)) {
+	static const char *const SIDE[4] = { "south", "east", "north", "west" };
+	/* each tier at least this far past the one under it (none at "rough" 0: the walls stand straight) */
+	const float step = l->rough < 1 ? ROUGH_STEP_MIN * l->rough : ROUGH_STEP_MIN;
+	char what[160];
+	bool changed = false;
+	for (int z = 0; z < GRID; z++) {
+		for (int x = 0; x < GRID; x++) {
+			bool floor = is_floor(l, x, z);
+			if (!floor && (x < l->x0 || x > l->x1 || z < l->z0 || z > l->z1 || is_drop(l, x, z)))
+				continue;
+			int t = floor ? 0 : 2;
+			float pe[4], pn[4];
+			int cxs[4], czs[4];
+			for (int k = 0; k < 4; k++) {
+				cxs[k] = x + qx[k];
+				czs[k] = z + qz[k];
+				const struct rough_corner *rk = &rc[cxs[k] + CORNERS * czs[k]];
+				pe[k] = rk->e[t];
+				pn[k] = rk->n[t];
+			}
+			if (!rough_quad_ok(pe, pn)) {
+				if (c) {
+					snprintf(what, sizeof what, floor ? "the floor cell %d,%d folds on the walls' feet round it (a foot "
+					         "past another)" : "the top over cell %d,%d folds on the walls' tops round it (a top past "
+					         "another)", x, z);
+					rough_folds_tell(c, l, told, x, z, cxs, czs, 4, what);
+				} else {
 					for (int k = 0; k < 4; k++)
-						rough_draw_back(rc, x + qx[k], z + qz[k]);
-					changed = true;
+						changed |= rough_draw_back(rc, cxs[k], czs[k]);
 				}
-				if (!floor)
+			}
+			if (!floor)
+				continue;
+			/* each wall of the cell: its middle points apart along it, and at each of its two corners
+			 * no point nearer the floor than the one under it (the game's walls never overhang; a
+			 * corner's lean across its way can tip a tier back over one of its two walls) */
+			for (int f = 0; f < 4; f++) {
+				int dx = f == 1 ? 1 : f == 3 ? -1 : 0, dz = f == 2 ? 1 : f == 0 ? -1 : 0;
+				if (is_floor(l, x + dx, z + dz))
 					continue;
-				/* each wall of the cell: its middle points apart along it, and at each of its two corners
-				 * no point nearer the floor than the one under it (the game's walls never overhang; a
-				 * corner's lean across its way can tip a tier back over one of its two walls) */
-				for (int f = 0; f < 4; f++) {
-					int dx = f == 1 ? 1 : f == 3 ? -1 : 0, dz = f == 2 ? 1 : f == 0 ? -1 : 0;
-					if (is_floor(l, x + dx, z + dz))
-						continue;
-					/* the wall's two corners and its way along: S and N run east, E and W north */
-					int ax = x + (dx > 0), az = z + (dz > 0), bx = ax + (dz != 0), bz = az + (dx != 0);
-					struct rough_corner *a = &rc[ax + CORNERS * az], *b = &rc[bx + CORNERS * bz];
-					float apart = dz != 0 ? b->e[1] - a->e[1] : b->n[1] - a->n[1];
-					if (apart < ROUGH_APART_MIN) {
-						rough_draw_back(rc, ax, az);
-						rough_draw_back(rc, bx, bz);
-						changed = true;
+				/* the wall's two corners and its way along: S and N run east, E and W north */
+				int ax = x + (dx > 0), az = z + (dz > 0), bx = ax + (dz != 0), bz = az + (dx != 0);
+				struct rough_corner *a = &rc[ax + CORNERS * az], *b = &rc[bx + CORNERS * bz];
+				const int wx[2] = { ax, bx }, wz[2] = { az, bz };
+				float apart = dz != 0 ? b->e[1] - a->e[1] : b->n[1] - a->n[1];
+				if (apart < ROUGH_APART_MIN) {
+					if (c) {
+						snprintf(what, sizeof what, "the wall on cell %d,%d's %s side has its middles %.2f m apart along "
+						         "it, at least %.1f", x, z, SIDE[f], (double)apart, (double)ROUGH_APART_MIN);
+						rough_folds_tell(c, l, told, x, z, wx, wz, 2, what);
+					} else {
+						changed |= rough_draw_back(rc, ax, az);
+						changed |= rough_draw_back(rc, bx, bz);
 					}
-					if (!rough_wall_ok(a, b, 0, dx, dz) || !rough_wall_ok(a, b, 1, dx, dz)) {
-						rough_draw_back(rc, ax, az);
-						rough_draw_back(rc, bx, bz);
-						changed = true;
+				}
+				if (!rough_wall_ok(a, b, 0, dx, dz) || !rough_wall_ok(a, b, 1, dx, dz)) {
+					if (c) {
+						snprintf(what, sizeof what, "the wall on cell %d,%d's %s side twists between its two corners "
+						         "or hangs over the floor", x, z, SIDE[f]);
+						rough_folds_tell(c, l, told, x, z, wx, wz, 2, what);
+					} else {
+						changed |= rough_draw_back(rc, ax, az);
+						changed |= rough_draw_back(rc, bx, bz);
 					}
-					struct rough_corner *ends[2] = { a, b };
-					for (int k = 0; k < 2; k++) {
-						struct rough_corner *c = ends[k];
-						for (int t = 1; t < 3; t++) {
-							float back = (c->e[t] - c->e[t - 1]) * (float)dx + (c->n[t] - c->n[t - 1]) * (float)dz;
-							/* under half of it (a draw-back keeps 0.8 of it, so the two do not take turns) */
-							if (back < ROUGH_STEP_MIN / 2) {
-								c->e[t] += (ROUGH_STEP_MIN - back) * (float)dx;
-								c->n[t] += (ROUGH_STEP_MIN - back) * (float)dz;
-								changed = true;
+				}
+				struct rough_corner *ends[2] = { a, b };
+				for (int k = 0; k < 2; k++) {
+					struct rough_corner *e = ends[k];
+					for (int t = 1; t < 3; t++) {
+						float back = (e->e[t] - e->e[t - 1]) * (float)dx + (e->n[t] - e->n[t - 1]) * (float)dz;
+						if (e->pin) {
+							/* a placed corner's tiers as given: none nearer the floor than the one under it */
+							if (c && back < -0.005f) {
+								snprintf(what, sizeof what, "its %s hangs %.2f m over its %s toward the floor on the wall "
+								         "on cell %d,%d's %s side", t == 1 ? "middle" : "top", (double)-back,
+								         t == 1 ? "foot" : "middle", x, z, SIDE[f]);
+								rough_folds_tell(c, l, told, x, z, &wx[k], &wz[k], 1, what);
 							}
+							continue;
+						}
+						/* under half of it (a draw-back keeps 0.8 of it, so the two do not take turns) */
+						if (!c && back < step / 2) {
+							e->e[t] += (step - back) * (float)dx;
+							e->n[t] += (step - back) * (float)dz;
+							changed = true;
 						}
 					}
 				}
 			}
 		}
-		if (!changed)
+	}
+	return changed;
+}
+
+/* Tells a failure of the rough walls at the first corner the layout places among the n given, once a
+ * corner; with none of them placed (the others drawn back as far as they go), at the cell. */
+static void rough_folds_tell(struct ctx *c, const struct rq_layout *l, uint8_t *told, int x, int z, const int *cxs,
+                             const int *czs, int n, const char *what)
+{
+	for (int k = 0; k < n; k++) {
+		int p = l->pin_at[cxs[k] + CORNERS * czs[k]];
+		if (p < 0)
+			continue;
+		if (!told[p]) {
+			told[p] = 1;
+			problem(c, true, "corners that fold", "corners[%d] (the corner %d,%d): %s", l->pins[p].index, cxs[k], czs[k],
+			        what);
+		}
+		return;
+	}
+	problem(c, true, "corners that fold", "the rough walls fold at cell %d,%d, the corners the layout places leaving "
+	        "the others no room: %s", x, z, what);
+}
+
+/* The drawn corners mended (rough_pass) until none folds. A cell on its corners themselves is a
+ * square, so it ends; in the game's stock rooms' cells it draws back a few corners a room. With
+ * corners the layout places it may not end: what is left is the layout's error (read_corners). */
+static void rough_unfold(const struct rq_layout *l, struct rough_corner *rc)
+{
+	for (int round = 0; round < 40; round++) {
+		if (!rough_pass(l, rc, NULL, NULL))
 			return;
 	}
+	if (l->npins)
+		return;
 	/* never reached in practice: the cells still folding on their corners themselves */
 	for (int i = 0; i < CORNERS * CORNERS; i++) {
 		for (int t = 0; t < 3; t++) {
@@ -3169,6 +3298,9 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 {
 	const struct skin *s = l->skin;
 	const float H = s->height;
+	/* the layout's "rough": under 1 each point's move from its corner made smaller (0, none: the walls
+	 * straight on the cells' sides), over 1 each draw about its mean made wider */
+	const float R = l->rough;
 	float e_lo = CELL * l->x0, e_hi = CELL * (l->x1 + 1), n_lo = CELL * l->z0, n_hi = CELL * (l->z1 + 1);
 	for (int cz = 0; cz < CORNERS; cz++) {
 		for (int cx = 0; cx < CORNERS; cx++) {
@@ -3181,13 +3313,24 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			c->top_y = H;
 			c->drop = false;
 			c->ie = c->in = 0;
+			c->kind = 0;
+			c->deep = c->pin = false;
 			/* the cells round it: south-west, south-east, north-east, north-west */
 			bool q[4] = { is_floor(l, cx - 1, cz - 1), is_floor(l, cx, cz - 1), is_floor(l, cx, cz), is_floor(l, cx - 1, cz) };
 			int nf = q[0] + q[1] + q[2] + q[3];
 			if (nf == 4 && s->jitter > 0) {
 				/* inside the floor: moved a little, as the Mountain's floor's corners are */
-				float je = clampf(s->jitter * ROUGH_DRAW * hash_tri(cx, cz, 40), -2 * s->jitter, 2 * s->jitter);
-				float jn = clampf(s->jitter * ROUGH_DRAW * hash_tri(cx, cz, 41), -2 * s->jitter, 2 * s->jitter);
+				float hj[2] = { hash_tri(l, cx, cz, 40), hash_tri(l, cx, cz, 41) };
+				if (R > 1) {
+					hj[0] *= R;
+					hj[1] *= R;
+				}
+				float je = clampf(s->jitter * ROUGH_DRAW * hj[0], -2 * s->jitter, 2 * s->jitter);
+				float jn = clampf(s->jitter * ROUGH_DRAW * hj[1], -2 * s->jitter, 2 * s->jitter);
+				if (R < 1) {
+					je *= R;
+					jn *= R;
+				}
 				for (int t = 0; t < 3; t++) {
 					c->e[t] += je;
 					c->n[t] += jn;
@@ -3229,34 +3372,55 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 				deep = !(sx && is_floor(l, x + sx, z)) && !(sz && is_floor(l, x, z + sz)) &&
 				       !(sx && sz && is_floor(l, x + sx, z + sz));
 			}
+			c->kind = (int8_t)(straight ? 1 : nf == 1 ? 2 : 3);
+			c->deep = deep;
+			c->ie = ie;
+			c->in = in;
+			/* a corner the layout places: its points as given (read_corners checks them) */
+			int p = l->npins ? l->pin_at[cx + CORNERS * cz] : -1;
+			c->pin = p >= 0;
 			float into[3], al[3];
+			/* the draws, wider about their means at a "rough" over 1 */
+			float h_al = hash_tri(l, cx, cz, 20);
+			float z0 = ROUGH_DRAW * hash_tri(l, cx, cz, 10), z1 = ROUGH_DRAW * hash_tri(l, cx, cz, 11);
+			float z2 = ROUGH_DRAW * hash_tri(l, cx, cz, 12);
+			float h_lean[3] = { hash_tri(l, cx, cz, 24), hash_tri(l, cx, cz, 25), hash_tri(l, cx, cz, 26) };
+			float h_y = hash_tri(l, cx, cz, drop ? 31 : 30);
+			if (R > 1) {
+				h_al *= R;
+				z0 *= R;
+				z1 *= R;
+				z2 *= R;
+				for (int t = 0; t < 3; t++)
+					h_lean[t] *= R;
+				h_y *= R;
+			}
 			/* along the wall the corner's three points move together, each a little apart from it, as
 			 * the game's do (from the foot to the middle 0.15 m at the median, from the middle to the
 			 * top 0.1), so a wall stands as a column and its picture is not sheared */
-			float al_all = ROUGH_DRAW * (straight ? r->along : r->corner_along) * hash_tri(cx, cz, 20);
+			float al_all = ROUGH_DRAW * (straight ? r->along : r->corner_along) * h_al;
 			/* the three into the rock together, as the game's (three draws of spread 1 mixed by the
 			 * kind's correlations) */
-			float z0 = ROUGH_DRAW * hash_tri(cx, cz, 10), z1 = ROUGH_DRAW * hash_tri(cx, cz, 11);
-			float z2 = ROUGH_DRAW * hash_tri(cx, cz, 12);
 			float w1 = sqrtf(1 - rk->fm * rk->fm), wb = (rk->mt - rk->ft * rk->fm) / w1;
 			float wc = sqrtf(fmaxf(0, 1 - rk->ft * rk->ft - wb * wb));
 			into[0] = rk->tier[0].into + rk->tier[0].spread * z0;
 			into[1] = rk->tier[1].into + rk->tier[1].spread * (rk->fm * z0 + w1 * z1);
 			into[2] = rk->tier[2].into + rk->tier[2].spread * (rk->ft * z0 + wb * z1 + wc * z2);
 			for (int t = 0; t < 3; t++) {
-				al[t] = al_all + 2 * ROUGH_LEAN * hash_tri(cx, cz, 24 + (uint32_t)t);
+				al[t] = al_all + 2 * ROUGH_LEAN * h_lean[t];
 				al[t] = clampf(al[t], straight ? -ROUGH_ALONG : -ROUGH_CORNER_ALONG,
 				               straight ? ROUGH_ALONG : ROUGH_CORNER_ALONG);
 			}
 			/* the foot no more than 0.6 m into a straight wall's floor, 1.4 m into an outer corner's
 			 * (the game's 5th percentiles 0.57 and 1.72); each tier at least 0.1 m past the one under it */
+			float wi = 0;
 			if (drop) {
 				/* the walk mesh's point: the rock's foot drawn there (the game's Mountain walks on its
 				 * caves' walk mesh, at their walls' feet, not out to the cliff's edge) */
 				const struct rough_kind *wk = nf == 2 ? &s->rough->straight : nf == 1 ? &s->rough->outer
 				                                                                    : &s->rough->inner;
-				float wi = clampf(wk->tier[0].into + wk->tier[0].spread * z0, straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
-				                  straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
+				wi = clampf(wk->tier[0].into + wk->tier[0].spread * z0, straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
+				            straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
 				/* a drop's edge from its grid line to 3 m out (the Mountain's 5th and 95th percentiles 0.4
 				 * and 2.8 m on a straight cliff), its bottom past it, the middle on the line between */
 				into[0] = clampf(into[0], straight ? 0.0f : nf == 1 ? -1.2f : 1.0f,
@@ -3264,6 +3428,27 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 				into[2] = fmaxf(into[2], into[0] + 0.2f);
 				into[1] = 0.5f * (into[0] + into[2]);
 				al[1] = 0.5f * (al[0] + al[2]);
+			} else {
+				into[0] = clampf(into[0], straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
+				                 straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
+				into[1] = fmaxf(into[1], into[0] + 0.1f);
+				into[2] = fmaxf(into[2], into[1] + 0.1f);
+			}
+			/* at a "rough" under 1 each point nearer its corner, the walk's too */
+			if (R < 1) {
+				for (int t = 0; t < 3; t++) {
+					into[t] *= R;
+					al[t] *= R;
+				}
+				wi *= R;
+			}
+			if (p >= 0) {
+				for (int t = 0; t < 3; t++) {
+					into[t] = l->pins[p].into[t];
+					al[t] = l->pins[p].along[t];
+				}
+			}
+			if (drop) {
 				wi = fminf(wi, into[0]);
 				float de = wi * ie - al[0] * in, dn = wi * in + al[0] * ie;
 				float reach = straight ? (deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
@@ -3278,16 +3463,14 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 				}
 				c->we = clampf(CELL * cx + de, e_lo, e_hi);
 				c->wn = clampf(CELL * cz + dn, n_lo, n_hi);
-				c->ie = ie;
-				c->in = in;
-			} else {
-				into[0] = clampf(into[0], straight ? -0.6f : nf == 1 ? -1.4f : 0.4f,
-				                 straight ? (deep ? 1.5f : 1.2f) : deep ? 3.0f : 2.2f);
-				into[1] = fmaxf(into[1], into[0] + 0.1f);
-				into[2] = fmaxf(into[2], into[1] + 0.1f);
 			}
 			for (int t = 0; t < 3; t++) {
 				float de = into[t] * ie - al[t] * in, dn = into[t] * in + al[t] * ie;
+				if (p >= 0) {
+					c->e[t] = CELL * cx + de;
+					c->n[t] = CELL * cz + dn;
+					continue;
+				}
 				float reach = drop ? (straight ? (deep ? DROP_REACH_DEEP : DROP_REACH)
 				                               : (deep ? DROP_CORNER_DEEP : DROP_CORNER_REACH))
 				                   : straight ? (deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
@@ -3306,16 +3489,215 @@ static void rough_corners(const struct rq_layout *l, struct rough_corner *rc)
 			}
 			if (drop) {
 				/* the cliff's bottom about the skin's, the middle halfway down */
-				c->top_y = clampf(s->drop_y + s->drop_y_spread * ROUGH_DRAW * hash_tri(cx, cz, 31), 1.4f * s->drop_y,
-				                  0.6f * s->drop_y);
+				c->top_y = clampf(s->drop_y + s->drop_y_spread * ROUGH_DRAW * h_y, 1.4f * s->drop_y, 0.6f * s->drop_y);
+				if (R < 1)
+					c->top_y = s->drop_y + R * (c->top_y - s->drop_y);
 				c->mid_y = 0.5f * c->top_y;
 			} else {
-				c->mid_y = clampf(H * (r->mid + 2 * r->mid_spread * hash_tri(cx, cz, 30)), 0.3f * H, 0.7f * H);
+				c->mid_y = clampf(H * (r->mid + 2 * r->mid_spread * h_y), 0.3f * H, 0.7f * H);
+				if (R < 1)
+					c->mid_y = H * r->mid + R * (c->mid_y - H * r->mid);
 			}
 		}
 	}
 	rough_unfold(l, rc);
 	rough_walk(l, rc);
+}
+
+/* How far a hand-placed corner's foot comes into the floor at most (m): as the draw's, so no corridor
+ * closes (at the floor's outer corner further, along the diagonal). */
+#define ROUGH_FOOT_IN 0.6f
+#define ROUGH_FOOT_IN_OUTER 1.4f
+
+/* How far a corner's points may stand from it, as the draw's: on each axis (m; a straight wall's into
+ * the rock by the rock behind it and along the wall, a corner of the floor's the same both ways), and
+ * the foot into the floor (m, under 0). */
+static void rough_limits(const struct rough_corner *c, float *reach_e, float *reach_n, float *foot_min)
+{
+	bool straight = c->kind == 1;
+	float reach = c->drop ? (straight ? (c->deep ? DROP_REACH_DEEP : DROP_REACH)
+	                                  : (c->deep ? DROP_CORNER_DEEP : DROP_CORNER_REACH))
+	                      : straight ? (c->deep ? ROUGH_REACH_DEEP : ROUGH_REACH)
+	                                 : (c->deep ? ROUGH_CORNER_DEEP : ROUGH_CORNER_REACH);
+	if (straight) {
+		*reach_e = c->ie != 0 ? reach : ROUGH_ALONG;
+		*reach_n = c->in != 0 ? reach : ROUGH_ALONG;
+	} else {
+		*reach_e = *reach_n = reach;
+	}
+	*foot_min = c->kind == 2 ? -ROUGH_FOOT_IN_OUTER : -ROUGH_FOOT_IN;
+}
+
+/* n numbers from v (a list of n, or with one_ok a number for all n). */
+static bool read_numbers(const cJSON *v, int n, bool one_ok, float *out)
+{
+	if (one_ok && cJSON_IsNumber(v)) {
+		for (int i = 0; i < n; i++)
+			out[i] = (float)v->valuedouble;
+		return true;
+	}
+	if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) != n)
+		return false;
+	int i = 0;
+	for (const cJSON *k = v->child; k; k = k->next, i++) {
+		if (!cJSON_IsNumber(k) || !isfinite(k->valuedouble) || fabs(k->valuedouble) > 1000)
+			return false;
+		out[i] = (float)k->valuedouble;
+	}
+	return true;
+}
+
+/* The corners a layout places by hand ("corners", a natural skin's): each read and checked as the
+ * builder's draw is, in the layout's words: a corner of the floor's outline, given once; its three
+ * points in order from the floor into the rock, within the reach the rock behind it leaves and the
+ * room's square, the foot no further into the floor than the draw's; then the walls drawn round them,
+ * the others drawn back where they would fold, and what still folds at one of them its error. Read
+ * after the room's square and its drops. */
+static bool read_corners(struct ctx *c, struct rq_layout *l, const cJSON *root)
+{
+	const cJSON *jc = cJSON_GetObjectItemCaseSensitive(root, "corners");
+	if (!jc)
+		return true;
+	const char *example = "{ \"at\": [24, 30], \"into\": [0.4, 1.1, 1.9], \"along\": 0.2 }";
+	if (!l->skin->rough) {
+		problem(c, true, "corners on straight walls", "corners: the %s skin's walls are straight on the cells' sides; "
+		        "corners places a natural skin's rough walls by hand", l->skin->name);
+		return false;
+	}
+	if (!cJSON_IsArray(jc)) {
+		problem(c, true, "corners of another shape", "corners must be a list: [%s], each a corner of the floor's "
+		        "outline (24, 30: cell 24,30's south-west corner)", example);
+		return false;
+	}
+	int n = cJSON_GetArraySize(jc);
+	if (n > CORNERS * CORNERS) {
+		problem(c, true, "corners of another shape", "corners holds %d corners: the grid has %d", n,
+		        CORNERS * CORNERS);
+		return false;
+	}
+	int errors = c->nerrors;
+	l->pins = xcalloc(n ? n : 1, sizeof *l->pins);
+	int i = 0;
+	for (const cJSON *e = jc->child; e; e = e->next) {
+		int at = ++i;
+		if (!cJSON_IsObject(e)) {
+			problem(c, true, "corners of another shape", "corners[%d] must be %s", at, example);
+			continue;
+		}
+		bool ok = true;
+		for (const cJSON *k = e->child; k; k = k->next) {
+			if (strcmp(k->string, "at") && strcmp(k->string, "into") && strcmp(k->string, "along")) {
+				problem(c, true, "corners of another shape", "corners[%d] has a key \"%.40s\" a corner does not have "
+				        "(at, into, along)", at, k->string);
+				ok = false;
+			}
+		}
+		if (!ok)
+			continue;
+		const cJSON *ja = cJSON_GetObjectItemCaseSensitive(e, "at");
+		const cJSON *jx = cJSON_IsArray(ja) && cJSON_GetArraySize(ja) == 2 ? ja->child : NULL;
+		const cJSON *jz = jx ? jx->next : NULL;
+		if (!jx || !cJSON_IsNumber(jx) || !cJSON_IsNumber(jz) || jx->valuedouble != floor(jx->valuedouble) ||
+		    jz->valuedouble != floor(jz->valuedouble) || jx->valuedouble < 0 || jx->valuedouble > GRID ||
+		    jz->valuedouble < 0 || jz->valuedouble > GRID) {
+			problem(c, true, "corners of another shape", "corners[%d].at must be [x, z], a corner of the grid, 0 to %d "
+			        "each: cell x,z's south-west corner", at, GRID);
+			continue;
+		}
+		int x = (int)jx->valuedouble, z = (int)jz->valuedouble;
+		bool q[4] = { is_floor(l, x - 1, z - 1), is_floor(l, x, z - 1), is_floor(l, x, z), is_floor(l, x - 1, z) };
+		int nf = q[0] + q[1] + q[2] + q[3];
+		if (nf == 0 || nf == 4 || (nf == 2 && q[0] == q[2])) {
+			problem(c, true, "corners off the floor's outline", "corners[%d]: the corner %d,%d is not on the floor's "
+			        "outline (%s): a corner of it has one floor cell round it, two side by side or three", at, x, z,
+			        nf == 0 ? "no floor cell round it" : nf == 4 ? "floor all round it"
+			                                                  : "its two floor cells meet only across it");
+			continue;
+		}
+		int other = l->pin_at[x + CORNERS * z];
+		if (other >= 0) {
+			problem(c, true, "corners given twice", "corners[%d]: the corner %d,%d is given twice (corners[%d] too)", at,
+			        x, z, l->pins[other].index);
+			continue;
+		}
+		struct pin *p = &l->pins[l->npins];
+		if (!read_numbers(cJSON_GetObjectItemCaseSensitive(e, "into"), 3, false, p->into)) {
+			problem(c, true, "corners of another shape", "corners[%d].into must be [foot, middle, top]: metres into the "
+			        "rock from the corner (at a cliff's corner [edge, middle, bottom], out over the drop)", at);
+			continue;
+		}
+		const cJSON *jal = cJSON_GetObjectItemCaseSensitive(e, "along");
+		if (jal && !read_numbers(jal, 3, true, p->along)) {
+			problem(c, true, "corners of another shape", "corners[%d].along must be a number (metres along the wall from "
+			        "the corner, the three points the same) or [foot, middle, top]", at);
+			continue;
+		}
+		if (!(p->into[1] >= p->into[0] && p->into[2] >= p->into[1])) {
+			problem(c, true, "corners that hang over the floor", "corners[%d] (the corner %d,%d): into goes back toward "
+			        "the floor (%.2f, %.2f, %.2f): each point at least as far into the rock as the one under it",
+			        at, x, z, (double)p->into[0], (double)p->into[1], (double)p->into[2]);
+			continue;
+		}
+		p->x = x;
+		p->z = z;
+		p->index = at;
+		l->pin_at[x + CORNERS * z] = (int16_t)l->npins++;
+	}
+	if (c->nerrors > errors || !l->npins)
+		return c->nerrors == errors;
+
+	/* the walls drawn round them: each placed corner within its reach and the square */
+	struct rough_corner *rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
+	rough_corners(l, rc);
+	float e_lo = CELL * l->x0, e_hi = CELL * (l->x1 + 1), n_lo = CELL * l->z0, n_hi = CELL * (l->z1 + 1);
+	for (int k = 0; k < l->npins; k++) {
+		const struct pin *p = &l->pins[k];
+		const struct rough_corner *rk = &rc[p->x + CORNERS * p->z];
+		float re, rn, fm;
+		rough_limits(rk, &re, &rn, &fm);
+		const char *const *names = rk->drop ? (const char *const[]){ "edge", "middle", "bottom" }
+		                                    : (const char *const[]){ "foot", "middle", "top" };
+		const char *what = rk->drop ? "the drop" : "rock";
+		if (p->into[0] < fm - 0.005f) {
+			problem(c, true, "corners past their reach", "corners[%d] (the corner %d,%d): its %s %.2f m into the floor: "
+			        "%.1f at most at %s, so no corridor closes", p->index, p->x, p->z, names[0], (double)-p->into[0],
+			        (double)-fm, rk->kind == 2 ? "the floor's outer corner" : rk->kind == 3 ? "the floor's inner corner"
+			                                                                       : "a straight wall");
+			continue;
+		}
+		for (int t = 0; t < 3; t++) {
+			float de = rk->e[t] - CELL * p->x, dn = rk->n[t] - CELL * p->z;
+			if (fabsf(de) > re + 0.005f || fabsf(dn) > rn + 0.005f) {
+				if (rk->kind == 1) {
+					problem(c, true, "corners past their reach", "corners[%d] (the corner %d,%d): its %s %.2f m into %s and "
+					        "%.2f m along the wall: at most %.1f m into %s %s and %.1f m along it", p->index, p->x, p->z,
+					        names[t], (double)p->into[t], what, (double)p->along[t], (double)(rk->ie != 0 ? re : rn),
+					        what, rk->deep ? "two cells deep or more" : "one cell wide", (double)ROUGH_ALONG);
+				} else {
+					problem(c, true, "corners past their reach", "corners[%d] (the corner %d,%d): its %s %.2f m east and "
+					        "%.2f m north of the corner: at most %.1f m each way into %s %s", p->index, p->x, p->z,
+					        names[t], (double)de, (double)dn, (double)re, what,
+					        rk->deep ? "two cells deep or more" : "one cell wide");
+				}
+				break;
+			}
+			if (rk->e[t] < e_lo - 0.005f || rk->e[t] > e_hi + 0.005f || rk->n[t] < n_lo - 0.005f ||
+			    rk->n[t] > n_hi + 0.005f) {
+				problem(c, true, "corners past their reach", "corners[%d] (the corner %d,%d): its %s stands outside the "
+				        "room's square (cells %d,%d to %d,%d)", p->index, p->x, p->z, names[t], l->x0, l->z0, l->x1,
+				        l->z1);
+				break;
+			}
+		}
+	}
+	/* then what folds at them */
+	if (c->nerrors == errors) {
+		uint8_t *told = xcalloc((size_t)l->npins, 1);
+		rough_pass(l, rc, c, told);
+		free(told);
+	}
+	free(rc);
+	return c->nerrors == errors;
 }
 
 /* A face of four points (m east, height, m north; south-west, south-east, north-east, north-west for
@@ -4441,26 +4823,26 @@ static void rim_pull(const struct rq_layout *l, const struct rough_corner *rc, i
 }
 
 /* A thing's size by its rule: across and up against the copy's. */
-static void scatter_size(const struct scatter *sc, int x, int z, struct thing *t)
+static void scatter_size(const struct rq_layout *l, const struct scatter *sc, int x, int z, struct thing *t)
 {
 	const uint32_t salt = sc->salt;
 	if (sc->size == SIZE_ROCK) {
-		if (place_hash(x, z, salt + 5) % 1000 < SCATTER_LARGE) {
-			t->up = 0.85f + 0.25f * hash_unit(x, z, salt + 6);
-			t->across = t->up * (0.95f + 0.15f * hash_unit(x, z, salt + 7));
+		if (place_hash(l, x, z, salt + 5) % 1000 < SCATTER_LARGE) {
+			t->up = 0.85f + 0.25f * hash_unit(l, x, z, salt + 6);
+			t->across = t->up * (0.95f + 0.15f * hash_unit(l, x, z, salt + 7));
 		} else {
-			t->up = 0.14f + 0.62f * hash_unit(x, z, salt + 6);
-			t->across = t->up * (1 + (0.8f - t->up) * 1.4f * hash_unit(x, z, salt + 7));
+			t->up = 0.14f + 0.62f * hash_unit(l, x, z, salt + 6);
+			t->across = t->up * (1 + (0.8f - t->up) * 1.4f * hash_unit(l, x, z, salt + 7));
 		}
 	} else if (sc->size == SIZE_ALIKE) {
-		if (place_hash(x, z, salt + 5) % 1000 < (uint32_t)sc->plain)
+		if (place_hash(l, x, z, salt + 5) % 1000 < (uint32_t)sc->plain)
 			t->up = 1;
 		else
-			t->up = sc->lo + (sc->hi - sc->lo) * hash_unit(x, z, salt + 6);
+			t->up = sc->lo + (sc->hi - sc->lo) * hash_unit(l, x, z, salt + 6);
 		t->across = t->up;
 	} else {
 		t->up = 1;
-		t->across = sc->lo + (sc->hi - sc->lo) * hash_unit(x, z, salt + 6);
+		t->across = sc->lo + (sc->hi - sc->lo) * hash_unit(l, x, z, salt + 6);
 	}
 }
 
@@ -4535,7 +4917,7 @@ static void spaced_add(struct spaced *sp, float e, float n)
  * from the floor beside it and across its corners. */
 static void top_place(const struct rq_layout *l, int x, int z, uint32_t salt, float *e, float *n)
 {
-	float fx = 0.4f + 3.2f * hash_unit(x, z, salt + 3), fz = 0.4f + 3.2f * hash_unit(x, z, salt + 4);
+	float fx = 0.4f + 3.2f * hash_unit(l, x, z, salt + 3), fz = 0.4f + 3.2f * hash_unit(l, x, z, salt + 4);
 	if (is_floor(l, x - 1, z))
 		fx = fmaxf(fx, TOP_MARGIN);
 	if (is_floor(l, x + 1, z))
@@ -4580,7 +4962,7 @@ static void scatter_top(struct rq_layout *l, const struct scatter *sc, int kind,
 			    (l->call && exit_beside(l->call, x, z)))
 				continue;
 			int rg = ring[i] < 1 ? 1 : ring[i];
-			if (place_hash(x, z, salt) % 1000 >= (uint32_t)sc->rings[rg - 1])
+			if (place_hash(l, x, z, salt) % 1000 >= (uint32_t)sc->rings[rg - 1])
 				continue;
 			float e = 0, n = 0;
 			bool ok = false;
@@ -4599,8 +4981,8 @@ static void scatter_top(struct rq_layout *l, const struct scatter *sc, int kind,
 			t->e = e;
 			t->n = n;
 			t->base = l->top[i];
-			scatter_size(sc, x, z, t);
-			t->yaw = TWO_PI * hash_unit(x, z, salt + 8);
+			scatter_size(l, sc, x, z, t);
+			t->yaw = TWO_PI * hash_unit(l, x, z, salt + 8);
 			if (big)
 				taken[i] = 1;
 			l->nscattered++;
@@ -4646,7 +5028,7 @@ static void place_things(struct rq_layout *l)
 		t->kind = pl->kind;
 		t->e = CELL * pl->x + CELL / 2 + pl->off_e;
 		t->n = CELL * pl->z + CELL / 2 + pl->off_n;
-		t->yaw = pl->turned ? pl->yaw : TWO_PI * hash_unit(pl->x, pl->z, 40);
+		t->yaw = pl->turned ? pl->yaw : TWO_PI * hash_unit(l, pl->x, pl->z, 40);
 		t->across = pl->across > 0 ? pl->across : 1;
 		t->up = pl->up > 0 ? pl->up : 1;
 		t->base = 0;
@@ -4697,17 +5079,17 @@ static void place_things(struct rq_layout *l)
 					if (!is_floor(l, ox, oz) && (!sc->drop_only || is_drop(l, ox, oz)))
 						walls[nw++] = f;
 				}
-				if ((sc->where == SCATTER_WALLS && !nw) || place_hash(x, z, salt) % 1000 >= (uint32_t)sc->share)
+				if ((sc->where == SCATTER_WALLS && !nw) || place_hash(l, x, z, salt) % 1000 >= (uint32_t)sc->share)
 					continue;
 				struct thing *t = &l->things[l->nthings++];
 				t->kind = kind;
 				t->base = 0;
 				char f = 0;
-				if (nw && (sc->where == SCATTER_WALLS || place_hash(x, z, salt + 1) % 1000 < (uint32_t)sc->by_wall)) {
+				if (nw && (sc->where == SCATTER_WALLS || place_hash(l, x, z, salt + 1) % 1000 < (uint32_t)sc->by_wall)) {
 					/* along the wall, out of it (under 0 into it) */
-					f = walls[place_hash(x, z, salt + 2) % (uint32_t)nw];
-					float along = sc->along + sc->along_span * hash_unit(x, z, salt + 3);
-					float off = sc->off + sc->off_span * hash_unit(x, z, salt + 4);
+					f = walls[place_hash(l, x, z, salt + 2) % (uint32_t)nw];
+					float along = sc->along + sc->along_span * hash_unit(l, x, z, salt + 3);
+					float off = sc->off + sc->off_span * hash_unit(l, x, z, salt + 4);
 					switch (f) {
 					case 'N': t->e = CELL * x + along; t->n = CELL * (z + 1) - off; break;
 					case 'S': t->e = CELL * x + along; t->n = CELL * z + off; break;
@@ -4715,17 +5097,17 @@ static void place_things(struct rq_layout *l)
 					default: t->e = CELL * x + off; t->n = CELL * z + along; break;
 					}
 				} else {
-					t->e = CELL * x + 0.8f + 2.4f * hash_unit(x, z, salt + 3);
-					t->n = CELL * z + 0.8f + 2.4f * hash_unit(x, z, salt + 4);
+					t->e = CELL * x + 0.8f + 2.4f * hash_unit(l, x, z, salt + 3);
+					t->n = CELL * z + 0.8f + 2.4f * hash_unit(l, x, z, salt + 4);
 				}
-				scatter_size(sc, x, z, t);
-				t->yaw = TWO_PI * hash_unit(x, z, salt + 8);
+				scatter_size(l, sc, x, z, t);
+				t->yaw = TWO_PI * hash_unit(l, x, z, salt + 8);
 				if (sc->along_wall && f) {
 					/* along its wall, either way round, a little askew */
 					float a = f == 'N' || f == 'S' ? 0 : TWO_PI / 4;
-					if (hash_unit(x, z, salt + 8) >= 0.5f)
+					if (hash_unit(l, x, z, salt + 8) >= 0.5f)
 						a += TWO_PI / 2;
-					t->yaw = a + 0.25f * hash_tri(x, z, salt + 9);
+					t->yaw = a + 0.25f * hash_tri(l, x, z, salt + 9);
 				}
 				/* on the floor of a skin with drops: not over a cliff */
 				if (!sc->top)
@@ -6387,6 +6769,8 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	(void)name;
 	l->game = game;
 	l->call = call;
+	l->rough = 1;
+	memset(l->pin_at, 0xff, sizeof l->pin_at);
 	if (report)
 		memset(report, 0, sizeof *report);
 	if (!json || !size) {
@@ -6459,6 +6843,8 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	if (c.nerrors)
 		goto fail;
 	find_drops(l);
+	if (!read_corners(&c, l, root))
+		goto fail;
 	place_quarters(l);
 
 	/* the light map over the square, centred, with its white border */
@@ -6569,6 +6955,9 @@ struct rq_layout *rq_layout_build(const void *json, size_t size, const char *nam
 	info->prop_triangles = prop_triangles;
 	info->torches = l->ntorches;
 	info->rough = l->skin->rough != NULL;
+	info->variation = l->rough;
+	info->seed = (int)l->seed;
+	info->corners = l->npins;
 	info->scattered = l->nscattered;
 	info->standing = l->nthings - l->nscattered;
 	info->on_top = l->on_top;
@@ -6605,6 +6994,7 @@ void rq_layout_free(struct rq_layout *l)
 	free(l->things);
 	free(l->shades);
 	free(l->pieces);
+	free(l->pins);
 	for (int i = 0; i < l->nimages; i++) {
 		free(l->images[i]);
 		free(l->image_folders[i]);
@@ -6630,6 +7020,55 @@ const struct rq_glb_marks *rq_layout_marks(const struct rq_layout *l)
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out)
 {
 	*out = l->info;
+}
+
+int rq_layout_corners(const struct rq_layout *l, struct rq_layout_corner *out, int max)
+{
+	if (!l || !l->skin->rough)
+		return 0;
+	struct rough_corner *rc = xmalloc(CORNERS * CORNERS * sizeof *rc);
+	rough_corners(l, rc);
+	int n = 0;
+	for (int cz = 0; cz < CORNERS; cz++) {
+		for (int cx = 0; cx < CORNERS; cx++) {
+			const struct rough_corner *c = &rc[cx + CORNERS * cz];
+			if (!c->kind)
+				continue;
+			if (out && n < max) {
+				struct rq_layout_corner *o = &out[n];
+				memset(o, 0, sizeof *o);
+				o->x = cx;
+				o->z = cz;
+				o->kind = c->kind == 1 ? 's' : c->kind == 2 ? 'o' : 'i';
+				o->drop = c->drop;
+				o->deep = c->deep;
+				o->given = c->pin;
+				o->ie = c->ie;
+				o->in = c->in;
+				for (int t = 0; t < 3; t++) {
+					float de = c->e[t] - CELL * cx, dn = c->n[t] - CELL * cz;
+					o->e[t] = c->e[t];
+					o->n[t] = c->n[t];
+					o->into[t] = de * c->ie + dn * c->in;
+					o->along[t] = dn * c->ie - de * c->in;
+				}
+				if (c->pin) {
+					/* as given, not as the floats give them back */
+					const struct pin *p = &l->pins[l->pin_at[cx + CORNERS * cz]];
+					for (int t = 0; t < 3; t++) {
+						o->into[t] = p->into[t];
+						o->along[t] = p->along[t];
+					}
+				}
+				o->mid_y = c->mid_y;
+				o->top_y = c->top_y;
+				rough_limits(c, &o->reach_e, &o->reach_n, &o->foot_min);
+			}
+			n++;
+		}
+	}
+	free(rc);
+	return n;
 }
 
 /* ---- the markers against the cells ---- */

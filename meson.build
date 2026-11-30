@@ -76,6 +76,13 @@ if host_machine.system() == 'windows' and get_option('modloader')
     subproject('rq-scene-editor', default_options : [
         'scene_check_lua=' + (meson.project_source_root() / 'src/lua/scene_check.lua'),
         'build_note=RQ MOD ' + rqmod_version])
+    # RQ Map Editor (rq-map-editor.exe), the window that draws a mod's rooms of cells (rq.dungeon.room's
+    # layout), in its own repository (subprojects/rq-map-editor, a git submodule). It builds and checks
+    # a layout with Rance Browser's 3D library, which carries this engine's builder of a room from a
+    # layout (src/3d/rq_layout.c) and its reader of a room's file (src/3d/rq_glb.c) as copies; meson
+    # shares Rance Browser, libsys4 and cglm with it.
+    subproject('rq-map-editor', default_options : [
+        'build_note=RQ MOD ' + rqmod_version])
 endif
 
 install_subdir('shaders', install_dir : get_option('datadir') / 'xsystem4')

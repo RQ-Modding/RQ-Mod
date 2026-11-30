@@ -78,6 +78,16 @@
  * lies over the room, the Snow's and the forests' sky round it and the Burning Forest's fire over
  * it, each copied from the skin's stock room.
  *
+ * A natural skin's walls are drawn as the game's (rq_layout_corners gives each corner's points), and a
+ * layout changes the draw: "rough" (0 to 2; 1 the game's variation, 0 the walls straight on the cells'
+ * sides, 2 twice the game's), "seed" (a whole number: another draw of its rough walls, its scattered
+ * props and the patches on its floor and its top; 0, the builder's own, without it) and "corners", a list of
+ * { "at": [x, z], "into": [foot, middle, top], "along": a } placing a corner of the floor's outline by
+ * hand (cell x,z's south-west corner; its points metres into the rock and along the wall, "along" one
+ * number or three), each checked as the draw is: within the reach the rock behind it leaves, the foot
+ * no further into the floor than the draw's (0.6 m, 1.4 at the floor's outer corner), and the other
+ * corners drawn back round it where the walls would fold, what still folds at it an error.
+ *
  * The Waterside's floor is a stream's bed under the game's water, which the party wades at 1.3 m;
  * the bed goes on from each exit through the solid cells to the room's square's edge, drawn and lit
  * as the floor but not walked (no walk mesh, no marker, no prop of the top there). The Mountain's
@@ -181,6 +191,9 @@ struct rq_layout_info {
 	int steps;              /* edges between tops of two heights */
 	float highest;          /* the highest floor (m) */
 	bool rough;             /* its walls rough (a natural skin's) */
+	float variation;        /* how much they vary (the layout's "rough"; 1 the game's, 0 straight) */
+	int seed;               /* the layout's "seed" (0 none) */
+	int corners;            /* the corners of its walls the layout places by hand ("corners") */
 	int scattered;          /* the skin's props scattered over the floor and the top */
 	int standing;           /* the layout's free props, standing in their cells */
 	int on_top;             /* the things standing on the top (the layout's and the scattered) */
@@ -191,6 +204,31 @@ struct rq_layout_info {
 	int stream;             /* the stream's cells past the exits (a skin with a stream) */
 };
 void rq_layout_info(const struct rq_layout *l, struct rq_layout_info *out);
+
+/* A corner of a natural skin's rough walls as the builder draws it (the layout's "rough", "seed" and
+ * "corners" with it, after the draw-back that keeps the walls from folding). Grid corner x,z is cell
+ * x,z's south-west corner; places in metres east of the grid's west edge and north of its south edge
+ * (a cell 4 m). Its three points, the foot, the middle and the top (at a drop's corner the cliff's
+ * edge, middle and bottom), each into the rock (out over the drop) along (ie, in) and along the wall
+ * along (-in, ie) from the corner, as "corners" writes them. */
+struct rq_layout_corner {
+	int x, z;
+	char kind;              /* 's' a straight wall's, 'o' the floor's outer corner, 'i' its inner corner */
+	bool drop;              /* a drop's cliff (the Mountain's) */
+	bool deep;              /* the rock (or the drop) behind it two cells deep or more */
+	bool given;             /* placed by the layout's "corners" */
+	float ie, in;           /* the way into the rock, a unit vector east and north */
+	float into[3], along[3];
+	float e[3], n[3];       /* the points themselves */
+	float mid_y, top_y;     /* the middle's height and the top's (m; a drop's under 0) */
+	/* how far a placed corner's points may stand from it on each axis (m) and its foot into the floor
+	 * (m, under 0), as "corners" is checked */
+	float reach_e, reach_n, foot_min;
+};
+
+/* The corners of a natural skin's rough walls' outline, from the south-west, row by row: up to max in
+ * out (may be NULL), the number there are (0 for a skin whose walls are straight). */
+int rq_layout_corners(const struct rq_layout *l, struct rq_layout_corner *out, int max);
 
 /* The skins RQ MOD builds, by name ("castle"); NULL past the last. */
 const char *rq_layout_skin_name(int i);

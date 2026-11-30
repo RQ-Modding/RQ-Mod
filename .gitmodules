@@ -7,3 +7,6 @@
 [submodule "subprojects/rq-scene-editor"]
 	path = subprojects/rq-scene-editor
 	url = https://github.com/RQ-Modding/rq-scene-editor.git
+[submodule "subprojects/rq-map-editor"]
+	path = subprojects/rq-map-editor
+	url = https://github.com/RQ-Modding/rq-map-editor.git
