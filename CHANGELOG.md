@@ -11,6 +11,7 @@ A patch version fixes or adjusts behavior, a minor version adds calls or fields,
 - **`rq.battle.effects()`** lists the mods' effects, and **`rq.battle.bones(on)`** the bones of the enemy at a place, by the names an effect's places and `play_effect`'s `bone` take.
 - **Rance Browser** (1.5.0, not released, in the package) opens an effect file in its 3D tab and plays it on a monster in a fight as RQ MOD plays it, with its problems, what it holds, a slider over its frames, the bone its places take or a point, and the `rq.battle.effect` and `rq.battle.play_effect` lines. `--check-model FILE.json` checks one (exit 3 when RQ MOD refuses it) and plays it through every frame; `--shot 3d --effect FILE.json [--frame N] [--bone NAME | --at X,Y,Z]` draws one.
 - Costs: nothing per frame, and nothing without an effect playing. In a fight with 64 glows playing on a monster's bone, 1.41 and 1.79 ms of CPU an update against 1.41 and 1.68 ms with none (two runs; Windows counts CPU time in steps of 15.6 ms), the time between frames (3.33 to 3.34 ms) and the swap the same either way. `rq.battle.effect` takes 0.40 to 0.45 ms for a file with five pictures; an effect is built in the fight's 3D at its first play in 0.1 to 0.4 ms. A mod's bone place costs one 4 by 4 inverse more a frame; the game's own effects are drawn as before.
+- `rq.battle.background`'s description gave the fight camera's view as 40 degrees high: it is 40 degrees across, on the fight's view of 1024 by 378, so about 15 degrees high.
 
 ## 2.76.1
 

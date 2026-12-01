@@ -8352,12 +8352,13 @@ function battle.backgrounds() end
 ---
 ---A fight draws it as it draws the game's backgrounds, by the game's fight camera: 0.7 m up, 3.4 m
 ---south of the middle place (Blender's -Y), looking north (Blender's +Y) and 4.8 degrees down, its
----view 40 degrees high and ending at 50 m. The five enemies stand on the ground at 0 m: the front
----three at 1 m left of the file's origin, on it and 1 m right of it, the back two 0.65 m left and
----right of it and 1 m further north. Rance Quest draws its fights' 3D unlit and with no fog;
----`light` and `ambient` light a fight on the background, `fog` gives it a fog, `color` lays a colour
----over the view, and `replace` draws it in the place of one of the game's backgrounds. These are set
----when the fight makes its 3D, and set again when the player changes Config's 3D settings during it.
+---view 40 degrees across (1024 by 378, so about 15 degrees high) and ending at 50 m. The five
+---enemies stand on the ground at 0 m: the front three at 1 m left of the file's origin, on it and
+---1 m right of it, the back two 0.65 m left and right of it and 1 m further north. Rance Quest
+---draws its fights' 3D unlit and with no fog; `light` and `ambient` light a fight on the
+---background, `fog` gives it a fog, `color` lays a colour over the view, and `replace` draws it in
+---the place of one of the game's backgrounds. These are set when the fight makes its 3D, and set
+---again when the player changes Config's 3D settings during it.
 ---
 ---The file is checked as a background: a file whose every point lies behind the camera is refused,
 ---and the log notes each of the five places with no floor within 0.5 m of 0 m under it (a monster
