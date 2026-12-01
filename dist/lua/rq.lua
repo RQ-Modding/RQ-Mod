@@ -8397,6 +8397,154 @@ function battle.backgrounds() end
 ---@return integer no Its number, 20000 to 29999 (`rq.battle.backgrounds`).
 function battle.background(def) end
 
+---What `rq.battle.effect` takes.
+---@class rq.EffectDef
+---@field id string The effect's id, 1 to 64 bytes, such as "mymod:sparks": what `rq.battle.play_effect` plays.
+---@field file string An effect file of the mod's own: a JSON file inside the mod's folder, such as "effects/sparks.json", at most 256 KB, as the docs' `effect.schema.json` describes it. The pictures (PNG) and models (glTF 2.0) it names lie beside it, their paths from its folder.
+
+---An effect as `rq.battle.effect` gives it back and `rq.battle.effects()` lists it.
+---@class rq.EffectRow
+---@field id string Its id.
+---@field mod string The mod that made it.
+---@field file string Its file, from that mod's folder.
+---@field objects integer Its objects, 1 to 64.
+---@field billboards integer Its objects of kind "billboard": pictures facing the camera.
+---@field models integer Its objects of kind "model".
+---@field shakes integer Its objects of kind "shake": shakes of the fight's camera.
+---@field particles integer Its particles together, at most 2000 (a shake has none).
+---@field pictures integer The PNG files it names.
+---@field model_files integer The glTF files it names.
+---@field first integer Its first frame, at 30 a second.
+---@field last integer Its last frame: a play lasts from `first` to `last`, (last - first) / 30 seconds at the game's speed.
+---@field bones string[] The bones its places name, each once: a monster lacking one draws that place at its own place.
+---@field play_bone boolean Whether a place names the bone `""`, the one `rq.battle.play_effect`'s `bone` gives.
+
+---Makes a 3D effect of the mod's own for its fights: pictures facing the camera, models and shakes of
+---the camera, played by `rq.battle.play_effect` on a monster, on one of its bones or at a point.
+---
+---The file (JSON, described by the docs' `effect.schema.json`) is read and checked when this is
+---called, with the pictures and models it names: its problems are worded for its maker, the error
+---names the first ones and `logs\rqmod.log` lists every one with the notes. It lists objects, each
+---drawn from its first frame up to its end at 30 frames a second: a `"billboard"` (a PNG, or several
+---shown in turn, facing the camera), a `"model"` (a glTF 2.0 file's meshes, unlit, with no bones) or a
+---`"shake"` (the fight's camera shaken as the game shakes it). A billboard or a model has `count`
+---particles that stay `"fixed"` at their place, go `"straight"` from `from` to `to` or are
+---`"emitted"` along that line, each leaving on its own way; each place is a point of the fight, the
+---target's place, one of its bones or a random place round it, with an offset. Sizes, fades, turns,
+---orbits and arcs change over each particle's life.
+---
+---The fight's 3D is drawn in metres: x to the view's right, y up and z away from the camera. The
+---enemies stand on the ground at 0 m: the front three at x -1, 0 and 1, the back two at x -0.65 and
+---0.65 and z 1, the camera 3.4 m before the middle one and 0.7 m up, so a place more than about a
+---metre and a half to a side is out of the view.
+---
+---Call it at the mod's top level, or later. The mod that made an id may call again with another
+---file: the plays of the last file stop, and the next plays play the new one. Nothing is built for
+---the game until a fight plays it (its pictures given to the graphics card then, once a fight), and
+---nothing runs while no effect plays.
+---
+---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes or was
+---made by another mod, an unknown field, and a `file` that is not a text, outside the mod's folder,
+---missing, larger than 256 KB or that the checks refuse (each problem named: a key it does not
+---know, a value out of its range, a picture that is not a PNG beside it or larger than 1024 a side,
+---a model with bones or no mesh, more than 64 objects, 2000 particles or 64 files). A call that
+---raises an error changes nothing.
+---
+---Since: 2.77.0
+---
+---```lua
+------ effects/sparks.json:
+------ { "objects": [ { "frames": [0, 30], "count": 40, "move": "emitted",
+------     "from": { "bone": "" }, "to": { "bone": "", "offset": [0, 1, 0] },
+------     "emit": { "frames": [0, 20], "life": 12, "length": 0.8, "spread": [10, 90] },
+------     "pictures": "spark.png", "size": [0.2, 0.05], "fade_out": 6, "blend": "add" } ] }
+---rq.battle.effect({ id = "mymod:sparks", file = "effects/sparks.json" })
+---```
+---@param def rq.EffectDef The effect.
+---@return rq.EffectRow row The effect as read.
+function battle.effect(def) end
+
+---Lists the mods' 3D effects (`rq.battle.effect`), in the order they were first made.
+---
+---Since: 2.77.0
+---
+---```lua
+---for _, e in ipairs(rq.battle.effects()) do rq.log(e.id, e.file, e.first, e.last) end
+---```
+---@return rq.EffectRow[] list The effects.
+function battle.effects() end
+
+---What `rq.battle.play_effect` takes.
+---@class rq.EffectPlay
+---@field on? integer The enemy it plays on, by its place, 1 to 5: its places named `target` are the monster's place, `bone` its bones. Default: none, so it plays at `at`.
+---@field at? number[] The point it plays at, `{ x, y, z }` in metres, each -100 to 100 (x to the view's right, y up, z away from the camera): its places named `target` are this point, and a `bone` place is the point too. Not with `on`. Default: `{ 0, 0, 0 }`, the middle front place's ground.
+---@field bone? string The bone its places name `""` (`{ "bone": "" }`), 1 to 64 bytes, as `rq.battle.bones` gives them. Default: none, so those places are the monster's place.
+---@field wait? boolean Whether the call returns only once the effect has ended, which needs a job from `rq.spawn`. Default: false.
+
+---A play of a 3D effect (`rq.battle.play_effect`).
+---@class rq.EffectHandle
+---@field id string The effect's id.
+---@field first integer Its first frame.
+---@field last integer Its last frame.
+---@field frame fun(): number|nil The frame it is at, from `first` to `last` (fractional: the game's 3D runs at its own rate); nil once it has ended or been stopped.
+---@field playing fun(): boolean Whether it still plays.
+---@field stop fun() Ends it now; nothing after it has ended.
+
+---Plays a mod's 3D effect (`rq.battle.effect`) in the fight: on an enemy and its bones, or at a
+---point of the fight.
+---
+---The effect runs from its first frame to its last at 30 frames a second, at the game's speed
+---(Config's and `rq.speed`), drawn in the fight's 3D view with the monsters and the background, then
+---ends by itself; `stop` on the handle ends it before. On an enemy, it follows the monster: its
+---places on the target and its bones move with it. A place on a bone the monster's model lacks is
+---drawn at the monster's place (a line in `logs\rqmod.log`, once). The end of the fight ends every
+---effect still playing. Up to 64 play at once.
+---
+---With `wait`, the call holds the job it is called from until the effect has ended (or the fight
+---has), then returns its handle; without it, it returns at once.
+---
+---Returns nil and why when it cannot play: outside a fight ("not in a fight"), no monster at the
+---place `on` ("no monster at place 2"), a monster drawn with no 3D model, 64 effects playing already,
+---or the effect's pictures or models not built (the reason given).
+---
+---Raises an error for an id no mod made, an `opts` that is not a table, an unknown option, `on` not
+---a place 1 to 5, `at` not a point of three numbers each -100 to 100, both `on` and `at`, a `bone`
+---that is not a text of 1 to 64 bytes, a `wait` that is not a boolean, and `wait` outside a job from
+---`rq.spawn`.
+---
+---Since: 2.77.0
+---
+---```lua
+---rq.spawn(function()
+---  local sparks = rq.battle.play_effect("mymod:sparks", { on = 2, bone = "B_head" })
+---  rq.battle.play_effect("mymod:quake", { at = { 0, 0, 0.5 }, wait = true })
+---  rq.log("the quake is over; the sparks play: " .. tostring(sparks and sparks.playing()))
+---end)
+---```
+---@param id string The effect's id.
+---@param opts? rq.EffectPlay Where and how it plays.
+---@return rq.EffectHandle|nil handle The play; nil when it cannot play.
+---@return string? why Why it cannot play.
+function battle.play_effect(id, opts) end
+
+---Lists the bones of the enemy at a place, by the names an effect's places and
+---`rq.battle.play_effect`'s `bone` take.
+---
+---Returns nil outside a fight and for a place with no monster. A bone's name is its model's, as Rance
+---Browser's 3D tab shows it with the model's bones; two bones may share a name.
+---
+---Raises an error for a place that is not 1 to 5.
+---
+---Since: 2.77.0
+---
+---```lua
+---local bones = rq.battle.bones(2)
+---if bones then rq.log(table.concat(bones, ", ")) end
+---```
+---@param on integer The enemy's place, 1 to 5.
+---@return string[]|nil bones Its bones, in its model's order.
+function battle.bones(on) end
+
 ---Decides every accuracy check, of allies and enemies, until `force_hit(nil)`.
 ---
 ---The rest of the check runs as usual, so a miss still shows in the log, and a hit can still do 0
@@ -11378,7 +11526,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.76.1"
+rq.version = "2.77.0"
 
 rq.units = units
 rq.items = items

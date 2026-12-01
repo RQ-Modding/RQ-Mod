@@ -243,6 +243,10 @@ void ReignEngine_update_models(void)
 		if (plugins[i])
 			RE_update_model(plugins[i]);
 	}
+#ifdef RQ_MODLOADER
+	// RQ MOD: a mod's 3D effects that reached their last frame (modloader_effect.c).
+	rq_effect_reap();
+#endif
 }
 
 static struct RE_instance *get_instance(unsigned plugin, unsigned instance)
@@ -296,6 +300,9 @@ bool ReignEngine_ReleasePlugin(int handle)
 	RE_plugin_free(plugins[handle]);
 	plugins[handle] = NULL;
 	rq_pending_clear(handle);
+#ifdef RQ_MODLOADER
+	rq_effect_plugin_gone(handle);
+#endif
 	return true;
 }
 
@@ -311,7 +318,12 @@ static bool ReignEngine_UnbindPlugin(int handle)
 
 static bool ReignEngine_BuildModel(int plugin, int pass_time)
 {
-	return RE_build_model(RE_get_plugin(plugin), pass_time);
+	bool ok = RE_build_model(RE_get_plugin(plugin), pass_time);
+#ifdef RQ_MODLOADER
+	// RQ MOD: a mod's 3D effects that reached their last frame (modloader_effect.c).
+	rq_effect_reap();
+#endif
+	return ok;
 }
 
 static int ReignEngine_CreateInstance(int plugin)

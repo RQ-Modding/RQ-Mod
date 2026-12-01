@@ -110,13 +110,22 @@ static GLuint upload_texture(struct cg *cg, bool *has_alpha_out)
 	return texture;
 }
 
+// RQ MOD: a model built from a glTF file its caller holds (an effect's model, model_load_glb), in
+// the place of the one RE_mod_model gives for its path, while model_load runs.
+static struct rq_glb *glb_given;
+
+static struct rq_glb *mod_model(const char *path)
+{
+	return glb_given ? glb_given : RE_mod_model(path);
+}
+
 // RQ MOD: `kind` (enum pol_texture_type, or 0) is how the material uses the texture. A mod's
 // picture (RE_mod_texture) is drawn in the place of the game's with the game's alpha kind, and
 // has_alpha is the game's, so the material's alpha map and transparency stay as the game made them.
 // A mod's own model (RE_mod_model) has its pictures in its file, under the names it gave them.
 static GLuint load_texture(struct archive *aar, const char *path, const char *name, bool *has_alpha_out, int kind)
 {
-	struct rq_glb *glb = RE_mod_model(path);
+	struct rq_glb *glb = mod_model(path);
 	if (glb) {
 		struct cg *cg = rq_glb_picture(glb, name);
 		return cg ? upload_texture(cg, has_alpha_out) : 0;
@@ -581,7 +590,7 @@ struct model *model_load(struct archive *aar, const char *path)
 
 	// RQ MOD: a mod's own model (RE_mod_model) is built from its glTF file in the place of the
 	// game's .POL, .amt and .opr files.
-	struct rq_glb *glb = RE_mod_model(path);
+	struct rq_glb *glb = mod_model(path);
 	struct amt *amt = NULL;
 	struct pol *pol = glb ? rq_glb_pol(glb) : load_pol(aar, path, basename, &amt);
 	if (!pol)
@@ -719,6 +728,16 @@ struct model *model_load(struct archive *aar, const char *path)
 	if (amt)
 		amt_free(amt);
 	pol_free(pol);
+	return model;
+}
+
+// RQ MOD: a model built from `glb` (rq_glb.h), which its caller holds, under the name `path`: an
+// effect's model object (rq_effect.c).
+struct model *model_load_glb(struct archive *aar, const char *path, struct rq_glb *glb)
+{
+	glb_given = glb;
+	struct model *model = model_load(aar, path);
+	glb_given = NULL;
 	return model;
 }
 

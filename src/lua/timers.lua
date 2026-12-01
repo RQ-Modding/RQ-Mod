@@ -9,7 +9,7 @@
 -- A coroutine that waits inside one of the game's calls (rq.ui.confirm, rq.battle.start) runs the
 -- game's own loop, and rq.on_frame keeps running in it: such a coroutine is "normal", not
 -- "suspended", so it is left until the call returns, as scene.lua does with its scene.
-local rq = ...
+local rq, priv = ...
 
 local function logf(fmt, ...)
   rq.log(string.format(fmt, ...))
@@ -154,6 +154,13 @@ end
 
 -- Only a job from rq.spawn: a coroutine that something else drives (a scene, a mod's own) would be
 -- resumed from two places.
+local function in_job()
+  local co, main = coroutine.running()
+  return not main and jobs[co] ~= nil and coroutine.isyieldable()
+end
+-- For the calls that wait in a job and say so before they start (lua/effects.lua's wait).
+priv.in_job = in_job
+
 local function current(name)
   local co, main = coroutine.running()
   if main or not jobs[co] or not coroutine.isyieldable() then

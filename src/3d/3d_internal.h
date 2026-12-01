@@ -255,6 +255,8 @@ void RE_instance_update_local_transform(struct RE_instance *inst);
 // model.c
 
 struct model *model_load(struct archive *aar, const char *path);
+struct rq_glb;
+struct model *model_load_glb(struct archive *aar, const char *path, struct rq_glb *glb);
 void model_free(struct model *model);
 struct model *model_create_sphere(int r, int g, int b, int a);
 
@@ -378,6 +380,9 @@ struct pae {
 	struct hash_table *textures; // name -> struct billboard_texture*
 	int nr_objects;
 	struct pae_object *objects;
+	// RQ MOD: a mod's effect (rq_effect.c), whose bone places are the bone's place plus an offset
+	// in the fight's metres; the game's offsets are points of the model's rest pose the bone carries.
+	bool rq_places;
 };
 
 struct pae_object {
@@ -440,6 +445,9 @@ struct particle_effect {
 	struct pae *pae;
 	struct particle_object *objects;  // pae->nr_objects elements
 	bool camera_quake_enabled;
+	// RQ MOD: the bone a place with no bone's name takes (Shift-JIS), as the play names it
+	// (rq.battle.play_effect's bone), or NULL.
+	char *rq_bone;
 };
 
 struct particle_object {

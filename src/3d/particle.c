@@ -506,6 +506,22 @@ static struct RE_instance *get_target(struct RE_instance *inst, int index)
 	return inst->plugin->instances[target_id];
 }
 
+// RQ MOD: a mod's bone place: the bone's own place as the model's motion moves it (its rest place,
+// the inverse of its inverse bind matrix, carried by its skinning), plus the offset in the fight's
+// metres. The game's .pae offsets go through the skinning themselves, so an offset of 0 there is
+// the model's origin.
+static bool rq_bone_place(struct RE_instance *target, int bone, vec3 offset, vec3 out)
+{
+	if (!target || !target->model || (unsigned)bone >= (unsigned)target->model->nr_bones)
+		return false;
+	mat4 rest;
+	glm_mat4_inv(target->model->bones[bone].inverse_bind_matrix, rest);
+	if (!RE_instance_trans_local_pos_to_world_pos_by_bone(target, bone, rest[3], out))
+		return false;
+	glm_vec3_add(out, offset, out);
+	return true;
+}
+
 static void eval_pos_for_object(struct RE_instance *inst, struct particle_position *pp, vec3 dest)
 {
 	glm_vec3_zero(dest);
@@ -526,10 +542,20 @@ static void eval_pos_for_object(struct RE_instance *inst, struct particle_positi
 		case PARTICLE_POS_UNIT_BONE:
 			{
 				struct RE_instance *target = get_target(inst, unit->bone.target_index);
-				int bone = RE_instance_get_bone_index(target, unit->bone.name);
+				// RQ MOD: a place with no bone's name takes the bone the play names.
+				const char *name = unit->bone.name;
+				if ((!name || !name[0]) && inst->effect && inst->effect->rq_bone)
+					name = inst->effect->rq_bone;
+				int bone = RE_instance_get_bone_index(target, name);
 				vec3 target_pos;
-				if (RE_instance_trans_local_pos_to_world_pos_by_bone(target, bone, unit->bone.offset, target_pos))
+				bool rq = inst->effect && inst->effect->pae && inst->effect->pae->rq_places;
+				if (rq ? rq_bone_place(target, bone, unit->bone.offset, target_pos)
+				       : RE_instance_trans_local_pos_to_world_pos_by_bone(target, bone, unit->bone.offset, target_pos))
 					glm_vec3_add(dest, target_pos, dest);
+				else if (target)
+					// RQ MOD: a bone the target's model lacks (or a target with no model): the
+					// offset from the target's place, not from the world's origin.
+					glm_vec3_addadd(target->pos, unit->bone.offset, dest);
 				else
 					glm_vec3_add(dest, unit->bone.offset, dest);
 			}
@@ -746,6 +772,7 @@ void particle_effect_free(struct particle_effect *effect)
 		free(obj->instances);
 	}
 	free(effect->objects);
+	free(effect->rq_bone);
 	free(effect);
 }
 

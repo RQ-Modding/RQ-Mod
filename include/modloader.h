@@ -623,7 +623,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.76.1"
+#define RQ_VERSION "2.77.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -690,6 +690,13 @@ void rq_reign_model_changed(const char *key);
 /* hll/ReignEngine.c: a plugin lit by its light while `on` (a mod's fight background's light); its
  * lighting draw option, or -1 for no such plugin. */
 int rq_reign_set_lit(int plugin, bool on);
+/* modloader_effect.c (2.77.0): a mod's 3D effects (lua/effects.lua) in the private table at priv;
+ * rq_effect_reap, after the plugins' motions move on (MarmotModelEngine's Update, which Rance Quest
+ * calls once a frame, and BuildModel), releases the instances of the effects that reached their
+ * last frame, before they are drawn again; rq_effect_plugin_gone forgets a released plugin's. */
+void rq_effect_private(struct lua_State *L, int priv);
+void rq_effect_reap(void);
+void rq_effect_plugin_gone(int plugin);
 void rq_random_seed(int seed);
 void rq_random_fix(int value);
 int rq_random_int(int max);

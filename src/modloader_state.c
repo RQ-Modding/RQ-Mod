@@ -221,6 +221,8 @@ void rq_state_private(lua_State *L, int priv)
 	rq_texture_private(L, priv);
 	/* 2.73.0: a mod's model of its own file (lua/monster.lua). */
 	rq_model_private(L, priv);
+	/* 2.77.0: a mod's 3D effects (lua/effects.lua). */
+	rq_effect_private(L, priv);
 	/* 2.45.0: trying the game's code on a character, then putting it back (lua/skills.lua). */
 	lua_pushcfunction(L, rq_lua_keep);
 	lua_setfield(L, priv, "keep");

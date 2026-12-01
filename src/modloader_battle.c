@@ -2130,6 +2130,8 @@ extern const char rq_timers_lua[];
 extern const unsigned rq_timers_lua_len;
 extern const char rq_backgrounds_lua[];
 extern const unsigned rq_backgrounds_lua_len;
+extern const char rq_effects_lua[];
+extern const unsigned rq_effects_lua_len;
 extern const char rq_monster_lua[];
 extern const unsigned rq_monster_lua_len;
 extern const char rq_combat_lua[];
@@ -2208,6 +2210,9 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	run_embedded(L, rq_index, rq_backgrounds_lua, rq_backgrounds_lua_len, "=backgrounds");
 	/* rq.after, every, spawn, wait and wait_until (lua/timers.lua, loader 2.33.0). */
 	run_embedded(L, rq_index, rq_timers_lua, rq_timers_lua_len, "=timers");
+	/* rq.battle.effect, play_effect, effects and bones (lua/effects.lua, loader 2.77.0): a 3D
+	 * effect of a mod's own in a fight. After timers, whose rq.wait_until holds a play's job. */
+	run_embedded(L, rq_index, rq_effects_lua, rq_effects_lua_len, "=effects");
 	/* rq.battle.on_order, familiar, escape, set_ambush, on_log and log; rq.combat.on_stun,
 	 * on_poison, on_counter, on_heal and on_escape (lua/combat.lua, loader 2.37.0). After monster,
 	 * which builds the familiar. */
