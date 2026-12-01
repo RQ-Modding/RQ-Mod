@@ -847,7 +847,7 @@ function dungeon.look(def) end
 ---cell named); a prop with no `kind` or `at`, a wall's
 ---prop with no `face`, a standing one with a `face` or a `shift`, a prop with a key a prop does not
 ---have, a kind the skin does not have, a `shift` outside -2 to 2
----or on a tile prop, more than 256 props, a prop on a solid cell, a ramp or stairs, against a side of
+---or on a tile prop, more than 1024 props, a prop on a solid cell, a ramp or stairs, against a side of
 ---its cell with no wall, over open floor beside its wall, over a side whose floor is not as high as its
 ---cell's, or on a face another prop's tile takes; and its markers against its cells: no start, a
 ---marker on a solid cell, a ramp or stairs or that the start does not reach (a ledge between floors of

@@ -56,7 +56,7 @@ The release's `xsystem4.exe` is linked with these libraries from [MSYS2](https:/
 | GCC runtime (libgcc, libstdc++, libatomic) | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | `gcc` |
 | [mingw-w64](https://www.mingw-w64.org/) runtime (with its libssp) and winpthreads | ZPL-2.1, MIT and public domain | `crt`, `winpthreads` |
 
-MSYS2 installs no license file for libvorbis and LAME, so this repository carries them in `dist/xsystem4/licenses/`. `rance-browser.exe`, `rq-scene-editor.exe` and `rq-map-editor.exe` are linked with some of the same libraries; their own credits are in `xsystem4/licenses/rance-browser/`, `xsystem4/licenses/rq-scene-editor/` and `xsystem4/licenses/rq-map-editor/`.
+MSYS2 installs no license file for libvorbis and LAME, so this repository carries them in `dist/xsystem4/licenses/`. `rance-browser.exe`, `rq-scene-editor.exe` and `rq-map-editor.exe` are linked with some of the same libraries (`rq-map-editor.exe` plays no sound, so it has neither libsndfile nor its codecs); their own credits are in `xsystem4/licenses/rance-browser/`, `xsystem4/licenses/rq-scene-editor/` and `xsystem4/licenses/rq-map-editor/`.
 
 Rance Quest Magnum is © AliceSoft. RQ MOD contains no game data; you need your own copy of the game.
 
