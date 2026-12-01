@@ -3857,6 +3857,116 @@ void rq_glb_free(struct rq_glb *glb)
 	free(glb);
 }
 
+/* ---- a fight background's check ---- */
+
+const float rq_glb_fight_places[RQ_GLB_FIGHT_PLACES][2] = {
+	{ -1.f, 0.f }, { -0.65f, -1.f }, { 0.f, 0.f }, { 0.65f, -1.f }, { 1.f, 0.f }
+};
+
+/* How far before the fight's camera a point lies, along its view. */
+static float fight_depth(const float *p)
+{
+	float a = RQ_GLB_FIGHT_PITCH * 0.017453293f;
+	return (p[1] - RQ_GLB_FIGHT_CAMERA_Y) * -sinf(a) + (p[2] - RQ_GLB_FIGHT_CAMERA_Z) * -cosf(a);
+}
+
+/* The height of the triangle a b c at x, z, when the point lies over it (seen from above). */
+static bool height_over(const float *a, const float *b, const float *c, float x, float z, float *y)
+{
+	float d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+	if (fabsf(d) < 1e-9f)
+		return false;
+	float u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d;
+	float v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+	float w = 1.f - u - v;
+	if (u < -1e-5f || v < -1e-5f || w < -1e-5f)
+		return false;
+	*y = u * a[1] + v * b[1] + w * c[1];
+	return true;
+}
+
+int rq_glb_background_check(const struct rq_glb *glb, struct rq_glb_report *report,
+                            bool floor_out[RQ_GLB_FIGHT_PLACES])
+{
+	/* a kind for each place, so each is named (a kind gives MAX_PER_KIND lines) */
+	static const char *const no_floor[RQ_GLB_FIGHT_PLACES] = {
+		"backgrounds with no floor under place 1", "backgrounds with no floor under place 2",
+		"backgrounds with no floor under place 3", "backgrounds with no floor under place 4",
+		"backgrounds with no floor under place 5",
+	};
+	struct build b;
+	memset(&b, 0, sizeof b);
+	if (report)
+		memset(report, 0, sizeof *report);
+	b.report = report;
+	b.glb = (struct rq_glb *)glb;
+	bool floor[RQ_GLB_FIGHT_PLACES] = { false };
+	bool seen = false;
+	int far = 0;
+	const struct pol *pol = glb ? glb->pol : NULL;
+
+	if (!pol) {
+		problem(&b, true, "backgrounds with nothing to draw", "the file has nothing to draw");
+		goto done;
+	}
+	for (uint32_t m = 0; m < pol->nr_meshes; m++) {
+		const struct pol_mesh *pm = pol->meshes[m];
+		if (!pm)
+			continue;
+		for (uint32_t t = 0; t < pm->nr_triangles; t++) {
+			const float *p[3];
+			int past = 0;
+			for (int k = 0; k < 3; k++) {
+				uint32_t vi = pm->triangles[t].vert_index[k];
+				p[k] = vi < pm->nr_vertices ? pm->vertices[vi].pos : NULL;
+			}
+			if (!p[0] || !p[1] || !p[2])
+				continue;
+			for (int k = 0; k < 3; k++) {
+				float d = fight_depth(p[k]);
+				if (d > 0.5f)
+					seen = true;
+				if (d > RQ_GLB_FIGHT_FAR)
+					past++;
+			}
+			if (past == 3)
+				far++;
+			for (int i = 0; i < RQ_GLB_FIGHT_PLACES; i++) {
+				float y;
+				if (!floor[i] && height_over(p[0], p[1], p[2], rq_glb_fight_places[i][0], rq_glb_fight_places[i][1], &y)
+				    && fabsf(y) <= 0.5f)
+					floor[i] = true;
+			}
+		}
+	}
+	if (!seen) {
+		problem(&b, true, "backgrounds behind the camera", "every point of the file lies behind the fight's camera, so "
+		        "a fight shows none of it: the camera stands 3.4 m south of the middle place (Blender's -Y), 0.7 m "
+		        "up, and looks north (Blender's +Y)");
+		goto done;
+	}
+	for (int i = 0; i < RQ_GLB_FIGHT_PLACES; i++) {
+		if (!floor[i])
+			problem(&b, false, no_floor[i], "no floor within 0.5 m of 0 m under the monsters' place %d (%.2f m east, "
+			        "%.0f m north of the middle place; in Blender X %.2f, Y %.0f): a monster there stands on air", i + 1,
+			        rq_glb_fight_places[i][0], 0.f - rq_glb_fight_places[i][1], rq_glb_fight_places[i][0],
+			        0.f - rq_glb_fight_places[i][1]);
+	}
+	if (far)
+		problem(&b, false, "backgrounds past the view's end", "%d triangles lie wholly past 50 m from the fight's "
+		        "camera, where its view ends: they are never drawn", far);
+	if (glb->info.bones > 0 || glb->info.animations > 0)
+		problem(&b, false, "backgrounds that move", "a fight background is drawn still: its %d bones and %d "
+		        "animations are not played, its meshes drawn as they stand at rest", glb->info.bones,
+		        glb->info.animations);
+done:
+	report_rest(&b);
+	free(b.kinds);
+	if (floor_out)
+		memcpy(floor_out, floor, sizeof floor);
+	return b.nerrors;
+}
+
 /* ---- copies for model.c ---- */
 
 static void *dup_array(const void *src, size_t n, size_t each)

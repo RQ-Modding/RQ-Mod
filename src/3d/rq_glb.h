@@ -268,4 +268,26 @@ int rq_glb_room_check(const struct rq_glb *glb, const struct rq_glb_marks *marks
 enum { RQ_GLB_CELL_OFF, RQ_GLB_CELL_FLOOR, RQ_GLB_CELL_REACHED };
 bool rq_glb_room_cells(const struct rq_glb *glb, const struct rq_glb_marks *marks, uint8_t *cells, float *height);
 
+/* A fight as CBattleMode sets it (InitCamera, InitProjection, CMonsterList::Align), in a file's
+ * space (glTF's, the game's z turned over): the camera RQ_GLB_FIGHT_CAMERA_Y up and
+ * RQ_GLB_FIGHT_CAMERA_Z in front of the middle place, looking toward -z and RQ_GLB_FIGHT_PITCH
+ * degrees down, its view ending at RQ_GLB_FIGHT_FAR metres; the monsters' five places at 0 m, x and
+ * z in rq_glb_fight_places (the front three at z 0, the back two 1 m further). */
+#define RQ_GLB_FIGHT_CAMERA_Y 0.7f
+#define RQ_GLB_FIGHT_CAMERA_Z 3.4f
+#define RQ_GLB_FIGHT_PITCH 4.8f
+#define RQ_GLB_FIGHT_FAR 50.f
+#define RQ_GLB_FIGHT_PLACES 5
+extern const float rq_glb_fight_places[RQ_GLB_FIGHT_PLACES][2];
+
+/*
+ * Checks a file as a fight background (rq.battle.background), by the fight's camera and places:
+ * an error when every point lies behind the camera (a fight shows none of it); notes for each place
+ * with no floor within 0.5 m of 0 m under it (floor, may be NULL, gets for each place whether it has
+ * one), for the triangles wholly past the view's end, and for bones and animations, which a
+ * background does not play. The report (may be NULL) gets the problems. The number of errors.
+ */
+int rq_glb_background_check(const struct rq_glb *glb, struct rq_glb_report *report,
+                            bool floor[RQ_GLB_FIGHT_PLACES]);
+
 #endif /* RQ_GLB_H */
