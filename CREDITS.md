@@ -6,7 +6,7 @@ RQ MOD is a fork. Most of this code was written by other people.
 | --- | --- | --- | --- |
 | [xsystem4](https://github.com/nunuhara/xsystem4) | Nunuhara Cabbage, kichikuou and contributors | GPL-2.0-or-later | the engine (`src/`, `include/`, `shaders/`) |
 | [libsys4](https://github.com/nunuhara/libsys4) | Nunuhara Cabbage and contributors | GPL-2.0-or-later | `subprojects/libsys4` |
-| [Lua 5.4.7](https://www.lua.org/) | Lua.org, PUC-Rio | MIT | `third_party/lua` |
+| [Lua 5.4.9](https://www.lua.org/) | Lua.org, PUC-Rio | MIT | `third_party/lua` |
 | [cJSON](https://github.com/DaveGamble/cJSON) | Dave Gamble and contributors | MIT | `src/cJSON.c` |
 | [PL_MPEG](https://github.com/phoboslab/pl_mpeg) | Dominic Szablewski | MIT | `include/pl_mpeg.h`, the movie player (`src/movie_plmpeg.c`); Rance Quest plays no movie |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | Johannes Kuhlmann and contributors | MIT | `third_party/cgltf`, the glTF reader under the converter of a mod's own 3D models (`src/3d/rq_glb.c`) |

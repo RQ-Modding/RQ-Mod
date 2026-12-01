@@ -1,8 +1,42 @@
 # RQ MOD changes to Lua
 
-This folder is Lua 5.4.7, built into the engine (`src/meson.build`, `onelua.c`). It is Lua's own code
-with the changes below. Each one is marked `RQ MOD` in the source. Carry them over when Lua is
-updated, and run Lua's own test suite on the result.
+This folder is Lua 5.4.9, built into the engine (`src/meson.build`, `onelua.c`): the tag `v5.4.9` of
+github.com/lua/lua without its `testes` folder, whose `.c` and `.h` files are those of lua.org's
+`lua-5.4.9.tar.gz`. It is Lua's own code with the changes below. Each one is marked `RQ MOD` in the
+source. Carry them over when Lua is updated, and run Lua's own test suite on the result.
+
+It was Lua 5.4.7 until loader 2.76.0. Loader 2.76.1 took 5.4.9 for lua.org's fixes since 5.4.7,
+among them the compiler's wrong code for a table in an enclosing function's local indexed by a
+comparison (`T[x == 1]` inside a function read or wrote whatever a register held whenever the
+comparison was true; 5.4.7's bug list, "Wrong code generation for indices with comparisons").
+
+## Updating Lua
+
+1. Take the release's tag from github.com/lua/lua, without `testes`. Check that its `.c` and `.h`
+   files are the release's `src` (lua.org's `lua-5.4.x.tar.gz`, its sha256 on lua.org's download
+   page), line endings aside.
+2. Put it in this folder and carry the changes below over: the `diff -u` of the old tag's `lvm.c` and
+   `onelua.c` against this folder's, applied to the new ones. The diff from the old folder to the new
+   one is then the diff between the two tags, and nothing else.
+3. Run Lua's test suite, as below, and name the new release in this file, the engine's `README.md`
+   and `CREDITS.md`, and the first line of `dist/lua/rq.lua`.
+
+## Running Lua's test suite
+
+The suite is `lua-5.4.x-tests` from lua.org, run with two builds of this folder made with MSYS2's
+UCRT64 gcc:
+
+- the console interpreter, `gcc -O2 -std=c99 -o lua.exe onelua.c -lm`, which has both changes;
+- one with Lua's internal test library, as Lua's own `makefile` builds it: every `l*.c` file but
+  `onelua.c` compiled apart, `gcc -O0 -g -std=c99 -DLUA_USER_H='"ltests.h"' ... -o lua.exe -lm`. It
+  has change 1, not change 2, which lives in `onelua.c`. It runs the parts the console interpreter
+  skips ("testC not active"): the C API, the opcodes, the collector's states, memory checked.
+
+In the suite's folder, with each:
+`lua -e "_port=true; local n=0; os.tmpname=function() n=n+1; return [[C:\some\dir\t]]..n end" all.lua`.
+On Windows `os.tmpname` names a file at the root of the drive, which `files.lua` and `verybig.lua`
+cannot write, so it is pointed at a folder you can write to. `all.lua` runs every file and ends with
+`final OK !!!`; on Windows it also skips `string.format`'s `%a` modifiers.
 
 ## 1. A tail call into another chunk is a plain call (loader 2.24.1)
 
@@ -25,10 +59,8 @@ What it costs:
   "stack overflow" at about 499,000 levels.
 - `debug.traceback` shows those frames where it showed `(...tail calls...)`.
 
-Lua's test suite (`lua-5.4.7-tests` from lua.org, every file, run with `_port=true`) passes on the
-changed VM as on the unchanged one (2026-11-10). On Windows, `os.tmpname` names a file at the root
-of the drive, so `verybig.lua` and `files.lua` need it pointed at a folder you can write to:
-`lua -e "_port=true; local n=0; os.tmpname=function() n=n+1; return [[C:\some\dir\t]]..n end" files.lua`.
+Lua's test suite passes on the changed VM as on the unchanged one: `lua-5.4.7-tests` on 5.4.7
+(2026-11-10, the console interpreter), `lua-5.4.9-tests` on 5.4.9 (2026-12-01, both builds).
 
 ## 2. File names in UTF-8 on Windows (loader 2.64.0)
 
@@ -44,4 +76,5 @@ outside ASCII, and no code page can spell every folder's name.
 
 What it costs: a name in the system's code page whose bytes happen to be valid UTF-8 is read as UTF-8.
 
-Lua's test suite has not been run on this change.
+Lua's test suite (`lua-5.4.9-tests`, 2026-12-01, the console interpreter) passes on it, as on Lua
+5.4.9 unchanged. The suite names its files in ASCII.

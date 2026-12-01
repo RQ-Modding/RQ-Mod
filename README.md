@@ -125,7 +125,7 @@ Rance Quest plays no movie, so the release has no FFmpeg: meson builds xsystem4'
 | `tools/rqmod-ctl/` | Command-line client for the agent pipe, used by test scripts |
 | `tools/rqmod-aff/` | `rqmod-aff`: builds an `.aff` animation from PNG frames and WAV sounds, checks a Flash file by the engine's rules, unpacks the game's |
 | `res/` | Icon and Windows resources |
-| `third_party/lua/` | Lua 5.4.7 |
+| `third_party/lua/` | Lua 5.4.9, with RQ MOD's changes in `RQ-PATCHES.md` |
 | `subprojects/` | libsys4, Rance Browser, RQ Scene Editor and RQ Map Editor, as git submodules (the three programs have their own repositories) |
 | everything else | The xsystem4 engine |
 

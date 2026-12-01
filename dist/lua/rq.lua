@@ -1,5 +1,5 @@
 ---@meta rq
---- LuaLS / LuaCats definitions for the in-engine `rq` API (Lua 5.4.7).
+--- LuaLS / LuaCats definitions for the in-engine `rq` API (Lua 5.4.9).
 ---
 --- Point LuaLS at this file (or the folder that contains it):
 ---   .luarc.json next to mods\:
@@ -11378,7 +11378,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.76.0"
+rq.version = "2.76.1"
 
 rq.units = units
 rq.items = items
