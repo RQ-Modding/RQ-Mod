@@ -3493,7 +3493,7 @@ function debug.action(action) end
 ---@field picture_mb number The pixels of the still and composed pictures read and kept, in MB: at most 128 once a picture is drawn (see `rq.image`). Since 2.71.0.
 ---@field picture_decodes integer The pictures read since the game started, again after being let go too. Since 2.71.0.
 ---@field picture_drops integer The pictures let go to keep within 128 MB since the game started. Since 2.71.0.
----@field models integer The mods' models of their own files (`rq.monster.model`'s `file`). Since 2.73.0.
+---@field models integer The mods' models of their own files (`rq.monster.model`'s `file`, `rq.dungeon.look`, `figure` and `room`, and since 2.76.0 `rq.battle.background`). Since 2.73.0.
 ---@field model_mb number Their files, kept in memory while the game runs, in MB. Since 2.73.0.
 ---@field hd boolean The last frame showed HD mode's frame (`rq.ui.window`'s `hd_shown`). Since 2.72.0.
 ---@field hd_ms number The time HD mode's second drawing of the frame takes the CPU, in ms, smoothed; 0 before the first. Since 2.72.0.
@@ -8220,7 +8220,7 @@ function battle.skill_usable(actor, skill_no) end
 ---@field strong? boolean Needs `boss`. The game's stronger boss (`◆敵強化率` 130): a "+" on the name and ×1.3 in world 1; HP ×2 and ×1.3 in worlds 2 and 3. Since 2.36.0.
 ---@field double_hp? boolean Needs `boss`. Each enemy's HP twice (four times in world 3), after `rq.monster.on_create`. With `strong`, both apply. Since 2.36.0.
 ---@field names? table<integer, string> A name per rank, 1 to 5, shown in the fight in place of the monster's; `""` keeps the monster's. Since 2.36.0.
----@field background? integer|string A background for this fight: a number or a name from `rq.battle.backgrounds`. The map's own is put back after. Since 2.36.0.
+---@field background? integer|string A background for this fight: a number or a name from `rq.battle.backgrounds`, or a mod's background's id (`rq.battle.background`, since 2.76.0). The map's own is put back after. Since 2.36.0.
 ---@field music? integer|string The fight's music: a game track (`rq.ids.music`) or a file in the calling mod's folder. It plays over the game's choice and over `rq.music.on_play`'s callbacks, which still see the game's track. Since 2.36.0.
 ---@field escape? integer The escape chance, 0 to 100, in a boss fight too. It is written after the game's own and before every `rq.battle.on_start` callback. Since 2.36.0.
 ---@field gold? integer The gold the fight pays, 0 or more: `rq.battle.on_reward`'s `ctx.gold` before the mods' callbacks, which may still change it. Default: the game's. Since 2.36.0.
@@ -8274,25 +8274,75 @@ function battle.skill_usable(actor, skill_no) end
 ---@return rq.FightResult info The end in detail and what the fight paid. Since 2.36.0.
 function battle.start(opts) end
 
----One of the game's fight backgrounds.
+---One of the game's fight backgrounds, or a mod's (`rq.battle.background`).
 ---@class rq.FightBackground
 ---@field no integer Its number, for `rq.battle.start`'s `background`.
----@field name string Its name, the picture's data name (`bgA_00_douk`).
+---@field name string Its name, the folder of its 3D background (`bgA_00_douk`); a mod's is "*g" and its number, a backslash and its file's name without the extension.
+---@field id? string A mod's background's id; nil for the game's. Since 2.76.0.
+---@field mod? string The mod that made it. Since 2.76.0.
+---@field file? string Its file, from that mod's folder. Since 2.76.0.
+---@field triangles? integer Its file's triangles. Since 2.76.0.
 
----Lists the game's fight backgrounds, in the game's order.
+---Lists the fight backgrounds: the game's, in the game's order, then the mods' own.
 ---
 ---Each map sets the background of its fights when it loads, by the map's kind;
----`rq.battle.start`'s `background` chooses one for its own fight.
+---`rq.battle.start`'s `background` chooses one for its own fight, and a quest map's, floor's or
+---area's `background` for the fights there.
 ---
 ---Raises an error before the game runs.
 ---
 ---Since: 2.36.0
+---Changed: 2.76.0 The mods' own backgrounds (`rq.battle.background`), with their ids.
 ---
 ---```lua
----for _, b in ipairs(rq.battle.backgrounds()) do rq.log(b.no, b.name) end
+---for _, b in ipairs(rq.battle.backgrounds()) do rq.log(b.no, b.name, b.id) end
 ---```
 ---@return rq.FightBackground[] list The backgrounds.
 function battle.backgrounds() end
+
+---What `rq.battle.background` takes.
+---@class rq.BackgroundDef
+---@field id string The background's id, 1 to 64 bytes, such as "mymod:arena": the `background` of `rq.battle.start` and of a quest map, floor or area.
+---@field file string A 3D background of the mod's own: a glTF 2.0 file inside the mod's folder, such as "backgrounds/arena.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
+
+---Makes a fight background of the mod's own: a 3D model of the mod's file, fought on as the game's
+---backgrounds are.
+---
+---The file (a glTF 2.0 file made in Blender, or another program that writes glTF) is read and
+---checked when this is called, as `rq.monster.model`'s `file` is: its problems are worded for its
+---maker, the error names the first ones and `logs\rqmod.log` lists every one. The background gets a
+---row of the game's list of fight backgrounds, its number made from the id (20000 to 29999), so a
+---save that keeps a fight's background keeps it. `rq.battle.start`'s `background` and a quest
+---map's, floor's or area's take the id, and `rq.battle.backgrounds()` lists it with its id.
+---
+---A fight draws it as it draws the game's backgrounds: by the game's fight camera, light and fog,
+---the enemies standing on the ground at 0 m, from 1 m left of the file's origin to 1 m right of it.
+---A file's bones and animations are not played: its meshes are drawn as they stand at rest (a note
+---in the log). Rance Browser exports each of the game's backgrounds as such a file, for Blender.
+---
+---Call it at the mod's top level, or later: the fights after the call fight on it. The mod that
+---made an id may call again, which changes its file from the next fight on it. A fight on the
+---number of a background whose mod is not loaded is fought on the game's Cave background, as the
+---game fights on a number it lacks; a quest's area whose background's id no mod makes now is fought
+---on its map kind's background (a line in `logs\rqmod.log`).
+---
+---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes, has
+---the number of another background or was made by another mod, an unknown field, and a `file` that
+---is not a text, outside the mod's folder, missing or larger than 64 MB, or that the game cannot
+---draw (with the file's problems). A call that raises an error changes nothing.
+---
+---Since: 2.76.0
+---
+---```lua
+---rq.battle.background({ id = "mymod:arena", file = "backgrounds/arena.glb" })
+---
+---rq.spawn(function()
+---  rq.battle.start({ enemies = { 0, rq.ids.monster.COCKROACH, 0 }, background = "mymod:arena" })
+---end)
+---```
+---@param def rq.BackgroundDef The background.
+---@return integer no Its number, 20000 to 29999 (`rq.battle.backgrounds`).
+function battle.background(def) end
 
 ---Decides every accuracy check, of allies and enemies, until `force_hit(nil)`.
 ---
@@ -8847,7 +8897,7 @@ function quests.edit(no, patch) end
 ---@field gold? integer The gold of a fight: the base the game draws from, 0 to 999999. Default 50.
 ---@field loot? "C"|"B"|"A"|"C+"|"B+"|"A+"|"A++"|integer What the chests hold: equipment of rank C, B or A; with `+` also an item bonus; `"A++"` rank A with a superior item; or one of the game's chest types (0, 11 to 14, 21 to 24, 31 to 34, 40). The appraisal fee per item follows: 100, 300, 600 or 800 gold. Default: by Rance's level (the game's 0, a fee of 99).
 ---@field music? integer The map's music, one of the game's map tracks (`◆マップ曲`). Default: the track the game's quests on that tileset use most.
----@field background? integer The fight background (`rq.battle.backgrounds`). Default: the tileset's.
+---@field background? integer|string The fight background: a number from `rq.battle.backgrounds`, or a mod's background's id (`rq.battle.background`, since 2.76.0). Default: the tileset's.
 ---@field traps? {shroom?: integer, shock?: integer, alarm?: integer, pit?: integer} The weights, 0 to 10, of the kinds a trap draws (`rq.dungeon.set_traps`). Default all 0: every trap is a shock, as in the game.
 ---@field groups? (integer|string)[] The enemy groups of the random fights and the placed enemies, 1 to 5: the game's numbers or a mod's group ids (`rq.monster.group`). Needed here or in each area.
 ---@field bonuses? {feats?: integer, enemies?: integer, level_ups?: integer} The quest bonuses' goals, 0 to 99 (0 or left out: no such bonus): the achievements found, the placed enemies beaten, the levels gained (`rq.QuestBonus`).
@@ -8882,7 +8932,7 @@ function quests.edit(no, patch) end
 ---@field gold? integer The floor's gold, over the map's.
 ---@field loot? "C"|"B"|"A"|"C+"|"B+"|"A+"|"A++"|integer The floor's loot, over the map's.
 ---@field music? integer The floor's music, over the map's.
----@field background? integer The floor's fight background, over the map's.
+---@field background? integer|string The floor's fight background, over the map's: a number or a mod's background's id.
 ---@field groups? (integer|string)[] The floor's groups, over the map's.
 
 ---An area of a mod's quest's map, in `rq.QuestMap.areas`.
@@ -8908,7 +8958,7 @@ function quests.edit(no, patch) end
 ---@field gold? integer The area's own gold.
 ---@field loot? "C"|"B"|"A"|"C+"|"B+"|"A+"|"A++"|integer The area's own loot.
 ---@field music? integer The area's own music.
----@field background? integer The area's own fight background.
+---@field background? integer|string The area's own fight background: a number or a mod's background's id.
 ---@field groups? (integer|string)[] The area's own groups.
 
 ---An object of a mod's quest's area, in `rq.QuestArea.objects`.
@@ -11242,7 +11292,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.75.0"
+rq.version = "2.76.0"
 
 rq.units = units
 rq.items = items

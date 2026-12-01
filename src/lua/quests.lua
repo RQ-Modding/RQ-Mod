@@ -2125,8 +2125,9 @@ local function check_settings(t, at)
     return at .. "loot must be \"C\", \"B\", \"A\", \"C+\", \"B+\", \"A+\", \"A++\" or one of the game's chest types"
   end
   if t.music ~= nil and not whole(t.music, 0, 9999) then return at .. "music must be one of the game's map tracks" end
-  if t.background ~= nil and not whole(t.background, 1, 9999) then
-    return at .. "background must be a fight background's number (rq.battle.backgrounds)"
+  if t.background ~= nil and not whole(t.background, 1, 29999)
+      and (type(t.background) ~= "string" or t.background == "") then
+    return at .. "background must be a fight background's number (rq.battle.backgrounds) or a mod's background's id"
   end
   local gr = t.groups
   if gr ~= nil then
@@ -2668,7 +2669,15 @@ end
 local function area_settings(m, ar, what)
   local ok, err = pcall(function()
     call("ＭＡＰ基礎型登録", ar.tileset)
-    if ar.background then set("◆戦闘背景番号", ar.background) end
+    local bg = ar.background
+    if type(bg) == "string" then
+      -- a mod's background by its id (rq.battle.background); one no mod makes now keeps the map
+      -- kind's background
+      local no = priv.background_of and priv.background_of(bg)
+      if not no then logf("%s: background: no mod makes a fight background %s now; the map kind's is fought on", what, bg) end
+      bg = no
+    end
+    if bg then set("◆戦闘背景番号", bg) end
     set("◆ＭＡＰ名前", ar.name)
     call("クエスト基本登録", ar.gold, ar.loot, ar.music)
     local t = m.traps

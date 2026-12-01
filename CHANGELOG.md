@@ -3,6 +3,14 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.76.0
+
+Fight backgrounds of a mod's own: a 3D background made in Blender, fought on as the game's own.
+- **`rq.battle.background`** (`rq.BackgroundDef`: `id`, `file`): a glTF 2.0 file inside the mod's folder (a `.glb`, or a `.gltf` with its files beside it), read and checked at the call as `rq.monster.model`'s `file` is (its problems in its maker's words, the error naming the first ones and `logs\rqmod.log` every one), becomes a row of the game's list of fight backgrounds after the game's own, its number 20000 to 29999 made from the id, so a save that keeps a fight's background keeps it. A fight loads it as it loads the game's backgrounds, by the game's fight camera, light and fog. A file's bones and animations are not played: its meshes are drawn as they stand at rest (a note in the log). Called again by the mod that made the id, it changes the file from the next fight on it (the fight's 3D, which the game keeps between fights on one background, is made again). A fight on the number of a background whose mod is gone is fought on the Cave's background, as the game fights on a number it lacks.
+- **`rq.battle.start`'s `background`** and a quest map's, floor's and area's `background` take a mod's background's id. An area whose background's id no mod makes now is fought on its map kind's background, with a line in `logs\rqmod.log`.
+- **`rq.battle.backgrounds()`** lists the mods' backgrounds after the game's, each with its `id`, `mod`, `file` and `triangles`.
+- Costs: nothing per frame, and nothing without a background of a mod's own (its rows are written when the game loads its table, by a hook the first call places). The Cave's background as Rance Browser exports it (1.75 MB, 4,358 triangles, 6 pictures) is read and checked at the call in 1.2 to 2.2 ms (0.5 to 1.3 of them on the disk), the call 2.7 ms. It is built at a fight's start in 30.0 to 35.3 ms, so the fight's 3D is set up in 44.5 to 47.5 ms on a mod's background against 32.7 to 34.1 ms on the game's own; a second fight on it in a row takes 4.9 ms, as the game keeps the fight's 3D. A background's file stays in memory while the game runs (three files, 3.76 MB).
+
 ## 2.75.0
 
 Rooms from a layout of cells: a mod's room as a small text file of cells, which RQ MOD builds in one of its skins, the game's own tilesets, as the game builds its stock rooms, so a mod ships no picture and no model.

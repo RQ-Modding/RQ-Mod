@@ -2128,6 +2128,8 @@ extern const char rq_basics_lua[];
 extern const unsigned rq_basics_lua_len;
 extern const char rq_timers_lua[];
 extern const unsigned rq_timers_lua_len;
+extern const char rq_backgrounds_lua[];
+extern const unsigned rq_backgrounds_lua_len;
 extern const char rq_monster_lua[];
 extern const unsigned rq_monster_lua_len;
 extern const char rq_combat_lua[];
@@ -2200,6 +2202,10 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * 2.33.0): gold, charisma, random fights and levels, as the game does them; rq.game.mode and
 	 * rq.battle.start (2.36.0). */
 	run_embedded(L, rq_index, rq_basics_lua, rq_basics_lua_len, "=basics");
+	/* rq.battle.background (lua/backgrounds.lua, loader 2.76.0): a fight background of a mod's own,
+	 * a row of the game's table. After basics, whose rq.battle.backgrounds it adds the mods' rows to
+	 * and whose rq.battle.start asks it for a background's id. */
+	run_embedded(L, rq_index, rq_backgrounds_lua, rq_backgrounds_lua_len, "=backgrounds");
 	/* rq.after, every, spawn, wait and wait_until (lua/timers.lua, loader 2.33.0). */
 	run_embedded(L, rq_index, rq_timers_lua, rq_timers_lua_len, "=timers");
 	/* rq.battle.on_order, familiar, escape, set_ambush, on_log and log; rq.combat.on_stun,

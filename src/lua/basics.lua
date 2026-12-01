@@ -1005,7 +1005,8 @@ local function double_hp()
   end
 end
 
--- The background: a number in the game's list, or its name.
+-- The background: a number in the game's list, a mod's background's id (rq.battle.background,
+-- lua/backgrounds.lua) or a game background's name.
 local function background_no(v)
   if int(v) then
     local ok, name = pcall(call, "戦闘背景_データ名", v)
@@ -1013,11 +1014,13 @@ local function background_no(v)
     error("rq.battle.start: no background " .. v, 3)
   end
   if type(v) == "string" and v ~= "" then
+    local mine = priv.background_of and priv.background_of(v)
+    if mine then return mine end
     local ok, no = pcall(call, "戦闘背景_番号", v)
     if ok and int(no) and no > 0 then return no end
-    error("rq.battle.start: no background named " .. v, 3)
+    error("rq.battle.start: no background named " .. v .. " (a game background's name or a mod's background's id)", 3)
   end
-  error("rq.battle.start: background must be a number or a name", 3)
+  error("rq.battle.start: background must be a number, a name or a mod's background's id", 3)
 end
 
 -- The fight's own callbacks, registered once for every rq.battle.start: on_end records the result,

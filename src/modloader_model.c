@@ -8,7 +8,9 @@
  * (2.74.0) gives a room of the mod's own a row of the game's map table, named so under the rooms'
  * folder, its walk mesh the floor the party walks on (model_file_room); its `layout` (2.75.0)
  * builds the room from a layout of cells in one of RQ MOD's skins (3d/rq_layout.h,
- * model_layout_stage) and reads what it built as a room's file. The 3D code
+ * model_layout_stage) and reads what it built as a room's file. rq.battle.background's (2.76.0,
+ * lua/backgrounds.lua) gives a fight background of the mod's own a row of the game's table of fight
+ * backgrounds, named so under their folder (model_file_background). The 3D code
  * (3d/model.c) asks RE_mod_model for each model it loads and builds the one marked so from the file
  * (3d/rq_glb.h) in the place of the game's files. No game model has the mark, so a game model costs
  * one look for it.
@@ -50,10 +52,15 @@
 /* A room's numbers (rq.dungeon.room, 2.74.0): the map table's rows of the mods' rooms. */
 #define ROOM_LO 30000u
 #define ROOM_HI 49999u
+/* A fight background's numbers (rq.battle.background, 2.76.0): the rows of the mods' backgrounds in
+ * the game's table of fight backgrounds (its own 1 to 102). */
+#define BG_LO 20000u
+#define BG_HI 29999u
 
 /* A model a mod gave by its file, by its entry's number in the model table or its look's number. */
 struct file_model {
-	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999; a room's, 30000 to 49999 */
+	unsigned no;          /* 100000 + the entry's place; a look's, 10000 to 19999; a fight background's, 20000
+	                       * to 29999; a room's, 30000 to 49999 */
 	char *stem;           /* the folder's last part: "*g<no>\<stem>" */
 	char *file;           /* the path the mod gave, UTF-8 */
 	size_t bytes;         /* the bytes read: the file and the files a .gltf names (a layout's: the room built) */
@@ -142,10 +149,12 @@ void rq_model_stats(int *count, size_t *bytes)
 
 /* The name the game loads the model numbered `no` under, from its folder: a monster's under the
  * model table's folder, a look's (rq.dungeon.look) under the map objects', a room's
- * (rq.dungeon.room) under the rooms'. */
+ * (rq.dungeon.room) under the rooms', a fight background's (rq.battle.background) under the fight
+ * backgrounds'. */
 static void model_key(char *out, size_t n, unsigned no, const char *stem)
 {
-	const char *dir = no >= MODEL0 ? "Chara" : no >= ROOM_LO && no <= ROOM_HI ? "Map" : "Etc";
+	const char *dir = no >= MODEL0 ? "Chara" : no >= ROOM_LO && no <= ROOM_HI ? "Map"
+	                : no >= BG_LO && no <= BG_HI ? "BG" : "Etc";
 	snprintf(out, n, "Data\\PolyData\\%s\\*g%u\\%s", dir, no, stem);
 }
 
@@ -1105,6 +1114,56 @@ static int l_model_file_room(lua_State *L)
 	return 2;
 }
 
+/* model_file_background(no, who) -> the model's name and { triangles, meshes, pictures, bones,
+ * animations, notes }, or nil. The staged file (model_file_stage's) becomes fight background number
+ * `no` (rq.battle.background, lua/backgrounds.lua), which the game loads as "*g<no>\<stem>" under
+ * the fight backgrounds' folder (CBattleMode::SetMap, Data\PolyData\BG), as it loads its own: a
+ * still instance, which plays no motion, so a file's bones and animations are not played (a note;
+ * its meshes are drawn as they stand at rest). The background's older file is let go. */
+static int l_model_file_background(lua_State *L)
+{
+	unsigned no = (unsigned)luaL_checkinteger(L, 1);
+	const char *who = luaL_checkstring(L, 2);
+	int notes = (int)luaL_optinteger(L, 3, 0);
+	struct rq_glb_info info;
+	char name[RQ_PATH_MAX];
+	int i;
+
+	if (!g_staged.glb || no < BG_LO || no > BG_HI)
+		return 0;
+	rq_glb_info(g_staged.glb, &info);
+	if (info.bones > 0 || info.animations > 0) {
+		rq_log("model: %s: %s: note: a fight background is drawn still: its %d bones and %d animations are not "
+		       "played, its meshes drawn as they stand at rest", who, g_staged.file, info.bones, info.animations);
+		notes++;
+	}
+	snprintf(name, sizeof name, "*g%u\\%s", no, g_staged.stem);
+	rq_log("model: %s: %s is fight background %u (%s): %d meshes, %d triangles, %d pictures, %d notes", who,
+	       g_staged.file, no, name, info.meshes, info.triangles, info.pictures, notes);
+	if ((i = find_model(no)) >= 0)
+		drop_model(i);
+	g_models = xrealloc(g_models, (size_t)(g_nmodels + 1) * sizeof *g_models);
+	g_models[g_nmodels] = g_staged;
+	g_models[g_nmodels].no = no;
+	g_nmodels++;
+	memset(&g_staged, 0, sizeof g_staged);
+	lua_pushstring(L, name);
+	lua_createtable(L, 0, 6);
+	lua_pushinteger(L, info.triangles);
+	lua_setfield(L, -2, "triangles");
+	lua_pushinteger(L, info.meshes);
+	lua_setfield(L, -2, "meshes");
+	lua_pushinteger(L, info.pictures);
+	lua_setfield(L, -2, "pictures");
+	lua_pushinteger(L, info.bones);
+	lua_setfield(L, -2, "bones");
+	lua_pushinteger(L, info.animations);
+	lua_setfield(L, -2, "animations");
+	lua_pushinteger(L, notes);
+	lua_setfield(L, -2, "notes");
+	return 2;
+}
+
 /* model_file_unstage(): the staged file is let go (a call that raises after reading it). */
 static int l_model_file_unstage(lua_State *L)
 {
@@ -1336,6 +1395,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_look");
 	lua_pushcfunction(L, l_model_file_room);
 	lua_setfield(L, priv, "model_file_room");
+	lua_pushcfunction(L, l_model_file_background);
+	lua_setfield(L, priv, "model_file_background");
 	lua_pushcfunction(L, l_model_layout_stage);
 	lua_setfield(L, priv, "model_layout_stage");
 	lua_pushcfunction(L, l_layout_skins);
