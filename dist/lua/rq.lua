@@ -11007,6 +11007,7 @@ function monster.no(id) end
 ---@field animations? string For a mod's model given an animations file: the file, as `rq.monster.model` was given it. `poly` stays the base's folder. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} For a mod's model given a `hit`: a copy of it. Since 2.73.0.
 ---@field figure? boolean True for the party's figure of a mod's own (`rq.dungeon.figure`, `rq.chara.figure`), whose motions 0 and 1 are its idle and walk. Since 2.73.0.
+---@field effects? rq.ModelEffects The attack effects a fight plays for the model: a game model's row of the game's effect table (none listed for a game model with no row, which plays none), a mod's model's own `effects` (none listed for one that plays its base's). Since 2.76.0.
 
 ---Lists the game's model table, with the models mods made after it.
 ---
@@ -11015,6 +11016,7 @@ function monster.no(id) end
 ---Since: 2.40.0
 ---Changed: 2.64.0 `textures` on a mod's model with textures of its own.
 ---Changed: 2.73.0 `file`, `animations` and `hit` on a mod's model; the party's figures of the mods' own, with `figure`.
+---Changed: 2.76.0 `effects`.
 ---
 ---```lua
 ---for _, m in ipairs(rq.monster.models()) do rq.log(m.model, m.name, m.scale) end
@@ -11035,6 +11037,24 @@ function monster.models() end
 ---@field animations? string Animations of the mod's own for the base's model: a glTF 2.0 file inside the mod's folder, such as "models/roach-dance.glb", whose animations move the base's bones by their names; the base's meshes and pictures are drawn. Not with `file`. Since 2.73.0.
 ---@field motions? rq.ModelMotions With `file` or `animations`: the file's animation each moment of a fight plays, by its name in the file. A moment not given plays the animation named as the game names it; with `animations`, the base's own motion when the file has none so named. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} Where an attack's hit lands, in percent of its animation, 0 to 100: one number for both attacks, or one each (a big attack with none takes the attack's, an attack with none the base's). Default: the base's, 60 for most game models; 0 at the game's fast fight speed, as for the game's models. Since 2.73.0.
+---@field effects? rq.ModelEffects Attack effects of its own in the place of its base's: the Flash file each attack plays. An attack not named plays none, so an empty table plays none at all. Default: the base's. Since 2.76.0.
+
+---A model's own attack effects (`rq.monster.model`'s `effects`): for each attack, the Flash file the
+---game plays as the monster starts it, by its name in the game's folder of monsters' effects,
+---`Data/Flash/Monster/<name>.swf`. It is one of the game's 96 (Rance Browser's Flash tab lists them
+---under Monster, and its 3D tab names a game model's), or a file of the mod's own added under that
+---name with `rq.image.add_flash` before the call.
+---
+---A name alone plays at the monster, as 89 of the game's do: a stage of 400 by 400 placed by its top
+---left over the monster's place. `{ name, screen = true }` plays over the screen from its top left,
+---as the dragons' big attacks do: a stage of 1024 by 400. A file of another size is drawn off the
+---game's place, and `logs\rqmod.log` says so at the call (`rqmod-aff build --size 400x400` puts
+---smaller frames in the middle of the stage).
+---
+---Since: 2.76.0
+---@class rq.ModelEffects
+---@field attack? string|{[1]: string, screen?: boolean} The attack's effect: a name, or `{ name, screen = true }` to play it over the screen.
+---@field big_attack? string|{[1]: string, screen?: boolean} The big attack's effect, the same way. A model with no big attack's animation plays its attack's motion for it, with this effect.
 
 ---The animations a model of a mod's own file plays in a fight (`rq.monster.model`'s `motions`), each
 ---by its name in the file. Each plays from its first frame to its last at the game's 30 frames a
@@ -11089,11 +11109,13 @@ function monster.models() end
 ---given beside it. A call with another file changes the model at its next load.
 ---
 ---A mod's model, with textures, a file, animations or neither, plays its base's attack effects and waits for its
----hits as its base does: the game's tables of both know the game's model numbers only. The effect
----table is read for the base's number unless it has a row for the model's own number (a mod may add
----one); the hit timing is the base's unless `hit` gives one. A mod's `rq.ain.hook` on
----`T_BattleEffectDataManager@search` or `戦闘_敵モーション当たり待ち率` sees the number the game then
----uses.
+---hits as its base does: the game's tables of both know the game's model numbers only. With
+---`effects` it plays its own (`rq.ModelEffects`): the call writes the model's own row of the game's
+---effect table, which a fight reads before its base's, and a call again without `effects` takes the
+---row back. The row lasts while the game runs and is never in a save; a call in `init.lua`, before
+---the game makes its table, has its row written at the table's first look-up. The hit timing is the
+---base's unless `hit` gives one. A mod's `rq.ain.hook` on `T_BattleEffectDataManager@search` or
+---`戦闘_敵モーション当たり待ち率` sees the number the game then uses.
 ---
 ---Raises an error for a `def` that is not a table, an `id` that is not a text, an unknown field, a
 ---`base` that is not a game model, a `scale` that is not above 0 and at most 50, an offset that is
@@ -11106,12 +11128,18 @@ function monster.models() end
 ---that is not a whole number from 0 to 100; for `animations` that are not a text, beside `file`,
 ---outside the mod's folder, missing or larger than 64 MB, or that the base's model cannot play (no
 ---animation, no node that is one of its bones, a bone that changes its size, with the file's
----problems), and animations of which none plays a moment of a fight. A call that raises an error
----changes nothing.
+---problems), and animations of which none plays a moment of a fight; for `effects` that are not a
+---table, a moment other than `attack` and `big_attack`, an effect that is not a name or
+---`{ name, screen = true }`, a name with a folder or an extension, past 80 bytes or naming no Flash
+---file (neither the game's nor one added with `rq.image.add_flash`), and a `screen` that is not a
+---boolean. In `init.lua` the game has not opened its Flash files yet: a name that is not a file
+---added with `rq.image.add_flash` is checked when the row is written, and a wrong one is logged and
+---plays none. A call that raises an error changes nothing.
 ---
 ---Since: 2.40.0
 ---Changed: 2.64.0 `textures`; the base's attack effects and hit timing.
 ---Changed: 2.73.0 `file`, `animations`, `motions` and `hit`.
+---Changed: 2.76.0 `effects`.
 ---
 ---```lua
 ---local ROACH_MODEL = 100122  -- rq.monster.get(rq.ids.monster.COCKROACH).model
@@ -11131,6 +11159,11 @@ function monster.models() end
 ----- The Cockroach with a dance of the mod's own as its attack; its idle and damage stay the game's.
 ---local DANCER = rq.monster.model({ id = "mymod:dancer", base = ROACH_MODEL,
 ---  animations = "models/roach-dance.glb", motions = { attack = "dance" } })
+----- The slime's bite of the mod's own at the monster (made with rqmod-aff build --size 400x400),
+----- and the game's Lesser Dragon's breath over the screen as its big attack.
+---rq.image.add_flash("Data/Flash/Monster/mymod_bite.swf", "effects/bite.aff")
+---rq.monster.model({ id = "mymod:slime", base = ROACH_MODEL, file = "models/slime.glb",
+---  effects = { attack = "mymod_bite", big_attack = { "レッサードラゴン・大", screen = true } } })
 ---```
 ---@param def rq.ModelDef The base model and its size and place, its animations of the mod's own, or the mod's own file.
 ---@return integer model The model number.

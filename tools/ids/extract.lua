@@ -11,6 +11,9 @@
 -- standing picture, an item's icon. Each line: kind, number, CG, use. It is not part of rq.ids.
 -- ids-models.tsv gives it a monster's and a character's 3D model (rq.Chara's model: 100000 plus its
 -- place in the game's model table). Each line: kind, number, model. Not part of rq.ids either.
+-- ids-effects.tsv gives it the game's attack effects of its monsters' models, from the game's effect
+-- table (g_sBattleEffectData, read through rq.ain). Each line: model, motion, the Flash file's name in
+-- Data/Flash/Monster, its kind. Not part of rq.ids either.
 local t = _G.t
 local out = {}
 local pictures = {}
@@ -155,6 +158,34 @@ do
   for _, r in ipairs(models) do f:write(r[1], "\t", r[2], "\t", r[3], "\n") end
   f:close()
   out[#out + 1] = "models " .. #models
+end
+
+-- The game's attack effects: the rows of its effect table for the game's own models (a mod's model,
+-- such as the Lab's, is left out).
+do
+  local game = {}
+  for _, m in ipairs(rq.monster.models()) do
+    if not m.id and not m.figure then game[m.model] = true end
+  end
+  local g, T = rq.ain.global, "g_sBattleEffectData"
+  local rows = {}
+  for i = 0, rq.ain.global_len(T, "m_asData") - 1 do
+    local no = g(T, "m_asData", i, "m_nMonsterNo")
+    if game[no] then
+      for m = 1, 4 do
+        local name = g(T, "m_asData", i, "m_aszName", m - 1)
+        if name ~= "" then rows[#rows + 1] = { no, m, clean(name), g(T, "m_asData", i, "m_anType", m - 1) } end
+      end
+    end
+  end
+  local f = assert(io.open("ids-effects.tsv", "wb"))
+  f:write("# The game's attack effects of its monsters' models, for the file browser (Rance Browser's 3D tab). Not part of rq.ids.\n")
+  f:write("# Written by tools/ids/extract.lua from the game's effect table. model, motion (1 the attack, 2 the big attack,\n")
+  f:write("# 3 and 4 the game's own for a skill), the Flash file's name in Data/Flash/Monster, its kind (0 at the monster,\n")
+  f:write("# 1 over the screen).\n")
+  for _, r in ipairs(rows) do f:write(r[1], "\t", r[2], "\t", r[3], "\t", r[4], "\n") end
+  f:close()
+  out[#out + 1] = "effects " .. #rows
 end
 
 t.log(table.concat(out, ", "))

@@ -44,6 +44,7 @@
 #include "3d/rq_glb.h"
 #include "3d/rq_layout.h"
 #include "3d/rq_textures.h"
+#include "asset_manager.h"
 #include "modloader.h"
 #include "modloader_priv.h"
 #include "rq_pixels.h"
@@ -1167,6 +1168,14 @@ static int l_model_file_background(lua_State *L)
 	return 2;
 }
 
+/* flash_ready() -> whether the game opened its Flash files: a mod's init.lua runs before, so
+ * rq.monster.model's effects check a game file's name later (monster.lua). */
+static int l_flash_ready(lua_State *L)
+{
+	lua_pushboolean(L, asset_type_ready(ASSET_FLASH));
+	return 1;
+}
+
 /* plugin_lit(plugin, on) -> the plugin's lighting draw option, or -1: the fight's plugin lit by its
  * light and ambient while on (a mod's fight background's light, backgrounds.lua). */
 static int l_plugin_lit(lua_State *L)
@@ -1419,6 +1428,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_unstage");
 	lua_pushcfunction(L, l_plugin_lit);
 	lua_setfield(L, priv, "plugin_lit");
+	lua_pushcfunction(L, l_flash_ready);
+	lua_setfield(L, priv, "flash_ready");
 }
 
 #endif /* RQ_MODLOADER */

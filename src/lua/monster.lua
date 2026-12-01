@@ -14,6 +14,8 @@
 --                                   2.73.0 from a mod's glTF file (modloader_model.c)
 --   rq.dungeon.figure(def), rq.chara.figure(chara, def)   the party's figure on a quest's map from a
 --                                   mod's file, everyone's or a character's (2.73.0)
+--   rq.monster.model's effects      a model's own attack effects, a row of the game's effect table
+--                                   (2.76.0)
 --
 -- Built only on public calls: rq.ain.call, global, set_global, hook and stack.
 --   Ｃ敵登録(iic, no)        the list: one if per monster, each calling Ｃ敵登録１, then ＣＬＶ and
@@ -992,6 +994,8 @@ local MODEL0 = 100000
 local models_made = {} -- id -> { slot, mod, no, textures }
 local nmodels = 0
 local base_of = {} -- a mod's model number -> its base's (2.64.0)
+-- A model's own attack effects (2.76.0), defined with the effect table's hook below.
+local check_effects, effects_set, effects_listed, effect_rows
 
 local function model_table()
   local n, file = priv.models_count()
@@ -1003,6 +1007,7 @@ function monster.models()
   local n, file = model_table()
   local by_index = {}
   for id, m in pairs(models_made) do by_index[m.no - MODEL0] = id end
+  local rows = effect_rows() -- the game's effect table by model number (2.76.0), {} before it is made
   local out = {}
   for i = 0, n - 1 do
     local name, poly, scale, x, y, z, motions = priv.model_info(i)
@@ -1013,14 +1018,15 @@ function monster.models()
         motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil,
         file = made and made.file or nil, animations = made and made.animations or nil,
         figure = made and made.figure or nil,
-        hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil }
+        hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil,
+        effects = effects_listed(MODEL0 + i, made, rows) }
     end
   end
   return out
 end
 
 local MODEL_FIELDS = { id = true, base = true, scale = true, x = true, y = true, z = true, textures = true,
-  file = true, animations = true, motions = true, hit = true }
+  file = true, animations = true, motions = true, hit = true, effects = true }
 
 -- 2.73.0: the moments of a fight a file's animations play, the game's motion for each, and the name
 -- the game gives that motion's file (the default animation's name).
@@ -1124,6 +1130,7 @@ function monster.model(def)
     end
   end
   local hit = check_hit(who, def.hit)
+  local effects = check_effects(who, def.effects)
   local mod = mod_id()
   local old = models_made[id]
   if old and old.mod ~= mod then error(string.format("%s: made by %s", who, old.mod), 2) end
@@ -1179,6 +1186,7 @@ function monster.model(def)
   old.hit = type(def.hit) == "table" and copy(def.hit) or def.hit
   base_of[old.no] = base
   hit_of[old.no] = hit
+  effects_set(old.no, effects)
   priv.textures_commit(old.no, id)
   return old.no
 end
@@ -1350,8 +1358,212 @@ end
 -- reads its base's (2.64.0). The effect table's own row for the number wins (a mod may add one;
 -- the table's add asks for the number itself). Placed when this file loads, before any mod's hook.
 local in_search = false
+
+-- ---- A model's own attack effects (2.76.0) ----
+-- The game's effect table, g_sBattleEffectData.m_asData (93 rows written by its constructor when
+-- the game starts, never saved): a model number, then for each of an attack's motions 1 to 4 the
+-- name of a Flash file, Data/Flash/Monster/<name>.swf, and its kind, 0 played at the monster's place
+-- (a stage of 400 by 400, 89 of the game's 96), 1 over the screen from its top left (place 11; 1024
+-- by 400, the dragons' and the Ammos' big attacks). A fight looks the row up by the enemy's model
+-- number at each attack (戦闘_敵エフェクト, by its skill's motion: the game's monsters' skills have
+-- motions 0 to 2; the third and fourth names are read only for three of the game's monsters, by their
+-- own numbers). A mod's model's own row is written through the table's add, or in place when the
+-- number has one (add refuses a number it has); a call without effects sets its row's number to 0,
+-- which search never finds, so the base's row answers again, and a later row is written there. The
+-- table is made after the mods' init.lua ran: a row asked for before waits for the table's first
+-- search (by the hook below).
+local EFFECTS = "g_sBattleEffectData"
+local EFFECT_FOLDER = "Data/Flash/Monster/"
+local EFFECT_MOTION = { attack = 1, big_attack = 2 }
+local EFFECT_STAGE = { monster = { 400, 400, "at the monster" }, screen = { 1024, 400, "over the screen" } }
+local effects_of = {}   -- a mod's model number -> { [motion] = { name, screen } }; nil: the base's row
+local effect_wait = {}  -- a model number -> true while its row (or its row taken back) waits for the table
+local effect_spare = {} -- a model number -> the index of its row taken back (its number 0)
+local effect_writing = false
+
+local function effect_size_note(what, key, info, screen)
+  local stage = EFFECT_STAGE[screen and "screen" or "monster"]
+  if info.w ~= stage[1] or info.h ~= stage[2] then
+    logf("%s: %s is %d x %d; the game's attack effects %s are %d by %d, placed by their top left, so its"
+      .. " picture is drawn off the game's place (rqmod-aff build --size %dx%d puts the frames in its middle)",
+      what, key, info.w, info.h, stage[3], stage[1], stage[2], stage[1], stage[2])
+  end
+end
+
+check_effects = function(who, v)
+  if v == nil then return nil end
+  if type(v) ~= "table" then error(who .. ": effects must be a table", 3) end
+  local out = {}
+  for k, e in pairs(v) do
+    local m = EFFECT_MOTION[k]
+    if not m then error(who .. ": effects: no moment " .. tostring(k) .. " (attack, big_attack)", 3) end
+    local what = who .. ": effects." .. k
+    local name, screen = e, nil
+    if type(e) == "table" then
+      for f in pairs(e) do
+        if f ~= 1 and f ~= "screen" then error(what .. ": no field " .. tostring(f), 3) end
+      end
+      name, screen = e[1], e.screen
+      if screen ~= nil and type(screen) ~= "boolean" then error(what .. ".screen must be true or false", 3) end
+    end
+    if type(name) ~= "string" or name == "" then
+      error(what .. " must be a Flash file's name, or { name, screen = true }", 3)
+    end
+    if name:find("[/\\]") or name:lower():find("%.swf$") or name:lower():find("%.aff$") then
+      error(what .. ': the name alone, such as "' .. name:gsub("^.*[/\\]", ""):gsub("%.[^.]*$", "")
+        .. '": the game plays ' .. EFFECT_FOLDER .. "<name>.swf", 3)
+    end
+    local key = EFFECT_FOLDER .. name .. ".swf"
+    if #key > 103 then error(what .. ": the name is too long (" .. key .. " past 103 bytes)", 3) end
+    local info = rq.image.flash_info(key)
+    -- In init.lua the game has not opened its Flash files: a name that is not a mod's file is checked
+    -- when the row is written, at the table's first look-up (effect_row_write).
+    local later = not info and not priv.flash_ready()
+    if not info and not later then
+      error(string.format('%s: no Flash file %s: add one under that name first (rq.image.add_flash("%s", ...))',
+        what, key, key), 3)
+    end
+    if info then effect_size_note(what, key, info, screen) end
+    out[m] = { name = name, screen = screen == true, check = later and what or nil }
+  end
+  return out
+end
+
+-- The row's index in the table for a number, by the table's own search (not the base's: the hook
+-- below steps aside while in_search); nil when the table cannot be read yet.
+local function effect_index(no)
+  in_search = true
+  local ok, i = pcall(rq.ain.method, { EFFECTS }, "T_BattleEffectDataManager@search", no)
+  in_search = false
+  return ok and int(i) and i or nil
+end
+
+local function effect_write(at, no, names, kinds)
+  set_global(EFFECTS, "m_asData", at, "m_nMonsterNo", no)
+  for m = 1, 4 do
+    set_global(EFFECTS, "m_asData", at, "m_aszName", m - 1, names[m])
+    set_global(EFFECTS, "m_asData", at, "m_anType", m - 1, kinds[m])
+  end
+end
+
+-- Writes (or takes back) a mod's model's row; false when the table cannot be read yet.
+local function effect_row_write(no)
+  local i = effect_index(no)
+  if not i then return false end
+  local eff = effects_of[no]
+  if not eff then
+    if i >= 0 then
+      set_global(EFFECTS, "m_asData", i, "m_nMonsterNo", 0)
+      effect_spare[no] = i
+    end
+    return true
+  end
+  for m, e in pairs(eff) do
+    if e.check then
+      local key = EFFECT_FOLDER .. e.name .. ".swf"
+      local info = rq.image.flash_info(key)
+      if info then
+        effect_size_note(e.check, key, info, e.screen)
+        e.check = nil
+      else
+        logf("%s: no Flash file %s: it plays none (a mod's own file is added with rq.image.add_flash before the call)",
+          e.check, key)
+        eff[m] = nil
+      end
+    end
+  end
+  local names, kinds = {}, {}
+  for m = 1, 4 do
+    names[m] = eff[m] and eff[m].name or ""
+    kinds[m] = eff[m] and eff[m].screen and 1 or 0
+  end
+  local at = i >= 0 and i or effect_spare[no]
+  if at then
+    effect_write(at, no, names, kinds)
+  else
+    in_search = true
+    local ok, err = pcall(rq.ain.method, { EFFECTS }, "T_BattleEffectDataManager@add", no, names[1], kinds[1], names[2],
+      kinds[2], names[3], kinds[3], names[4], kinds[4])
+    in_search = false
+    if not ok then error(err, 0) end
+  end
+  effect_spare[no] = nil
+  return true
+end
+
+local function effects_flush()
+  if effect_writing then return end
+  effect_writing = true
+  local ok, err = pcall(function()
+    for no in pairs(effect_wait) do
+      if effect_row_write(no) then effect_wait[no] = nil end
+    end
+  end)
+  effect_writing = false
+  if not ok then logf("rq.monster.model: the effect table: %s", tostring(err)) end
+end
+
+-- At each call: the row now when the game has made its table, else at its first search. Without
+-- effects, only a row of this call's is taken back (a mod's own row through rq.ain stays).
+effects_set = function(no, eff)
+  if eff == nil and effects_of[no] == nil then return end
+  effects_of[no] = eff
+  effect_wait[no] = true
+  effects_flush()
+end
+
+local function effects_shape(eff)
+  local out = {}
+  for k, m in pairs(EFFECT_MOTION) do
+    local e = eff[m]
+    if e then out[k] = e.screen and { e.name, screen = true } or e.name end
+  end
+  return out
+end
+
+-- The table's rows by model number, as { [motion] = { name, screen } } ({} when it cannot be read).
+effect_rows = function()
+  local rows = {}
+  local ok, n = pcall(rq.ain.global_len, EFFECTS, "m_asData")
+  if not ok or not int(n) then return rows end
+  pcall(function()
+    for i = 0, n - 1 do
+      local no = global(EFFECTS, "m_asData", i, "m_nMonsterNo")
+      if int(no) and no > 0 and not rows[no] then
+        local r = {}
+        for m = 1, 2 do
+          local name = global(EFFECTS, "m_asData", i, "m_aszName", m - 1)
+          if type(name) == "string" and name ~= "" then
+            r[m] = { name = name, screen = global(EFFECTS, "m_asData", i, "m_anType", m - 1) == 1 }
+          end
+        end
+        rows[no] = r
+      end
+    end
+  end)
+  return rows
+end
+
+-- rq.monster.models()' effects: a mod's model's own (nil when it plays its base's), else the row of
+-- the game's table for the number.
+effects_listed = function(no, made, rows)
+  if made then
+    local eff = effects_of[no]
+    return eff and effects_shape(eff) or nil
+  end
+  local r = rows[no]
+  return r and effects_shape(r) or nil
+end
+
 local function hook_model_lookups()
   hook("T_BattleEffectDataManager@search", { before = function(h)
+    -- 2.76.0: rows asked for before the table was made, at its first search outside the table's add
+    -- (its constructor adds the game's rows through add, which searches)
+    if next(effect_wait) and not effect_writing and not in_search then
+      local ok, st = pcall(rq.ain.stack, 3)
+      local caller = ok and type(st) == "table" and st[2]
+      if caller ~= "T_BattleEffectDataManager@add" then effects_flush() end
+    end
     local b = base_of[h.args[1]]
     if not b or in_search then return end
     local ok, st = pcall(rq.ain.stack, 4)
