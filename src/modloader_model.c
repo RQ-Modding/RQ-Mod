@@ -1114,8 +1114,111 @@ static int l_model_file_room(lua_State *L)
 	return 2;
 }
 
+/* ---- a fight background's checks (rq.battle.background, 2.76.0) ---- */
+
+/* The fight's camera and places as CBattleMode sets them (InitCamera, InitProjection,
+ * CMonsterList::Align), in the file's space (glTF's, as the converter keeps it: the game's z turned
+ * round, so the camera stands at +3.4 and looks toward -z): at 0.7 m up, 3.4 m before the middle
+ * place, looking 4.8 degrees down, 40 degrees high over a view of 1024 by 378, its view ending at
+ * 50 m; the five places at 0 m, the back two 1 m further. */
+#define BG_CAM_Y 0.7f
+#define BG_CAM_Z 3.4f
+#define BG_PITCH 4.8f
+#define BG_FAR 50.f
+#define BG_FLOOR 0.5f
+static const float bg_places[5][2] = { { -1.f, 0.f }, { -0.65f, -1.f }, { 0.f, 0.f }, { 0.65f, -1.f }, { 1.f, 0.f } };
+
+/* How far in front of the fight's camera a point lies, along its view. */
+static float bg_depth(const float *p)
+{
+	float s = sinf(BG_PITCH * 0.017453293f), c = cosf(BG_PITCH * 0.017453293f);
+	return (p[1] - BG_CAM_Y) * -s + (p[2] - BG_CAM_Z) * -c;
+}
+
+/* The height of the triangle a b c at x, z, when the point lies over it (seen from above). */
+static bool bg_height_at(const float *a, const float *b, const float *c, float x, float z, float *y)
+{
+	float d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+	if (fabsf(d) < 1e-9f)
+		return false;
+	float u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d;
+	float v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+	float w = 1.f - u - v;
+	if (u < -1e-5f || v < -1e-5f || w < -1e-5f)
+		return false;
+	*y = u * a[1] + v * b[1] + w * c[1];
+	return true;
+}
+
+/* The staged file's checks as a fight background: an error (the text in err) when every point lies
+ * behind the fight's camera, so nothing is seen; a note for each place with no floor within 0.5 m of
+ * 0 m under it (the monster there stands on air), and one for the triangles wholly past the view's
+ * end at 50 m (never drawn). Returns the notes given, or -1 for the error. */
+static int background_check(struct rq_glb *glb, const char *who, const char *file, char *err, size_t errn)
+{
+	struct pol *pol = rq_glb_pol(glb);
+	bool floor[5] = { false };
+	bool seen = false;
+	int far = 0, notes = 0;
+
+	if (!pol) {
+		snprintf(err, errn, "%s: %s: the file has nothing to draw", who, file);
+		return -1;
+	}
+	for (uint32_t m = 0; m < pol->nr_meshes; m++) {
+		struct pol_mesh *pm = pol->meshes[m];
+		for (uint32_t t = 0; t < pm->nr_triangles; t++) {
+			const float *p[3];
+			int past = 0;
+			for (int k = 0; k < 3; k++) {
+				uint32_t vi = pm->triangles[t].vert_index[k];
+				p[k] = vi < pm->nr_vertices ? pm->vertices[vi].pos : NULL;
+			}
+			if (!p[0] || !p[1] || !p[2])
+				continue;
+			for (int k = 0; k < 3; k++) {
+				float d = bg_depth(p[k]);
+				if (d > BG_FLOOR)
+					seen = true;
+				if (d > BG_FAR)
+					past++;
+			}
+			if (past == 3)
+				far++;
+			for (int i = 0; i < 5; i++) {
+				float y;
+				if (!floor[i] && bg_height_at(p[0], p[1], p[2], bg_places[i][0], bg_places[i][1], &y)
+				    && fabsf(y) <= BG_FLOOR)
+					floor[i] = true;
+			}
+		}
+	}
+	pol_free(pol);
+	if (!seen) {
+		snprintf(err, errn, "%s: %s: every point of the file lies behind the fight's camera, so a fight shows none of "
+		         "it: the camera stands 3.4 m south of the middle place (Blender's -Y), 0.7 m up, and looks north "
+		         "(Blender's +Y)", who, file);
+		return -1;
+	}
+	for (int i = 0; i < 5; i++) {
+		if (floor[i])
+			continue;
+		rq_log("model: %s: %s: note: no floor within 0.5 m of 0 m under the monsters' place %d (%.2f m east, %.0f m "
+		       "north of the middle place; in Blender X %.2f, Y %.0f): a monster there stands on air", who, file, i + 1,
+		       bg_places[i][0], -bg_places[i][1], bg_places[i][0], -bg_places[i][1]);
+		notes++;
+	}
+	if (far) {
+		rq_log("model: %s: %s: note: %d triangles lie wholly past 50 m from the fight's camera, where its view ends: "
+		       "they are never drawn", who, file, far);
+		notes++;
+	}
+	return notes;
+}
+
 /* model_file_background(no, who) -> the model's name and { triangles, meshes, pictures, bones,
- * animations, notes }, or nil. The staged file (model_file_stage's) becomes fight background number
+ * animations, notes }, or nil and the error's text. The staged file (model_file_stage's), checked as
+ * a fight background (background_check), becomes fight background number
  * `no` (rq.battle.background, lua/backgrounds.lua), which the game loads as "*g<no>\<stem>" under
  * the fight backgrounds' folder (CBattleMode::SetMap, Data\PolyData\BG), as it loads its own: a
  * still instance, which plays no motion, so a file's bones and animations are not played (a note;
@@ -1126,11 +1229,19 @@ static int l_model_file_background(lua_State *L)
 	const char *who = luaL_checkstring(L, 2);
 	int notes = (int)luaL_optinteger(L, 3, 0);
 	struct rq_glb_info info;
-	char name[RQ_PATH_MAX];
-	int i;
+	char name[RQ_PATH_MAX], err[512];
+	int i, more;
 
 	if (!g_staged.glb || no < BG_LO || no > BG_HI)
 		return 0;
+	more = background_check(g_staged.glb, who, g_staged.file, err, sizeof err);
+	if (more < 0) {
+		rq_log("model: %s: %s", who, err + strlen(who) + 2);
+		lua_pushnil(L);
+		lua_pushstring(L, err);
+		return 2;
+	}
+	notes += more;
 	rq_glb_info(g_staged.glb, &info);
 	if (info.bones > 0 || info.animations > 0) {
 		rq_log("model: %s: %s: note: a fight background is drawn still: its %d bones and %d animations are not "
@@ -1162,6 +1273,15 @@ static int l_model_file_background(lua_State *L)
 	lua_pushinteger(L, notes);
 	lua_setfield(L, -2, "notes");
 	return 2;
+}
+
+/* plugin_lit(plugin, on) -> the plugin's lighting draw option, or -1: the fight's plugin lit by its
+ * light and ambient while on (a mod's fight background's light, backgrounds.lua). */
+static int l_plugin_lit(lua_State *L)
+{
+	int plugin = (int)luaL_checkinteger(L, 1);
+	lua_pushinteger(L, rq_reign_set_lit(plugin, lua_toboolean(L, 2)));
+	return 1;
 }
 
 /* model_file_unstage(): the staged file is let go (a call that raises after reading it). */
@@ -1405,6 +1525,8 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "room_floor");
 	lua_pushcfunction(L, l_model_file_unstage);
 	lua_setfield(L, priv, "model_file_unstage");
+	lua_pushcfunction(L, l_plugin_lit);
+	lua_setfield(L, priv, "plugin_lit");
 }
 
 #endif /* RQ_MODLOADER */

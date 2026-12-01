@@ -8282,6 +8282,8 @@ function battle.start(opts) end
 ---@field mod? string The mod that made it. Since 2.76.0.
 ---@field file? string Its file, from that mod's folder. Since 2.76.0.
 ---@field triangles? integer Its file's triangles. Since 2.76.0.
+---@field replace? integer The game's background a mod's is drawn in the place of (`rq.BackgroundDef`'s `replace`). Since 2.76.0.
+---@field replaced_by? string On a game's background: the id of the mod's background drawn in its place; its `name` is then the mod's. Since 2.76.0.
 
 ---Lists the fight backgrounds: the game's, in the game's order, then the mods' own.
 ---
@@ -8304,6 +8306,39 @@ function battle.backgrounds() end
 ---@class rq.BackgroundDef
 ---@field id string The background's id, 1 to 64 bytes, such as "mymod:arena": the `background` of `rq.battle.start` and of a quest map, floor or area.
 ---@field file string A 3D background of the mod's own: a glTF 2.0 file inside the mod's folder, such as "backgrounds/arena.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
+---@field light? rq.BackgroundLight The sun that lights a fight on it. Default: the game's, `{ dir = { -0.7, -1.3, 0.8 }, color = { 1, 1, 1 } }`, drawn only when `light` or `ambient` is given.
+---@field ambient? number[] The light on a side turned away from the sun, `{ r, g, b }`, each 0 to 4. Default: the game's `{ 0.4, 0.4, 0.4 }`, drawn only when `light` or `ambient` is given.
+---@field fog? rq.BackgroundFog|false Fog over the fight's 3D, from the camera out. Default and `false`: none, as the game's fights have none.
+---@field color? rq.BackgroundColor A colour laid over the fight's 3D view, as the game lays one over its castle and its night forest. Default: none.
+---@field replace? integer One of the game's fight backgrounds (its number in `rq.battle.backgrounds()`, not 102, the girls' room's) that this one is drawn in the place of, in every fight on it: the game's map kinds and quests that fight there fight here. Default: none.
+
+---The fight's sun on a mod's background (`rq.BackgroundDef`'s `light`). Rance Quest draws its 3D
+---unlit, whatever light the game sets, and its own fights stay so. A fight on a background with a
+---`light` or an `ambient` is lit: a side facing the sun takes its colour, a side turned away the
+---ambient, and a side between them a blend (half-Lambert). It lights the monsters and the
+---background's meshes with a lit material (Blender's Principled BSDF); an unlit material (glTF's
+---`KHR_materials_unlit`, as each of the game's backgrounds has, its light baked into its pictures)
+---takes none of it.
+---@class rq.BackgroundLight
+---@field dir? number[] The way the light shines, `{ x, y, z }`, each -100 to 100, not all 0: x to the view's right, y up, z away from the camera. Default: the game's `{ -0.7, -1.3, 0.8 }`, down, to the left and away.
+---@field color? number[] Its colour, `{ r, g, b }`, each 0 to 4. Default: the game's `{ 1, 1, 1 }`.
+
+---The fog of a mod's background (`rq.BackgroundDef`'s `fog`): linear, nothing at `near` and all
+---`color` at `far`, by the distance from the fight's camera.
+---@class rq.BackgroundFog
+---@field near number Where it starts, in metres from the camera, 0 to 1000.
+---@field far number Where it is whole, in metres, above `near` and at most 1000. The view ends at 50 m.
+---@field color number[] Its colour, `{ r, g, b }`, each 0 to 1.
+
+---The colour a mod's background lays over the fight's 3D view (`rq.BackgroundDef`'s `color`), as the
+---game's table of fight backgrounds gives one: a sprite of one colour over the view, under the
+---fight's 2D.
+---@class rq.BackgroundColor
+---@field [1] integer Red, 0 to 255.
+---@field [2] integer Green, 0 to 255.
+---@field [3] integer Blue, 0 to 255.
+---@field mode? "multiply"|"add"|"normal" How it is laid: `"multiply"` darkens and tints (the game's castle `{ 180, 200, 230 }`), `"add"` lightens (its underwater `{ 0, 20, 35 }`), `"normal"` covers the view at `alpha`. Default: `"multiply"`.
+---@field alpha? integer With `"normal"` alone, and needed there: how much it covers, 0 to 255.
 
 ---Makes a fight background of the mod's own: a 3D model of the mod's file, fought on as the game's
 ---backgrounds are.
@@ -8315,26 +8350,44 @@ function battle.backgrounds() end
 ---save that keeps a fight's background keeps it. `rq.battle.start`'s `background` and a quest
 ---map's, floor's or area's take the id, and `rq.battle.backgrounds()` lists it with its id.
 ---
----A fight draws it as it draws the game's backgrounds: by the game's fight camera, light and fog,
----the enemies standing on the ground at 0 m, from 1 m left of the file's origin to 1 m right of it.
----A file's bones and animations are not played: its meshes are drawn as they stand at rest (a note
----in the log). Rance Browser exports each of the game's backgrounds as such a file, for Blender.
+---A fight draws it as it draws the game's backgrounds, by the game's fight camera: 0.7 m up, 3.4 m
+---south of the middle place (Blender's -Y), looking north (Blender's +Y) and 4.8 degrees down, its
+---view 40 degrees high and ending at 50 m. The five enemies stand on the ground at 0 m: the front
+---three at 1 m left of the file's origin, on it and 1 m right of it, the back two 0.65 m left and
+---right of it and 1 m further north. Rance Quest draws its fights' 3D unlit and with no fog;
+---`light` and `ambient` light a fight on the background, `fog` gives it a fog, `color` lays a colour
+---over the view, and `replace` draws it in the place of one of the game's backgrounds. These are set
+---when the fight makes its 3D, and set again when the player changes Config's 3D settings during it.
+---
+---The file is checked as a background: a file whose every point lies behind the camera is refused,
+---and the log notes each of the five places with no floor within 0.5 m of 0 m under it (a monster
+---there stands on air) and the triangles wholly past 50 m, never drawn. A file's bones and
+---animations are not played: its meshes are drawn as they stand at rest (a note). Rance Browser
+---exports each of the game's backgrounds as such a file, for Blender.
 ---
 ---Call it at the mod's top level, or later: the fights after the call fight on it. The mod that
----made an id may call again, which changes its file from the next fight on it. A fight on the
+---made an id may call again, which changes its file and the rest from the next fight on it (one
+---without `replace` gives the game's background back). A fight on the
 ---number of a background whose mod is not loaded is fought on the game's Cave background, as the
 ---game fights on a number it lacks; a quest's area whose background's id no mod makes now is fought
 ---on its map kind's background (a line in `logs\rqmod.log`).
 ---
 ---Raises an error for a `def` that is not a table, an id that is not a text of 1 to 64 bytes, has
----the number of another background or was made by another mod, an unknown field, and a `file` that
----is not a text, outside the mod's folder, missing or larger than 64 MB, or that the game cannot
----draw (with the file's problems). A call that raises an error changes nothing.
+---the number of another background or was made by another mod, an unknown field, `light`,
+---`ambient`, `fog` or `color` out of their ranges (each named), a `replace` that is not one of the
+---game's fight backgrounds or that another background replaces already, and a `file` that is not a
+---text, outside the mod's folder, missing or larger than 64 MB, that the game cannot draw (with the
+---file's problems) or that lies wholly behind the camera. A call that raises an error changes
+---nothing.
 ---
 ---Since: 2.76.0
 ---
 ---```lua
 ---rq.battle.background({ id = "mymod:arena", file = "backgrounds/arena.glb" })
+---rq.battle.background({ id = "mymod:night", file = "backgrounds/night.glb",
+---  light = { color = { 0.5, 0.6, 0.9 } }, ambient = { 0.2, 0.2, 0.3 },
+---  fog = { near = 8, far = 35, color = { 0.05, 0.05, 0.12 } },
+---  color = { 180, 200, 230, mode = "multiply" } })
 ---
 ---rq.spawn(function()
 ---  rq.battle.start({ enemies = { 0, rq.ids.monster.COCKROACH, 0 }, background = "mymod:arena" })

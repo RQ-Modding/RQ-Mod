@@ -190,6 +190,19 @@ static void rq_drop_stale(int handle, int self, const char *name)
 	rq_pending_take(pend, at);
 }
 
+// RQ MOD: a mod's fight background's own light (rq.battle.background, backgrounds.lua): the
+// plugin's lit meshes lit by its first directional light and its global ambient (renderer.c), which
+// the TapirEngine never does. Gives the plugin's lighting draw option (meshes are lit only when it is
+// above 0), or -1 for no plugin of that number.
+int rq_reign_set_lit(int plugin, bool on)
+{
+	struct RE_plugin *p = RE_get_plugin(plugin);
+	if (!p)
+		return -1;
+	p->rq_lit = on;
+	return p->draw_options[RE_DRAW_OPTION_LIGHTING];
+}
+
 // RQ MOD: a mod's own model (modloader_model.c) whose file changed: each plugin that keeps it under
 // `key` loads it again at its next load, as for a texture's change.
 void rq_reign_model_changed(const char *key)
@@ -1379,6 +1392,21 @@ static bool ReignEngine_SetShadowMapResolutionLevel(int plugin, int level)
 static bool ReignEngine_SetFogType(int plugin, int type)
 {
 	struct RE_plugin *p = RE_get_plugin(plugin);
+#ifdef RQ_MODLOADER
+	// RQ MOD: Rance Quest's TapirEngine numbers its fog as ReignEngine does: its map asks for 1 with
+	// a near, a far and a colour (linear fog), its fights for 2 with the scattering's numbers
+	// (CMapMode::SetFogParam, CBattleMode::SetDefaultLightScatteringParam), where Rance 9's
+	// SealEngine has 1 for scattering. The game never turns its fog on (Config has no fog
+	// setting); a mod's fight background does (rq.battle.background's fog, 2.76.0).
+	if (p && p->version == RE_TAPIR_PLUGIN) {
+		switch (type) {
+		case 0: p->fog_type = RE_FOG_NONE; return true;
+		case 1: p->fog_type = RE_FOG_LINEAR; return true;
+		case 2: p->fog_type = RE_FOG_LIGHT_SCATTERING; return true;
+		default: return RE_plugin_set_fog_type(p, type);
+		}
+	}
+#endif
 	return p ? RE_plugin_set_fog_type(p, type) : false;
 }
 
@@ -1414,6 +1442,11 @@ static bool ReignEngine_SetFogColor(int plugin, float r, float g, float b)
 static int ReignEngine_GetFogType(int plugin)
 {
 	struct RE_plugin *p = RE_get_plugin(plugin);
+#ifdef RQ_MODLOADER
+	// RQ MOD: as SetFogType, Rance Quest's numbers are ReignEngine's.
+	if (p && p->version == RE_TAPIR_PLUGIN)
+		return p->fog_type == RE_FOG_LINEAR ? 1 : p->fog_type == RE_FOG_LIGHT_SCATTERING ? 2 : 0;
+#endif
 	return p ? RE_plugin_get_fog_type(p) : 0;
 }
 

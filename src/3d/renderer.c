@@ -322,6 +322,8 @@ struct RE_renderer *RE_renderer_new(void)
 	r->fog_near = glGetUniformLocation(r->program, "fog_near");
 	r->fog_far = glGetUniformLocation(r->program, "fog_far");
 	r->fog_color = glGetUniformLocation(r->program, "fog_color");
+	r->rq_lit = glGetUniformLocation(r->program, "rq_lit");
+	r->rq_ambient = glGetUniformLocation(r->program, "rq_ambient");
 	r->ls_params = glGetUniformLocation(r->program, "ls_params");
 	r->ls_light_dir = glGetUniformLocation(r->program, "ls_light_dir");
 	r->ls_light_color = glGetUniformLocation(r->program, "ls_light_color");
@@ -1468,6 +1470,10 @@ static void setup_lights(struct RE_plugin *plugin)
 	glUniform3fv(r->camera_pos, 1, plugin->camera.override_active
 			? plugin->camera.override_pos : plugin->camera.pos);
 	glUniform3fv(r->global_ambient, 1, plugin->global_ambient);
+	// RQ MOD: the TapirEngine's light, off unless a mod's fight background sets it (the other
+	// engines' shaders have no such uniform, and a location of -1 sets nothing)
+	glUniform1i(r->rq_lit, plugin->rq_lit);
+	glUniform3fv(r->rq_ambient, 1, plugin->global_ambient);
 	int light_index = 0;
 	for (int i = 0; i < plugin->nr_instances; i++) {
 		struct RE_instance *inst = plugin->instances[i];

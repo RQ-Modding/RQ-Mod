@@ -82,9 +82,35 @@ vec3 compute_diffuse(vec3 norm)
 
 const vec3 global_ambient = vec3(0.0);
 
+// RQ MOD: the TapirEngine draws its 3D unlit, and the game never turns its fog on. A mod's fight
+// background may light it (rq_lit: the first directional light and the global ambient, half-Lambert,
+// so a side facing the light takes the light's colour and a side turned away the ambient) and give
+// it a linear fog.
+#define NR_DIR_LIGHTS 3
+
+struct dir_light {
+	vec3 dir;
+	vec3 diffuse;
+	vec3 globe_diffuse;
+};
+
+uniform dir_light dir_lights[NR_DIR_LIGHTS];
+uniform bool rq_lit;
+uniform vec3 rq_ambient;
+uniform int fog_type;
+uniform float fog_near;
+uniform float fog_far;
+uniform vec3 fog_color;
+
 vec3 compute_diffuse(vec3 norm)
 {
-	return vec3(1.0);
+	if (!rq_lit)
+		return vec3(1.0);
+	vec3 dir = dir_lights[0].dir;
+	if (dot(dir, dir) < 1e-8)
+		return rq_ambient;
+	float half_lambert = dot(norm, -normalize(dir)) * 0.5 + 0.5;
+	return mix(rq_ambient, dir_lights[0].diffuse, half_lambert);
 }
 
 #endif // ENGINE == REIGN_ENGINE
@@ -181,7 +207,12 @@ void main() {
 			texel = mix(texel, texture(blend_tex, blend_tex_coord), blend_weight);
 		}
 		if (diffuse_type != DIFFUSE_EMISSIVE) {
+#if ENGINE == TAPIR_ENGINE
+			// RQ MOD: the light's direction is in world space, as the normal before its map
+			diffuse = compute_diffuse(normalize(normal));
+#else
 			diffuse = compute_diffuse(norm);
+#endif
 			if (diffuse_type == DIFFUSE_LIGHT_MAP) {
 				diffuse *= texture(light_texture, light_tex_coord).rgb;
 			}
@@ -208,8 +239,10 @@ void main() {
 		vec3 n = use_normal_map ? vec3(0.0, 0.0, 1.0) : normalize(normal);
 		frag_rgb += pow(1.0 - max(dot(n, view_dir), 0.0), rim_exponent) * rim_color;
 	}
+#endif
 
-	// Fog
+#if ENGINE == REIGN_ENGINE || ENGINE == TAPIR_ENGINE
+	// Fog (RQ MOD: the TapirEngine's too, which only a mod's fight background turns on)
 	if (fog_type == FOG_LINEAR) {
 		float fog_factor = clamp((dist - fog_near) / (fog_far - fog_near), 0.0, 1.0);
 		frag_rgb = mix(frag_rgb, fog_color, fog_factor);

@@ -188,6 +188,10 @@ struct RE_plugin {
 
 	// TapirEngine
 	bool suspended;
+	// RQ MOD: the TapirEngine draws its 3D unlit. While set (only by a mod's fight background with a
+	// light or an ambient, never by the game), its lit meshes are lit by the first directional light
+	// and the global ambient (renderer.c, reign.f.glsl).
+	bool rq_lit;
 
 	// SealEngine
 	int mag_speed;

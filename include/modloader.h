@@ -687,6 +687,9 @@ void rq_model_stats(int *count, size_t *bytes);
 /* hll/ReignEngine.c: the model each plugin keeps under `key` (the name the game loads) is loaded
  * again at its next load with no copy on screen. */
 void rq_reign_model_changed(const char *key);
+/* hll/ReignEngine.c: a plugin lit by its light while `on` (a mod's fight background's light); its
+ * lighting draw option, or -1 for no such plugin. */
+int rq_reign_set_lit(int plugin, bool on);
 void rq_random_seed(int seed);
 void rq_random_fix(int value);
 int rq_random_int(int max);

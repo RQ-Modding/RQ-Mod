@@ -209,6 +209,8 @@ struct RE_renderer {
 	GLint fog_near;
 	GLint fog_far;
 	GLint fog_color;
+	GLint rq_lit;
+	GLint rq_ambient;
 	GLint ls_params;
 	GLint ls_light_dir;
 	GLint ls_light_color;
