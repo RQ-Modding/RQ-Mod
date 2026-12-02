@@ -9524,6 +9524,14 @@ scene.cmd = {}
 ---@field page? boolean Uses the game's E variant of the frame.
 ---@field paper? boolean `narrate` only: the paper frame.
 ---@field wait? boolean false shows the text without waiting for a click, as for a question above a choice. Default true.
+---@field beeps? integer|false|rq.SceneBeeps `say` and `think` only: this line's beeps, in the place of its face's, as `rq.scene.beeps` takes them (a game face's number, `false` for none, or two sounds and their waits). Since 2.78.0.
+
+---A face's beeps of a mod's own: the sounds the game plays in turn while a line's letters come in.
+---
+---Since: 2.78.0
+---@class rq.SceneBeeps
+---@field sounds integer[] One or two sound numbers, played in turn (one plays for both): the game's, or a mod's file from `rq.sound.add`.
+---@field wait? integer|integer[] The time in ms before the next beep, 0 to 2000, one for both or one for each sound. Default 70, as the game's own faces mostly have.
 
 ---Opens a scene, runs `fn(s, ...)`, then clears the text and closes it.
 ---
@@ -9943,13 +9951,16 @@ function scene.music(no, effect, time) end
 
 ---Plays a game sound effect by number (`効果音`).
 ---
----`rq.sound.play` also plays files and returns a handle.
+---`rq.sound.play` also plays files and returns a handle. A mod's file plays here by the number
+---`rq.sound.add` gives it.
 ---
 ---Since: 0.18.0
 ---@param no integer The sound number.
 function scene.sound(no) end
 
 ---Plays a jingle (`Ｒ８ジングル`).
+---
+---A mod's file plays here by the number `rq.sound.add` gives it.
 ---
 ---Since: 0.18.0
 ---@param no integer The sound number.
@@ -9996,6 +10007,46 @@ function scene.clear() end
 ---@return any result What the game's command returns.
 function scene.wait_click() end
 
+---Gives a face its beeps: the two sounds the game plays in turn while its lines' letters come in.
+---
+---The game plays them for the letters inside quotes and brackets (`「」`, `（）`, `『』` and the
+---others), at most one per wait, unless Config's message speed is at its fastest. Each of its own
+---faces has its pair (Rance's 915 and 916; most faces 901 and 902 at 70 ms), and so does a mod's
+---face from `rq.image.add`, which gets the game's 901 and 902 until a mod gives it others.
+---
+---`face` is any face's CG number: a mod's own picture, or one of the game's faces given other
+---beeps, as a voice pack would. `beeps` is:
+---
+---- a game face's number, such as `2310`: that face's beeps, as the game gives them;
+---- `{ sounds = { 903, 904 }, wait = 140 }`: two sounds played in turn (one plays for both), each the
+---  game's sound number or a mod's file from `rq.sound.add`, and the wait in ms before the next beep
+---  (one for both, or `{ 140, 70 }` one for each; default 70);
+---- `false`: no beeps;
+---- `nil`: the game's own again.
+---
+---A face keeps its beeps while the game runs, in every scene, the game's own scenes too; the last
+---mod's call for a face wins, with a line in `logs\rqmod.log` when it takes another mod's place.
+---One line can have its own with `rq.SceneTextOpts`' `beeps`, and a scene file's cast entry with its
+---`beeps`.
+---
+---Raises an error for a face that is no CG number, a number that is no face of the game's, a sound
+---the game does not have, more than two sounds, or a wait under 0 or over 2000.
+---
+---Costs: nothing until a mod gives beeps; then a Lua call each time a line's frame opens (a line,
+---not a letter).
+---
+---Since: 2.78.0
+---
+---```lua
+---local face = rq.image.add("mira-face", "faces/mira.png")
+---local tick = rq.sound.add("sounds/tick.wav")
+---rq.scene.beeps(face, { sounds = { tick }, wait = 90 })
+---rq.scene.beeps(2310, 2000)  -- this game face sounds as Rance's
+---```
+---@param face integer The face's CG number.
+---@param beeps integer|false|rq.SceneBeeps|nil Its beeps: a game face's number, two sounds and their waits, `false` for none, or `nil` for the game's own.
+function scene.beeps(face, beeps) end
+
 ---Sets the name plate for one of the game's face numbers (`顔登録`).
 ---
 ---A mod's own face passes `opts.name` to `say` instead.
@@ -10014,7 +10065,7 @@ function scene.register_face(cg, name, tone) end
 ---@field g? integer Green, 0 to 255. Default: the game's color.
 ---@field b? integer Blue, 0 to 255. Default: the game's color.
 ---@field comment? string The game's comment text for the row. Default "". Its lines are cut between words, at most 28 half-width letters (14 Japanese) each, as the menu's box takes them; `\n` starts a line, and `@` and `$` are drawn as `＠` and `＄` (since 2.45.1: before, the game cut every 28 letters mid-word and counted on across a `\n`).
----@field sound? integer A sound number for the row.
+---@field sound? integer A sound number for the row (a mod's file by the number `rq.sound.add` gives it).
 
 ---Shows a list of choices and waits until the player picks one.
 ---
@@ -11527,7 +11578,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.77.0"
+rq.version = "2.78.0"
 
 rq.units = units
 rq.items = items
@@ -12368,6 +12419,30 @@ local sound = {}
 ---@return integer|nil handle The handle, or nil when the number does not exist or the file is not a sound.
 ---@see rq.sound.stop
 function sound.play(src, opts) end
+
+---Gives a sound file of the mod's folder a sound number the game plays as its own.
+---
+---The number, 900000 and up, plays wherever the game takes a sound number: `rq.scene.sound` and
+---`jingle`, a choice row's `sound`, a face's beeps (`rq.scene.beeps`), `rq.sound.play`, and the
+---game's own calls given it through `rq.ain`. The file is read and checked at the call (WAV, OGG,
+---FLAC, Opus or MP3, up to 64 MB), then read at each play as `rq.sound.play` reads a file, kept in
+---memory after the first. The same file gives the same number while the game runs; the numbers are
+---made again at each start, so a save keeps none (call it from `init.lua`).
+---
+---Raises an error for a missing file, a path out of the mod folder, a file that is not a sound the
+---game can read, or past 4096 files.
+---
+---Costs: one comparison more for each sound the game asks for by number.
+---
+---Since: 2.78.0
+---
+---```lua
+---local tick = rq.sound.add("sounds/tick.wav")
+---rq.scene.sound(tick)
+---```
+---@param path string A path in the mod folder.
+---@return integer no The sound number.
+function sound.add(path) end
 
 ---Plays a sound kept inside a Flash file.
 ---

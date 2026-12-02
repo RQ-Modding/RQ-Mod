@@ -121,7 +121,15 @@ bool audio_play_archive_data(struct archive_data *dfile)
 	return false;
 }
 
-bool wav_exists(int no) { return asset_exists(ASSET_SOUND, no); }
+bool wav_exists(int no)
+{
+#ifdef RQ_MODLOADER
+	// rq.sound.add: a mod's file under a number of its own, from RQ_SOUND_FIRST.
+	if (no >= RQ_SOUND_FIRST)
+		return rq_sound_added(no);
+#endif
+	return asset_exists(ASSET_SOUND, no);
+}
 bool bgm_exists(int no) { return asset_exists(ASSET_BGM, no); }
 
 static int audio_prepare(struct id_pool *pool, int id, enum asset_type type, int no)
@@ -133,6 +141,9 @@ static int audio_prepare(struct id_pool *pool, int id, enum asset_type type, int
 	// rq.music: a mod's file in place of the track, when one is set.
 	if (type == ASSET_BGM)
 		ch = rq_music_open(id, no);
+	// rq.sound.add: a mod's file under its number.
+	else if (type == ASSET_SOUND && no >= RQ_SOUND_FIRST)
+		ch = rq_sound_open(no);
 #endif
 	if (!ch)
 		ch = channel_open(type, no);
@@ -373,7 +384,13 @@ int wav_get_time_length(int id) { return audio_get_time_length(&wav, id); }
 int bgm_get_time_length(int id) { return audio_get_time_length(&bgm, id); }
 
 static int audio_get_data_length(enum asset_type type, int no) {
-	struct channel *ch = channel_open(type, no);
+	struct channel *ch = NULL;
+#ifdef RQ_MODLOADER
+	if (type == ASSET_SOUND && no >= RQ_SOUND_FIRST)
+		ch = rq_sound_open(no);
+#endif
+	if (!ch)
+		ch = channel_open(type, no);
 	if (!ch)
 		return 0;
 	int len = channel_get_time_length(ch);

@@ -30,6 +30,7 @@
 
 #include "asset_manager.h"
 #include "audio.h"
+#include "mixer.h"
 #include "swf.h"
 
 #include "modloader.h"
@@ -227,22 +228,17 @@ static int start(lua_State *L, int slot, int ch, int opts)
 	return 1;
 }
 
+static struct archive_data *bytes_copy(struct cached *c);
+
 static int play_bytes(lua_State *L, struct cached *c, int opts)
 {
 	int slot = free_slot();
 	int ch;
-	struct archive_data *dfile;
 
 	if (slot < 0)
 		return luaL_error(L, "too many mod sounds at once (max %d)", SOUND_CHANNELS);
-	dfile = xcalloc(1, sizeof *dfile);
-	dfile->data = xmalloc(c->size);
-	memcpy(dfile->data, c->wav, c->size);
-	dfile->size = c->size;
-	dfile->no = -1;
-	dfile->archive = &mem_archive;
 	ch = wav_get_unused_channel();
-	if (!wav_prepare_from_archive_data(ch, AUDIO_NO_METADATA, dfile))
+	if (!wav_prepare_from_archive_data(ch, AUDIO_NO_METADATA, bytes_copy(c)))
 		return 0;
 	return start(L, slot, ch, opts);
 }
@@ -262,44 +258,190 @@ static int play_number(lua_State *L, int no, int opts)
 	return start(L, slot, ch, opts);
 }
 
-static int play_file(lua_State *L, const char *rel, int opts)
+/* A sound file's bytes from the cache, else read from the disk and kept while the cache has room
+ * (else in tmp, which the caller frees). NULL with why when it cannot be read. */
+static struct cached *file_bytes(const char *full, const char *rel, struct cached *tmp, char *why, size_t n)
 {
-	char full[RQ_PATH_MAX], key[RQ_PATH_MAX + 8];
-	struct cached tmp, *c;
+	char key[RQ_PATH_MAX + 8];
+	struct cached *c;
 	uint8_t *data;
 	long len;
 	FILE *f;
-	int r;
 
-	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full))
-		return luaL_error(L, "sound path '%s' is not inside the mod folder", rel);
 	snprintf(key, sizeof key, "file:%s", full);
 	if ((c = cache_get(key)))
-		return play_bytes(L, c, opts);
+		return c;
 	f = rq_fopen(full, "rb");
-	if (!f)
-		return luaL_error(L, "sound '%s' not found in the mod folder", rel);
+	if (!f) {
+		snprintf(why, n, "sound '%s' not found in the mod folder", rel);
+		return NULL;
+	}
 	fseek(f, 0, SEEK_END);
 	len = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	if (len <= 0 || (unsigned long)len > SOUND_FILE_MAX) {
 		fclose(f);
-		return luaL_error(L, "sound '%s' is empty or over 64 MB", rel);
+		snprintf(why, n, "sound '%s' is empty or over 64 MB", rel);
+		return NULL;
 	}
 	data = xmalloc((size_t)len);
 	if (fread(data, 1, (size_t)len, f) != (size_t)len) {
 		free(data);
 		fclose(f);
-		return luaL_error(L, "could not read sound '%s'", rel);
+		snprintf(why, n, "could not read sound '%s'", rel);
+		return NULL;
 	}
 	fclose(f);
-	c = cache_put(key, data, (size_t)len, &tmp);
+	return cache_put(key, data, (size_t)len, tmp);
+}
+
+/* A copy of the bytes the audio code can own: a channel frees its data when it closes. */
+static struct archive_data *bytes_copy(struct cached *c)
+{
+	struct archive_data *dfile = xcalloc(1, sizeof *dfile);
+	dfile->data = xmalloc(c->size);
+	memcpy(dfile->data, c->wav, c->size);
+	dfile->size = c->size;
+	dfile->no = -1;
+	dfile->archive = &mem_archive;
+	return dfile;
+}
+
+static int play_file(lua_State *L, const char *rel, int opts)
+{
+	char full[RQ_PATH_MAX], why[RQ_PATH_MAX + 64];
+	struct cached tmp, *c;
+	int r;
+
+	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full))
+		return luaL_error(L, "sound path '%s' is not inside the mod folder", rel);
+	tmp.wav = NULL;
+	c = file_bytes(full, rel, &tmp, why, sizeof why);
+	if (!c)
+		return luaL_error(L, "%s", why);
 	r = play_bytes(L, c, opts);
 	if (c == &tmp)
 		free(tmp.wav);
 	if (!r)
 		rq_log("sound: '%s' is not a format the game can read", rel);
 	return r;
+}
+
+/* ---- rq.sound.add (2.78.0) ----
+ *
+ * A mod's sound file given a sound number from RQ_SOUND_FIRST, which the game plays wherever it
+ * takes one: wav_exists and audio_prepare (audio.c) ask rq_sound_added and rq_sound_open for a
+ * number from there, so 効果音, a jingle, a choice row's sound and a face's beeps play it as the
+ * game's own (KiwiSoundEngine's Sound_IsExist and Sound_Prepare). The same file keeps its number
+ * while the game runs; the numbers are not kept in a save (a mod asks again at each start). The
+ * bytes come from the cache rq.sound.play keeps, each channel its own copy. */
+#define SOUND_ADDED_MAX 4096
+
+struct added {
+	char full[RQ_PATH_MAX];
+	char rel[256];
+	char mod[64];
+	bool failed;     /* logged once when it stopped opening */
+};
+
+static struct added *g_added;
+static int g_nadded, g_cadded;
+
+bool rq_sound_added(int no)
+{
+	return no >= RQ_SOUND_FIRST && no - RQ_SOUND_FIRST < g_nadded;
+}
+
+struct channel *rq_sound_open(int no)
+{
+	struct added *a;
+	struct cached tmp, *c;
+	struct channel *ch;
+	char why[RQ_PATH_MAX + 64];
+
+	if (!rq_sound_added(no))
+		return NULL;
+	a = &g_added[no - RQ_SOUND_FIRST];
+	tmp.wav = NULL;
+	c = file_bytes(a->full, a->rel, &tmp, why, sizeof why);
+	if (!c) {
+		if (!a->failed)
+			rq_log("sound %d: %s's %s", no, a->mod, why);
+		a->failed = true;
+		return NULL;
+	}
+	/* archive data with no number: the sound effect mixer, as rq.sound.play's files */
+	ch = channel_open_archive_data(bytes_copy(c), ASSET_SOUND, AUDIO_NO_METADATA);
+	if (c == &tmp)
+		free(tmp.wav);
+	if (!ch && !a->failed) {
+		rq_log("sound %d: %s's '%s' did not open", no, a->mod, a->rel);
+		a->failed = true;
+	}
+	return ch;
+}
+
+/* rq.sound.add(path): the file's number, the same for the same file. */
+int rq_lua_sound_add(lua_State *L)
+{
+	const char *rel = luaL_checkstring(L, 1);
+	const char *mod = rq_lua_caller_mod(L);
+	char full[RQ_PATH_MAX], why[RQ_PATH_MAX + 64];
+	struct cached tmp, *c;
+	struct channel *ch;
+	struct added *a;
+
+	sound_ready();
+	if (!*rel)
+		return luaL_error(L, "rq.sound.add: path is empty");
+	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full))
+		return luaL_error(L, "rq.sound.add: '%s' is not inside the mod folder", rel);
+	for (int i = 0; i < g_nadded; i++) {
+		if (!strcmp(g_added[i].full, full)) {
+			lua_pushinteger(L, RQ_SOUND_FIRST + i);
+			return 1;
+		}
+	}
+	if (g_nadded >= SOUND_ADDED_MAX)
+		return luaL_error(L, "rq.sound.add: at most %d sound files", SOUND_ADDED_MAX);
+	tmp.wav = NULL;
+	c = file_bytes(full, rel, &tmp, why, sizeof why);
+	if (!c)
+		return luaL_error(L, "rq.sound.add: %s", why);
+	/* read now as the game will, so a file it cannot play is refused here */
+	ch = channel_open_archive_data(bytes_copy(c), ASSET_SOUND, AUDIO_NO_METADATA);
+	if (c == &tmp)
+		free(tmp.wav);
+	if (!ch)
+		return luaL_error(L, "rq.sound.add: '%s' is not a sound the game can read (WAV, OGG, FLAC, Opus or MP3)", rel);
+	channel_close(ch);
+	if (g_nadded == g_cadded) {
+		g_cadded = g_cadded ? g_cadded * 2 : 16;
+		g_added = xrealloc(g_added, (size_t)g_cadded * sizeof *g_added);
+	}
+	a = &g_added[g_nadded];
+	memset(a, 0, sizeof *a);
+	snprintf(a->full, sizeof a->full, "%s", full);
+	snprintf(a->rel, sizeof a->rel, "%s", rel);
+	snprintf(a->mod, sizeof a->mod, "%s", mod ? mod : "?");
+	rq_log("sound %d: %s's '%s'", RQ_SOUND_FIRST + g_nadded, a->mod, rel);
+	lua_pushinteger(L, RQ_SOUND_FIRST + g_nadded++);
+	return 1;
+}
+
+/* priv.sound_exists(no): a sound the game can play by that number (the game's, or one added). */
+static int l_sound_exists(lua_State *L)
+{
+	lua_Integer no = luaL_checkinteger(L, 1);
+	sound_ready();
+	lua_pushboolean(L, no > 0 && no <= INT32_MAX && wav_exists((int)no));
+	return 1;
+}
+
+void rq_sound_private(lua_State *L, int priv)
+{
+	lua_pushcfunction(L, l_sound_exists);
+	lua_setfield(L, priv, "sound_exists");
 }
 
 /* rq.sound.play(src, opts): src is a game sound number or a path in the mod

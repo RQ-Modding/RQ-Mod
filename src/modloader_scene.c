@@ -1392,6 +1392,8 @@ extern const char rq_scene_file_lua[];
 extern const unsigned rq_scene_file_lua_len;
 extern const char rq_playroom_lua[];
 extern const unsigned rq_playroom_lua_len;
+extern const char rq_beeps_lua[];
+extern const unsigned rq_beeps_lua_len;
 extern const char rq_scene_check_lua[];
 extern const unsigned rq_scene_check_lua_len;
 
@@ -1788,7 +1790,7 @@ int rq_scene_cmd(const char *cmd, const char *args, char **out, char *err, int e
 
 void rq_scene_open(lua_State *L, int rq_index)
 {
-	int check;
+	int check, beeps;
 
 	lua_getfield(L, rq_index, "ain");
 	lua_pushcfunction(L, l_call);
@@ -1836,12 +1838,28 @@ void rq_scene_open(lua_State *L, int rq_index)
 		lua_pop(L, 1);
 		return;
 	}
+	/* A face's beeps (lua/beeps.lua, loader 2.78.0): rq.scene.beeps and a line's beeps, over say and
+	 * think; it gives its parser to scene_file.lua for a cast entry's beeps. */
+	if (luaL_loadbuffer(L, rq_beeps_lua, rq_beeps_lua_len, "=beeps") != LUA_OK) {
+		rq_log("beeps: %s", lua_tostring(L, -1));
+		lua_pop(L, 1);
+		lua_pushnil(L);
+	} else {
+		lua_pushvalue(L, rq_index);
+		rq_private_push(L);
+		if (lua_pcall(L, 2, 1, 0) != LUA_OK) {
+			rq_log("beeps: %s", lua_tostring(L, -1));
+			lua_pop(L, 1);
+			lua_pushnil(L);
+		}
+	}
+	beeps = lua_gettop(L);
 	/* Scene files and rqmod-ctl playscene (lua/scene_file.lua, loader 2.60.0), with their checker
 	 * in a chunk of its own (lua/scene_check.lua, 2.61.0). */
 	if (luaL_loadbuffer(L, rq_scene_check_lua, rq_scene_check_lua_len, "=scene_check") != LUA_OK
 	    || lua_pcall(L, 0, 1, 0) != LUA_OK) {
 		rq_log("scene_check: %s", lua_tostring(L, -1));
-		lua_pop(L, 1);
+		lua_pop(L, 2);
 		return;
 	}
 	check = lua_gettop(L);
@@ -1863,7 +1881,7 @@ void rq_scene_open(lua_State *L, int rq_index)
 	}
 	if (luaL_loadbuffer(L, rq_scene_file_lua, rq_scene_file_lua_len, "=scene_file") != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
-		lua_pop(L, 3);
+		lua_pop(L, 4);
 		return;
 	}
 	lua_pushvalue(L, rq_index);
@@ -1874,11 +1892,12 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, l_ps_answer);
 	lua_pushvalue(L, check);
 	lua_pushvalue(L, check + 1);
-	if (lua_pcall(L, 8, 0, 0) != LUA_OK) {
+	lua_pushvalue(L, beeps);
+	if (lua_pcall(L, 9, 0, 0) != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 	}
-	lua_pop(L, 2);
+	lua_pop(L, 3);
 }
 
 #endif /* RQ_MODLOADER */

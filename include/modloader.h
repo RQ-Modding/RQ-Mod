@@ -265,6 +265,13 @@ void rq_sound_flash_changed(const char *name);
 int rq_lua_sound_stop(struct lua_State *L);
 int rq_lua_sound_playing(struct lua_State *L);
 int rq_lua_sound_set_volume(struct lua_State *L);
+/* 2.78.0: rq.sound.add. A mod's sound file given a number from RQ_SOUND_FIRST, which audio.c's
+ * wav_exists and wav_prepare take as the game's own sounds; priv.sound_exists for lua/beeps.lua. */
+#define RQ_SOUND_FIRST 900000
+int rq_lua_sound_add(struct lua_State *L);
+bool rq_sound_added(int no);
+struct channel *rq_sound_open(int no);
+void rq_sound_private(struct lua_State *L, int priv);
 int rq_lua_battle_states(struct lua_State *L);
 int rq_lua_battle_set_state(struct lua_State *L);
 int rq_lua_battle_buffs(struct lua_State *L);
@@ -623,7 +630,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.77.0"
+#define RQ_VERSION "2.78.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

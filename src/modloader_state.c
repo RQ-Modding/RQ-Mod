@@ -223,6 +223,8 @@ void rq_state_private(lua_State *L, int priv)
 	rq_model_private(L, priv);
 	/* 2.77.0: a mod's 3D effects (lua/effects.lua). */
 	rq_effect_private(L, priv);
+	/* 2.78.0: a sound number the game can play, a mod's file's too (lua/beeps.lua). */
+	rq_sound_private(L, priv);
 	/* 2.45.0: trying the game's code on a character, then putting it back (lua/skills.lua). */
 	lua_pushcfunction(L, rq_lua_keep);
 	lua_setfield(L, priv, "keep");

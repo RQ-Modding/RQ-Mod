@@ -5,9 +5,11 @@
 -- A scene file is JSON in a mod's folder; the docs' schemas/scene.schema.json is its specification,
 -- and scene_check.lua (check, below) says the same. It is read and checked each time it plays, so an
 -- edit shows at the next play. It runs as its mod: run_as_mod (modloader_sandbox.c) puts the mod on
--- the call stack, so the read flags of its lines, its pictures (rq.image.add), io.open and rq.log's
--- tag are the mod's, also when it plays from rq.scene.start or from the preview.
-local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom = ...
+-- the call stack, so the read flags of its lines, its pictures (rq.image.add), its sounds' files
+-- (rq.sound.add, 2.78.0), io.open and rq.log's tag are the mod's, also when it plays from
+-- rq.scene.start or from the preview. A cast entry's beeps go to its lines as rq.SceneTextOpts.beeps,
+-- checked first by beeps.lua's parser (beeps) so a refusal names its place.
+local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps = ...
 local scene = rq.scene
 local NULL, ARRAY = check.NULL, check.ARRAY
 local is_array, is_int, is_name, is_place = check.is_array, check.is_int, check.is_name, check.is_place
@@ -120,6 +122,41 @@ local function picture(st, v)
   return cg
 end
 
+-- A sound: the game's number, or a file of the mod's folder given its number by rq.sound.add.
+local function sound(st, v, place)
+  if v == nil or is_int(v) then return v end
+  local no = st.sounds[v]
+  if not no then
+    local ok, r = pcall(rq.sound.add, v)
+    if not ok then fail(st, place, (tostring(r):gsub("^rq%.sound%.add: ", ""))) end
+    no = r
+    st.sounds[v] = no
+  end
+  return no
+end
+
+-- A cast entry's beeps for its lines: its sounds' paths as numbers, checked as rq.scene.beeps checks.
+local function cast_beeps(st, who, place)
+  local b = st.beeps[who]
+  if b ~= nil then return b end
+  local v = st.c.cast[who].beeps
+  local at = "cast." .. who .. ".beeps"
+  if type(v) == "table" then
+    local out = { wait = v.wait }
+    if type(v.sounds) == "table" then
+      out.sounds = {}
+      for k = 1, #v.sounds do out.sounds[k] = sound(st, v.sounds[k], at .. ".sounds[" .. (k - 1) .. "]") end
+    end
+    v = out
+  end
+  if beeps then
+    local ok, why = beeps.parse(v)
+    if not ok then fail(st, at, why) end
+  end
+  st.beeps[who] = v
+  return v
+end
+
 local function call_fn(st, name, args, place)
   local fns = registry[st.f.mod]
   local fn = fns and fns[name]
@@ -218,15 +255,16 @@ end
 
 local function line(st, step, place, kind)
   local who = step[kind]
-  local face, name = who, nil
+  local face, name, bp = who, nil, nil
   if is_name(who) then
     local e = st.c.cast[who]
     face, name = e.face, e.name
+    if e.beeps ~= nil then bp = cast_beeps(st, who, place) end
   end
   face = picture(st, face)
   if step.name ~= nil then name = step.name end
   if name ~= nil then name = fill(st, name, place) end
-  local o = { name = name, page = step.page }
+  local o = { name = name, page = step.page, beeps = bp }
   if step.hide_face then o.face = false end
   show_pages(st, pages(step.text), step.wait, place, function(text, w)
     o.wait = w
@@ -269,8 +307,8 @@ function DO.shake(st, step) st.s.shake(step.mode) end
 function DO.shake_face(st, step) st.s.shake_face(step.mode) end
 function DO.shake_portrait(st, step) st.s.shake_portrait(step.mode) end
 function DO.music(st, step) st.s.music(step.music, step.effect, step.time) end
-function DO.sound(st, step) st.s.sound(step.sound) end
-function DO.jingle(st, step) st.s.jingle(step.jingle, step.wait) end
+function DO.sound(st, step, place) st.s.sound(sound(st, step.sound, place)) end
+function DO.jingle(st, step, place) st.s.jingle(sound(st, step.jingle, place), step.wait) end
 function DO.wait_click(st) st.s.wait_click() end
 function DO.world_map(st, step)
   local w = step.world_map
@@ -338,7 +376,7 @@ function DO.choice(st, step, place)
         local id = row.id or j
         rows[#rows + 1] = { id = id, text = fill(st, row.text, place),
           comment = row.comment and fill(st, row.comment, place), r = row.r, g = row.g, b = row.b,
-          sound = row.sound }
+          sound = sound(st, row.sound, place .. ".choice[" .. (j - 1) .. "].sound") }
         pick_of[id] = row
       end
     end
@@ -421,7 +459,7 @@ end
 -- Runs as the mod. An error is logged with the mod's tag and ends the scene, as a Lua scene's does;
 -- the title's goes on up.
 local function run(f, doc, c, s)
-  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, stopped = false }
+  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, beeps = {}, stopped = false }
   if f.vars then
     for k, v in pairs(f.vars) do st.vars[k] = v end
   end

@@ -10,7 +10,7 @@
 --   functions     the mod's functions by name (rq.scene.functions); a name missing is a problem
 --   find_game     find_game(kind, v): the game's number for a quest, chara or item, or nil and why
 --   save_loaded   save_loaded(): true when a save is loaded (a mod's quest has a number only then)
---   file_exists   file_exists(path): true when a picture's file is in the mod's folder
+--   file_exists   file_exists(path): true when a picture's or a sound's file is in the mod's folder
 -- check gives c: c.problems ("place: what" texts, none when the file is good), and for the runner
 -- c.kind (a step's or condition's kind by its table), c.place (a step's place), c.at (the step at a
 -- place), c.trail (where a step sits, as { list, i } pairs from the file's steps down), c.labels
@@ -22,6 +22,9 @@ local ARRAY = { __name = "json array" }
 local NAME = "^[%a_][%w_]*$"
 local EXT = { png = true, PNG = true, jpg = true, JPG = true, jpeg = true, JPEG = true,
   webp = true, WEBP = true, gif = true, GIF = true }
+-- A sound's file (2.78.0), as rq.sound.add reads it.
+local SOUND_EXT = { wav = true, ogg = true, flac = true, opus = true, mp3 = true }
+local MAX_WAIT = 2000 -- a beep's wait, in ms
 
 ---- helpers ----
 
@@ -32,13 +35,21 @@ local function is_name(v) return type(v) == "string" and v:find(NAME) ~= nil end
 local function unnull(v) if v == NULL then return nil end return v end
 local function quote(s) return '"' .. tostring(s) .. '"' end
 
--- A picture path: in the mod's folder (not absolute, no "..", no ":"), of a kind rq.image reads.
+-- A path in the mod's folder (not absolute, no "..", no ":"): a picture's of a kind rq.image reads,
+-- or a sound's of a kind rq.sound.add reads (2.78.0).
+local function in_mod(v)
+  return type(v) == "string" and not v:find("^[/\\]") and not v:find("..", 1, true)
+    and not v:find(":", 1, true)
+end
 local function is_path(v)
-  if type(v) ~= "string" or v:find("^[/\\]") or v:find("..", 1, true) or v:find(":", 1, true) then
-    return false
-  end
+  if not in_mod(v) then return false end
   local ext = v:match("%.(%w+)$")
   return ext ~= nil and EXT[ext] == true
+end
+local function is_sound_path(v)
+  if not in_mod(v) then return false end
+  local ext = v:match("%.(%w+)$")
+  return ext ~= nil and SOUND_EXT[ext:lower()] == true
 end
 
 local function keys_of(t)
@@ -120,8 +131,72 @@ local function check_value(c, typ, v, place, trail)
   COMPLEX[typ](c, v, place, trail)
 end
 
+-- A file the scene names (a picture's, or since 2.78.0 a sound's), checked with env.file_exists.
 local function picture_at(c, v, place)
   c.pictures[#c.pictures + 1] = { v, place }
+end
+
+local SOUND_USAGE = "expected a sound: a sound number, or a path in the mod's folder ending in .wav, "
+  .. ".ogg, .flac, .opus or .mp3 (no \"..\", no \":\")"
+
+-- A sound (2.78.0): the game's number, 0 or more, or a mod's file, which plays as rq.sound.add's.
+function COMPLEX.sound(c, v, place)
+  if is_int(v) then
+    if v < 0 then add(c, place, "expected a sound number, 0 or more") end
+  elseif is_sound_path(v) then
+    picture_at(c, v, place)
+  else
+    add(c, place, SOUND_USAGE)
+  end
+end
+
+-- A face's beeps (2.78.0), as rq.scene.beeps takes them: a game face's number (its beeps), false
+-- (none), or { "sounds": one or two sounds, "wait": ms, or one for each }.
+local BEEPS_USAGE = 'expected beeps: a game face\'s number, false, or { "sounds": [903, 904], "wait": 70 }'
+function COMPLEX.beeps(c, v, place)
+  if v == false then return end
+  if is_int(v) then
+    if v < 1 then add(c, place, "expected a game face's CG number, 1 or more") end
+    return
+  end
+  if not is_object(v) then
+    add(c, place, BEEPS_USAGE)
+    return
+  end
+  for _, k in ipairs(keys_of(v)) do
+    if k ~= "sounds" and k ~= "wait" then
+      add(c, place, "beeps have no field " .. quote(k) .. ": sounds and wait")
+    end
+  end
+  local s = v.sounds
+  if s == nil then
+    add(c, place, 'beeps need "sounds"')
+  elseif not is_array(s) or #s < 1 or #s > 2 then
+    add(c, place .. ".sounds", "expected one or two sounds, played in turn")
+  else
+    for k = 1, #s do
+      if is_int(s[k]) and s[k] == 0 then
+        add(c, place .. ".sounds[" .. (k - 1) .. "]", "expected a sound number, 1 or more")
+      else
+        COMPLEX.sound(c, s[k], place .. ".sounds[" .. (k - 1) .. "]")
+      end
+    end
+  end
+  local w = v.wait
+  local function wait_ok(x, at)
+    if not is_int(x) or x < 0 or x > MAX_WAIT then
+      add(c, at, "expected a wait in ms, a whole number from 0 to " .. MAX_WAIT)
+    end
+  end
+  if is_array(w) then
+    if #w < 1 or #w > 2 then
+      add(c, place .. ".wait", "expected a wait in ms, or one for each sound")
+    else
+      for k = 1, #w do wait_ok(w[k], place .. ".wait[" .. (k - 1) .. "]") end
+    end
+  elseif w ~= nil then
+    wait_ok(w, place .. ".wait")
+  end
 end
 
 function COMPLEX.picture(c, v, place)
@@ -250,7 +325,7 @@ function COMPLEX.place(c, v, place)
 end
 
 local ROW = { text = "str", id = "int", comment = "str", r = "color", g = "color", b = "color",
-  sound = "uint", ["if"] = "condition", steps = "steps", ["goto"] = "target", ["end"] = "value" }
+  sound = "sound", ["if"] = "condition", steps = "steps", ["goto"] = "target", ["end"] = "value" }
 
 function COMPLEX.choice(c, v, place, trail)
   local usage = 'expected a list of rows, or { "call": "a function" } for rows from the mod\'s Lua'
@@ -333,8 +408,8 @@ local STEP = {
   shake_face = { "on", { mode = "uint" } },
   shake_portrait = { "on", { mode = "uint" } },
   music = { "uint", { effect = "int", time = "int" } },
-  sound = { "uint" },
-  jingle = { "uint", { wait = "bool" } },
+  sound = { "sound" },
+  jingle = { "sound", { wait = "bool" } },
   wait_click = { "on" },
   world_map = { "place" },
   choice = { "choice", { into = "name", x = "int", y = "int" } },
@@ -462,7 +537,7 @@ local function check_cast(c, v)
     if not is_name(name) then
       add(c, "cast", quote(name) .. " is not a name: letters, digits and _, not starting with a digit")
     elseif not is_object(e) then
-      add(c, p, 'expected { "face": a CG number or a picture path, "name": the name plate }')
+      add(c, p, 'expected { "face": a CG number or a picture path, "name": the name plate, "beeps": its beeps }')
     else
       for _, k in ipairs(keys_of(e)) do
         if k == "face" then
@@ -473,6 +548,8 @@ local function check_cast(c, v)
           end
         elseif k == "name" then
           check_value(c, "str", e.name, p .. ".name")
+        elseif k == "beeps" then
+          COMPLEX.beeps(c, e.beeps, p .. ".beeps")
         else
           add(c, p, "a cast entry has no field " .. quote(k))
         end
@@ -571,7 +648,8 @@ return {
   check = check_doc,
   FORMAT = FORMAT, NULL = NULL, ARRAY = ARRAY,
   is_array = is_array, is_object = is_object, is_int = is_int, is_name = is_name,
-  is_place = is_place, is_path = is_path, unnull = unnull, quote = quote,
+  is_place = is_place, is_path = is_path, is_sound_path = is_sound_path, unnull = unnull, quote = quote,
+  MAX_WAIT = MAX_WAIT,
   -- What the rules know, for a program's lists: each step's main value's type, its options and
   -- the option it needs; each condition's type and options; a choice row's fields; the layers;
   -- how many places the game's world map has.

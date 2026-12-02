@@ -1924,6 +1924,7 @@ static void open_rq(lua_State *L)
 	set_cfn(L, "stop", rq_lua_sound_stop);
 	set_cfn(L, "playing", rq_lua_sound_playing);
 	set_cfn(L, "set_volume", rq_lua_sound_set_volume);
+	set_cfn(L, "add", rq_lua_sound_add); /* 2.78.0 */
 	lua_setfield(L, -2, "sound");
 
 	rq_sprite_open(L, lua_gettop(L));
