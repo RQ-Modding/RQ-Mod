@@ -2140,6 +2140,8 @@ extern const char rq_choices_lua[];
 extern const unsigned rq_choices_lua_len;
 extern const char rq_quests_lua[];
 extern const unsigned rq_quests_lua_len;
+extern const char rq_owngame_lua[];
+extern const unsigned rq_owngame_lua_len;
 extern const char rq_skills_lua[];
 extern const unsigned rq_skills_lua_len;
 extern const char rq_combat_more_lua[];
@@ -2225,6 +2227,10 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * (its refresh and can_take) and scene (place, on_event); its hook on クエスト処理 is placed
 	 * here, before any mod's rq.quests.on_event. */
 	run_embedded(L, rq_index, rq_quests_lua, rq_quests_lua_len, "=quests");
+	/* rq.game.own, owner and on_new_game (lua/owngame.lua, loader 2.79.0): a game of its own, its
+	 * new game and the game's story shut. After quests, whose set_state and unlock it lets through
+	 * and whose quests' ids its start takes. */
+	run_embedded(L, rq_index, rq_owngame_lua, rq_owngame_lua_len, "=owngame");
 	/* rq.chara.on_learn, base_skills, skill_points_max, learnable, price and learn, and the
 	 * purchase record in a skill row's cost field (lua/skills.lua, loader 2.45.0). After combat,
 	 * whose callback helpers it shares. */

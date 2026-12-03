@@ -10713,12 +10713,14 @@ function ids.find_all(kind, text) end
 ---@return string|nil name The name, or nil when the base game has none for that number.
 function ids.name(kind, no) end
 
----The player's money and charisma, as the system bar shows them.
+---The player's money and charisma, as the system bar shows them, the game's mode, and a game of a
+---mod's own (`own`, `owner`, `on_new_game`).
 ---
----Every call that changes a value redraws the system bar. Not at the top level of a mod: the game is
----not running yet.
+---Every call that changes a value redraws the system bar. Not at the top level of a mod, where the
+---game is not running yet; `own` is the one call made only there.
 ---
 ---Since: 2.33.0
+---Changed: 2.79.0 `own`, `owner` and `on_new_game`.
 ---
 ---```lua
 ------ Money and charisma for every level a character gains
@@ -10826,6 +10828,98 @@ function game.mode() end
 ---```
 ---@param mode "classic"|"tada" The mode.
 function game.set_mode(mode) end
+
+---A mod's new game, from `rq.game.own`'s `start`.
+---
+---Since: 2.79.0
+---@class rq.OwnGameStart
+---@field party? (string|integer)[] 1 to 5 characters in rank order, each a defined character's id or a game character's number: they are recruited and made the party, and the game's starting characters (1 Rance, 19 and 22) not listed leave the roster. Default: the game's party.
+---@field gold? integer The money, 0 to 999,999,999. Default: the game's 200.
+---@field items? (string|integer)[] Items given into the vault, each an item's id or number; one each, so list an item twice for two.
+---@field quest? string|integer The first quest, opened and run in the place of the game's prologue (quest 25), as the game opens and runs that one: a quest's id from `rq.quests.define`, or a number. Its clear counts as the game's, and the hub and the first autosave follow its end, as they follow the prologue's.
+---@field scene? string A scene file in the mod's folder (`rq.scene.file`'s path), played in the place of the prologue; then the hub, and the first autosave there. With neither `quest` nor `scene`, the hub at once, and the first autosave there.
+
+---What `rq.game.own` takes.
+---
+---Since: 2.79.0
+---@class rq.OwnGame
+---@field start? rq.OwnGameStart The new game. Default: the game's party and gold, and the hub at once.
+---@field keep? integer[] The game's quests (1 to 301) the game may still open, as its story does. Default: none.
+---@field castle? boolean true opens Rance Castle from the new game on, with the rooms the game makes for a new game and the mods' `rq.castle.room`s; false (the default) leaves it shut, as the game's story opens it.
+
+---Makes the game the mod's own: its new game in the place of the game's prologue, and none of the
+---game's own quests opened by its story.
+---
+---A new game is the title's START with no autosave. There the game's prologue would run quest 25,
+---the Epiphany Cave; with this switch the mod's `start` runs instead: its party, gold and items, the
+---castle, then `rq.game.on_new_game`'s callbacks, then its first quest, or its scene and the hub, or
+---the hub. A save the player loads is played as it is.
+---
+---The game opens its quests 1 to 301 by its story: each quest's clear, each visit to the quest list
+---and each load write them. With the switch, none of them opens but those `keep` names; a quest a
+---save has already opened stays open. A mod's own quests (`rq.quests.define`) are the mod's, and
+---`rq.quests.set_state` and `unlock` still open any quest, a game one too.
+---
+---One mod at a time makes the game its own. Call it at the top level of `init.lua`, so the game's
+---first start already runs under it; calling it again from the same mod replaces the switch. It
+---costs nothing to a game without it: the hooks are placed by this call.
+---
+---Raises an error for a call outside the top level of a mod's `init.lua`, a second mod's call
+---(naming both), an unknown key, a `start` with both `quest` and `scene`, a party of none or more
+---than five or with a character twice, a value of the wrong kind, or a `keep` number outside 1 to
+---301. What the start names is looked up at the new game: a character, an item or a quest no mod
+---defines, or a scene file RQ MOD refuses, is left out with a line in `rqmod.log`.
+---
+---Since: 2.79.0
+---
+---```lua
+------ init.lua
+---rq.chara.define({ id = "edo:hana", name = "Hana", class = 1 })
+---rq.quests.define({ id = "edo:arrival", name = "Arrival", run = function()
+---  return rq.scene.play(rq.scene.file("scenes/arrival.json"))
+---end })
+---rq.game.own({
+---  start = { party = { "edo:hana" }, gold = 500, quest = "edo:arrival" },
+---})
+---```
+---@param spec rq.OwnGame The switch.
+---@see rq.game.on_new_game
+function game.own(spec) end
+
+---Returns the mod that made the game its own (`rq.game.own`).
+---
+---Since: 2.79.0
+---@return string|nil mod The mod's id, or nil when no mod did.
+function game.owner() end
+
+---What an `rq.game.on_new_game` callback gets.
+---
+---Since: 2.79.0
+---@class rq.NewGameCtx
+---@field owner? string The mod that made the game its own (`rq.game.own`), or nil.
+---@field quest? integer The quest about to run as the first: 25, the game's prologue, or the owner's `start.quest`; nil when the owner's start has none.
+
+---Runs a function when the player starts a new game.
+---
+---A new game is the title's START with no autosave. The callback runs once, after the game made the
+---new game's state (its party, quests and gold) and before its first quest, the prologue; under
+---`rq.game.own`, after the owner's party, gold and items. A game loaded from a save is not a new
+---game. Callbacks run in the order they were added; one that raises an error is logged, and the next
+---still runs.
+---
+---Raises an error for a value that is not a function.
+---
+---Since: 2.79.0
+---
+---```lua
+---rq.game.on_new_game(function(ctx)
+---  rq.item.give("mymod:starter-ring")
+---end)
+---```
+---@param fn fun(ctx: rq.NewGameCtx) The callback.
+---@return fun() remove Removes the callback.
+---@see rq.game.own
+function game.on_new_game(fn) end
 
 ---The game's list of monsters: read a monster's data, change it each time the game builds it, and
 ---change each enemy a fight builds. A mod's own monsters, enemy groups and models.
@@ -11578,7 +11672,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.78.0"
+rq.version = "2.79.0"
 
 rq.units = units
 rq.items = items
