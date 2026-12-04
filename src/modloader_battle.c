@@ -2148,6 +2148,8 @@ extern const char rq_skills_lua[];
 extern const unsigned rq_skills_lua_len;
 extern const char rq_cast_lua[];
 extern const unsigned rq_cast_lua_len;
+extern const char rq_places_lua[];
+extern const unsigned rq_places_lua_len;
 extern const char rq_combat_more_lua[];
 extern const unsigned rq_combat_more_lua_len;
 extern const char rq_knownskills_lua[];
@@ -2246,6 +2248,10 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * loader 2.80.0): the cast's lines in pools and its events on the map. After skills, whose
 	 * rq.chara.edit it wraps. */
 	run_embedded(L, rq_index, rq_cast_lua, rq_cast_lua_len, "=cast");
+	/* rq.world.place and places, rq.scene.world_map with a place's id, rq.quests.list_filter and
+	 * show_list (lua/places.lua, loader 2.81.0): places of a mod's own and the quest list by place.
+	 * After gamedata (rq.world), scene (its world_map, wrapped) and quests (a quest's place). */
+	run_embedded(L, rq_index, rq_places_lua, rq_places_lua_len, "=places");
 	/* rq.combat.on_cap and on_element, rq.battle.on_study and reveal_weakness
 	 * (lua/combat_more.lua, loader 2.46.0). After combat, whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_combat_more_lua, rq_combat_more_lua_len, "=combat_more");

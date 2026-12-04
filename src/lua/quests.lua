@@ -361,6 +361,7 @@ function quests.get(no)
     name = d.name,
     description = desc,
     place = d.place,
+    place_id = priv.place_of and priv.place_of(priv.quest_given_place(no)) and priv.quest_given_place(no) or nil,
     special = special,
     state = gint("Ｑ", no, "状態"),
     kind = KIND_NAME[kind] or "other",
@@ -512,10 +513,11 @@ end
 local function compose(key, no)
   local d = copy_raw(base_of(key, no))
   local list = ordered(key) or {}
+  local given = type(key) == "string" and d.place ~= "" and d.place or nil
   for _, p in ipairs(list) do
     local patch = p.patch
     if patch.name then d.name = patch.name end
-    if patch.place then d.place = patch.place end
+    if patch.place then d.place, given = patch.place, patch.place end
     if patch.difficulty then d.difficulty = patch.difficulty end
     if patch.description then
       for i = 1, LINES do d.desc[i] = patch.description[i] or "" end
@@ -568,7 +570,29 @@ local function compose(key, no)
     end
     if #texts > 0 then d.special = table.concat(texts, " / ") end
   end
+  -- A place's id (rq.world.place, places.lua) shows the place's name; an id no place has yet, as
+  -- given, until the place is made (priv.quest_places_changed).
+  if given and priv.place_name then d.place = priv.place_name(given) or given end
   return d
+end
+
+-- The place a definition or a patch gave a quest (a place's id or a text), else nil.
+function priv.quest_given_place(no)
+  local key = key_of(no)
+  local given = type(key) == "string" and defs[key].raw.place ~= "" and defs[key].raw.place or nil
+  for _, p in ipairs(ordered(key) or {}) do
+    if p.patch.place then given = p.patch.place end
+  end
+  return given
+end
+
+-- The quest's place for the list's filters: as given, else the game's text.
+function priv.quest_place(no)
+  return priv.quest_given_place(no) or gstr("Ｑ", no, "発生場所")
+end
+
+function priv.quest_id(no)
+  return (id_at(no))
 end
 
 local function apply(key)
@@ -576,6 +600,18 @@ local function apply(key)
   if not no or not has_quest(no) then return end
   local ok, err = pcall(function() write_raw(no, compose(key, no)) end)
   if not ok then logf("rq.quests.edit: quest %d: %s", no, tostring(err)) end
+end
+
+-- A place made or renamed: the quests given its id written again with its name.
+function priv.quest_places_changed(id)
+  for key, list in pairs(patches) do
+    for _, p in ipairs(list) do
+      if p.patch.place == id then apply(key) break end
+    end
+  end
+  for _, qid in ipairs(def_list) do
+    if defs[qid].raw.place == id then apply(qid) end
+  end
 end
 
 local function unpatch(key)

@@ -296,7 +296,8 @@ function COMPLEX.layers(c, v, place)
 end
 
 -- A place on the game's world map: one of the game's (世界地図データ取得 has 40, numbered from 1),
--- or a point of the mod's own with the name its tag shows.
+-- a place a mod made by its id (2.81.0, rq.world.place; known only when the scene plays), or a
+-- point of the mod's own with the name its tag shows.
 local PLACES = 40
 local MAP_POINT = { x = true, y = true, name = true }
 function COMPLEX.place(c, v, place)
@@ -306,9 +307,13 @@ function COMPLEX.place(c, v, place)
     end
     return
   end
+  if type(v) == "string" then
+    if v == "" or #v > 64 then add(c, place, "expected a place's id, a text of 1 to 64 bytes") end
+    return
+  end
   if not is_object(v) then
     add(c, place, "expected a place of the game's world map (1 to " .. PLACES
-      .. '), or a point of its own, such as { "x": 620, "y": 340, "name": "Cidade" }')
+      .. '), a place\'s id, such as "my-mod:harbour", or a point of its own, such as { "x": 620, "y": 340, "name": "Cidade" }')
     return
   end
   for _, k in ipairs(keys_of(v)) do

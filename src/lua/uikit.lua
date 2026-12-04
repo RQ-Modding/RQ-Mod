@@ -142,7 +142,8 @@ end
 
 -- blind: the game's choice menu shows, or did and a button that went down under it is still
 -- down (2.7.0). The kit then sees no mouse, so a click on the menu does not reach a widget under it.
-local frame = { auto = 0, hot = nil, was_hot = nil, over = false, last = { 0, 0, 0, 0 }, blind = false }
+local frame = { auto = 0, hot = nil, was_hot = nil, over = false, last = { 0, 0, 0, 0 }, blind = false,
+  covered = false }
 local mouse = { x = 0, y = 0, down = false, pressed = false, released = false, scroll = 0,
   right = false, right_released = false }
 local active -- the widget the left button went down on, until it comes up
@@ -183,8 +184,9 @@ end
 
 -- kind-key, key being opts.id or the text; the same id twice gets -2, -3.
 local function show(kind, key, label, x, y, w, h, extra)
-  -- Under the game's choice menu the widgets take no input, so rqmod-ctl does not list them.
-  if frame.blind then return end
+  -- Under the game's choice menu the widgets take no input, so rqmod-ctl does not list them; nor
+  -- under the kit's own cover (the travel map, 2.81.0).
+  if frame.blind or frame.covered then return end
   local id = kind .. "-" .. (slug(key) ~= "" and slug(key) or tostring(#shown + 1))
   local n = shown_ids[id]
   shown_ids[id] = (n or 1) + 1
@@ -378,7 +380,9 @@ rq.on_frame(function()
   shown, shown_ids = {}, {}
   frame.n = (frame.n or 0) + 1 -- the update's number (2.29.0)
   frame.was_hot, frame.hot, frame.auto, frame.over = frame.hot, nil, 0, false
-  local was_right = mouse.right
+  frame.covered = false
+  -- The right button as read at the last update's start: kit.cover changes mouse.right after it.
+  local was_right = frame.right_down
   mouse.x, mouse.y, mouse.down, mouse.right, mouse.pressed, mouse.released = input.mouse()
   if rq.ui.choosing() then
     frame.blind = true
@@ -390,6 +394,7 @@ rq.on_frame(function()
       false, false, false, false
     was_right = false
   end
+  frame.right_down = mouse.right
   mouse.right_released = was_right and not mouse.right
   mouse.scroll = frame.blind and 0 or input.scroll()
   if not mouse.down and not mouse.released then active = nil end
@@ -434,6 +439,8 @@ end
 -- Returns hovered (by the mouse, or the keys' cursor), clicked (released over the box it went down
 -- on, or Enter on the cursor), held, and hovered by the mouse alone.
 local function interact(id, x, y, w, h, disabled, o)
+  -- Under the kit's own cover (2.81.0) a widget takes nothing and is no stop for the keys.
+  if frame.covered then return false, false, false, false end
   local over = inside(x, y, w, h)
   if over and o and o.view then over = inside(o.view[1], o.view[2], o.view[3], o.view[4]) end
   if over then
@@ -477,7 +484,7 @@ end
 function ui.keys(o)
   if o ~= nil and type(o) ~= "table" then error("uikit.keys: opts is a table", 2) end
   if o and o.edge ~= nil and type(o.edge) ~= "function" then error("uikit.keys: edge is a function", 2) end
-  if frame.blind then return end
+  if frame.blind or frame.covered then return end
   focus.on = true
   if o and o.edge then focus.edge = o.edge end
   hud.block_keys({ "up", "down", "left", "right", "enter", "pageup", "pagedown" })
@@ -1644,7 +1651,17 @@ function ui.input(value, o)
 end
 
 -- What the hub's widgets (uikit_hub.lua) build on.
+-- The rest of this update's widgets take no mouse, wheel or keys and are not listed (2.81.0): for a
+-- modal part of the kit drawn from its own rq.on_frame, which runs before the mods' (the travel map).
+local function cover()
+  frame.covered = true
+  mouse.x, mouse.y, mouse.down, mouse.right, mouse.pressed, mouse.released = -100000, -100000,
+    false, false, false, false
+  mouse.right_released, mouse.scroll = false, 0
+end
+
 local kit = {
+  cover = cover,
   typed = typed,
   copy = copy, piece = piece, interact = interact, show = show, place = place, play = play,
   with = with, id_of = id_of, inside = inside, pulse = pulse, text_w = text_w, run_box = run_box,

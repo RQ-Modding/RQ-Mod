@@ -24,6 +24,8 @@ extern const char rq_uikit_vault_lua[];
 extern const unsigned rq_uikit_vault_lua_len;
 extern const char rq_uikit_windows_lua[];
 extern const unsigned rq_uikit_windows_lua_len;
+extern const char rq_uikit_map_lua[];
+extern const unsigned rq_uikit_map_lua_len;
 extern const char rq_dialog_lua[];
 extern const unsigned rq_dialog_lua_len;
 extern const char rq_title_lua[];
@@ -94,6 +96,8 @@ void rq_uikit_open(lua_State *L, int rq_index)
 	/* The game's windows (2.32.0): the Quest Storage window, the quest panel's heading, the
 	 * shop's balloon and Trivia's parchment, on the hub's and the vault's parts. */
 	run_part(L, rq_index, rq_uikit_windows_lua, rq_uikit_windows_lua_len, "=uikit_windows");
+	/* rq.uikit.travel_map (2.81.0): the game's world map with the mods' places to pick. */
+	run_part(L, rq_index, rq_uikit_map_lua, rq_uikit_map_lua_len, "=uikit_map");
 	/* rq.ui.confirm, notice and ask (2.19.0): the game's dialogs, wrapped with the vault's port
 	 * of the game's WordWrapText (kit.wrap). kit.under_z sets the menu's z for the HUD's split
 	 * and kit.patch_local_int the menu's own (2.28.0: over Config). */

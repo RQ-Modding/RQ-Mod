@@ -9060,19 +9060,85 @@ function quests.current() end
 ---it autosaves and counts as a try. A locked quest starts too, including the game's debug entries
 ---(quest 10 goes straight back to town).
 ---
+---It starts from the hub, the quest list, Frostbuy, the castle or the Party screen (each leaves for
+---the quest list as its quest tab does). The Party screen leaves only when the party has one
+---character or more; with none, the game says so and the quest does not start (the log says why).
+---
 ---Raises an error for a value that is not a whole number, an unknown quest, a quest this party cannot
----take, while a quest runs or another is starting, and on any screen but the hub or the quest list.
----The game can still refuse after that with its own message, at 2500 items or more or when its Alice
----event is due.
+---take, while a quest runs or another is starting, and on any other screen. The game can still
+---refuse after that with its own message, at 2500 items or more or when its Alice event is due.
 ---
 ---Since: 0.23.0
 ---Changed: 2.41.0 Takes a mod's quest's id.
+---Changed: 2.81.0 From Frostbuy, the castle and the Party screen too.
 ---
 ---```lua
 ---if rq.ui.get().screen == "hub" then rq.quests.start(126) end
 ---```
 ---@param no integer|string The quest number, or the id of a quest a mod defined.
 function quests.start(no) end
+
+---What a filter of `rq.quests.list_filter` or `rq.quests.show_list` gets for a quest.
+---
+---Since: 2.81.0
+---@class rq.QuestListCtx
+---@field quest integer The quest number.
+---@field id? string The id of a quest a mod defined; nil for the game's quests.
+---@field place string The quest's place as a mod gave it (a place's id, or a text) in `rq.quests.define` or `rq.quests.edit`, else the game's text (`rq.QuestData.place`).
+---@field kind "all"|"favourites"|"open"|"cleared"|"main"|"magnum" The list's tab: every quest, the favourites, those not cleared, those cleared, the main quests, those with a Magnum item not yet taken.
+
+---Sets which quests the game's quest list shows, for the calling mod.
+---
+---The game makes the list each time it opens and each time its tab, sort or storage changes; for
+---each quest it would show (open or cleared, in the list or in the Quest Storage), `fn` is asked,
+---and a quest it answers `false` for is left out, also from the count at the top ("Clear"). Each
+---mod's filter is asked in turn; a quest any of them leaves out is not shown. Call it again to change
+---the mod's filter, and with nil to take it away; on the list, the list is made again at once. An
+---error in `fn` is logged once and the quest is shown. The quests stay what they are: only the list
+---leaves them out.
+---
+---Raises an error for a value that is not a function or nil.
+---
+---Since: 2.81.0
+---
+---```lua
+----- only the quests of the place the party is in
+---rq.quests.list_filter(function(ctx)
+---  return ctx.place == current_place or ctx.id == nil
+---end)
+---```
+---@param fn fun(ctx: rq.QuestListCtx): boolean|nil Asked for each quest; false leaves it out. nil takes the mod's filter away.
+---@see rq.quests.show_list
+function quests.list_filter(fn) end
+
+---Options of `rq.quests.show_list`.
+---
+---Since: 2.81.0
+---@class rq.QuestListOpts
+---@field place? string Only the quests whose place is this: a place's id, or a text as `rq.QuestListCtx.place` gives it.
+---@field filter? fun(ctx: rq.QuestListCtx): boolean|nil Only the quests it does not answer false for.
+
+---Opens the game's quest list, with only some quests in it if asked.
+---
+---From the hub, Frostbuy, the castle or the Party screen it leaves for the list as the quest tab does
+---(the Party screen only with one character or more in the party); on the list it makes the list
+---again. `place` and `filter` hold while this list shows, beside the mods' `rq.quests.list_filter`;
+---the next time the list opens it is whole. The player takes a quest from it as from any list.
+---
+---Raises an error for a bad option, before a save is loaded, while a quest runs, while the list is
+---opening already, and on any other screen.
+---
+---Since: 2.81.0
+---
+---```lua
+---rq.uikit.travel_map({ on_pick = function(place, map)
+---  map.close()
+---  rq.quests.show_list({ place = place.id })
+---end })
+---```
+---@param opts? rq.QuestListOpts Which quests. Default: the list as the game makes it.
+---@see rq.quests.list_filter
+function quests.show_list(opts) end
 
 ---What `rq.quests.on_event` and `on_event_after` callbacks get.
 ---
@@ -9231,7 +9297,8 @@ function quests.on_take(fn) end
 ---@field main boolean A main quest: the list's main tab. false for a side quest. Since 2.41.0.
 ---@field name string The name.
 ---@field description string[] The quest's text, one entry per line, up to 5; empty lines at the end are left out.
----@field place string Where it takes place (`発生場所`, `rq.Quest.map`).
+---@field place string Where it takes place (`発生場所`, `rq.Quest.map`): a place's name when a mod gave a place's id.
+---@field place_id? string The id of the place a mod gave it (`rq.world.place`), when its place is one; nil otherwise. Since 2.81.0.
 ---@field special string The text of its special condition, "" when it has none now.
 ---@field state integer 0 locked, 1 available, 2 cleared.
 ---@field kind "quest"|"fights"|"menu"|"other" The list's marks. `quest` a quest with a map (the map and battle marks); `fights` a quest with fights and no map (the battle mark), whose fights give a half of their EXP after its first clear, a third after the second and a fifth after that; `menu` a quest with no map and no fights (no mark): a story, or a menu such as Alice's Mansion or Scouting at the Bar. In 3.0.0 `menu` will be `story`, the name `rq.quests.define` would take: a mod that checks for it can accept both.
@@ -9278,7 +9345,7 @@ function quests.get(no) end
 ---@class rq.QuestEdit
 ---@field name? string The name, 1 to 40 characters.
 ---@field description? string[] The text, up to 5 lines, one entry per line with no line break; lines left out are empty.
----@field place? string Where it takes place, up to 100 characters.
+---@field place? string Where it takes place, up to 100 characters; a place's id (`rq.world.place`) shows the place's name (since 2.81.0).
 ---@field difficulty? integer The difficulty the list shows, 0 to 999. The game's addition per world is not added to it.
 ---@field conditions? rq.QuestCondition[] Up to 3 conditions, in place of the game's; `{}` for none.
 ---@field condition? {text: string, ok: fun(no: integer): boolean} A condition of the mod's own: while `ok(no)` returns false or nil, the quest has the game's special condition with `text` (1 to 50 characters).
@@ -9332,7 +9399,7 @@ function quests.edit(no, patch) end
 ---@field id string The quest's id, such as "mymod:lotion", 1 to 64 bytes. The calls that take a quest number take it.
 ---@field name string The name the list shows, 1 to 40 characters.
 ---@field text? string|string[] The quest's text, up to 5 lines: a list of lines, or one text with line breaks. Default none.
----@field place? string Where it takes place, up to 100 characters. Default "".
+---@field place? string Where it takes place, up to 100 characters; a place's id (`rq.world.place`) shows the place's name (since 2.81.0). Default "".
 ---@field fights? boolean The quest has fights: the list's battle mark (the game's kind 2). false (the default) shows no mark (kind 3, a story or a menu). Not with `map`, which has its own mark.
 ---@field main? boolean A main quest, in the list's main tab. false (the default) is a side quest.
 ---@field difficulty? integer The difficulty, 0 to 999, before the world's addition (+2 per world after the first, when not 0). Default 0.
@@ -9757,6 +9824,56 @@ function world.on_transfer_after(fn) end
 ---@param opts? rq.WorldSetOpts How. Default: only the number.
 ---@see rq.world.current
 function world.set(world, opts) end
+
+---What `rq.world.place` takes: a place of the mod's own on the game's world map.
+---
+---Since: 2.81.0
+---@class rq.PlaceDef
+---@field id string The place's id, such as "mymod:harbour", 1 to 64 bytes. A scene's world map, a quest's place and the travel map take it.
+---@field name string The name its tag shows, 1 to 40 characters, with no line break.
+---@field x integer Where the tag points on the game's 1024 by 768 screen: x, 0 to 1023. The tag opens to the right of a point left of 512, and to the left of one at 512 or more.
+---@field y integer Where the tag points: y, 0 to 767.
+
+---A place a mod made, from `rq.world.places`.
+---
+---Since: 2.81.0
+---@class rq.PlaceInfo
+---@field id string The place's id.
+---@field name string The name its tag shows.
+---@field x integer Where the tag points: x, 0 to 1023.
+---@field y integer Where the tag points: y, 0 to 767.
+---@field mod string The mod that made it.
+
+---Makes a place of the mod's own on the game's world map, or changes one it made.
+---
+---A place has an id, a name and a point on the game's world map (CG 5530, the whole screen). Its id
+---goes where the game would take a place: `rq.scene.world_map(id)` and a scene file's `world_map`
+---show the map with its tag; a quest's `place` in `rq.quests.define` or `rq.quests.edit` that is a
+---place's id shows the place's name on the quest list and keeps the id for `rq.quests.show_list`
+---and the list's filters; `rq.uikit.travel_map` shows the places to pick. Called again with the same
+---id, the place changes, and the quests that name it show its new name. It can be called at the top
+---level of `init.lua`. Places last while the game runs; they are not saved.
+---
+---Raises an error for a bad field, or for an id another mod's place has (naming that mod).
+---
+---Since: 2.81.0
+---
+---```lua
+---rq.world.place({ id = "mymod:harbour", name = "Old Harbour", x = 300, y = 420 })
+---rq.quests.define({ id = "mymod:smugglers", name = "Smugglers", place = "mymod:harbour", run = run })
+---```
+---@param def rq.PlaceDef The place.
+---@see rq.world.places
+---@see rq.uikit.travel_map
+function world.place(def) end
+
+---Returns the places the mods made, in the order they were first made.
+---
+---The game's own 40 places (`rq.scene.world_map(1)` to `40`) are not in it.
+---
+---Since: 2.81.0
+---@return rq.PlaceInfo[] places A copy of each.
+function world.places() end
 
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
@@ -10274,23 +10391,26 @@ function scene.jingle(no, wait) end
 ---pictures after it.
 ---
 ---`place` is one of the game's places, 1 to 40, each with the name and the point the game gives it
----(1 is Cidade). With `y` and `name`, the first value is instead the x of a point of the mod's own on
----the game's 1024 by 768 screen, and `name` is the text on its tag. The tag opens to the right of a
----point left of x 512, and to the left of one right of it.
+---(1 is Cidade), or the id of a place a mod made with `rq.world.place`. With `y` and `name`, the
+---first value is instead the x of a point of the mod's own on the game's 1024 by 768 screen, and
+---`name` is the text on its tag. The tag opens to the right of a point left of x 512, and to the left
+---of one right of it.
 ---
----Raises an error for a place out of 1 to 40, or a point whose x or y is not a whole number or
----whose name is not a text.
+---Raises an error for a place out of 1 to 40, an id no mod's place has, or a point whose x or y is
+---not a whole number or whose name is not a text.
 ---
 ---Since: 2.62.0
+---Changed: 2.81.0 A place's id.
 ---
 ---```lua
 ---rq.scene.play(function(s)
 ---  s.world_map(1)                    -- the game's Cidade
+---  s.world_map("mymod:harbour")      -- a place made with rq.world.place
 ---  s.world_map(640, 300, "Our Camp") -- a point of the mod's own
 ---  s.background(5280)
 ---end)
 ---```
----@param place integer A place of the game's, 1 to 40; with `y` and `name`, a point's x, 0 to 1023.
+---@param place integer|string A place of the game's, 1 to 40, or a place's id; with `y` and `name`, a point's x, 0 to 1023.
 ---@param y? integer The point's y, 0 to 767.
 ---@param name? string The name on the point's tag.
 function scene.world_map(place, y, name) end
@@ -12109,7 +12229,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.80.0"
+rq.version = "2.81.0"
 
 rq.units = units
 rq.items = items
@@ -14141,6 +14261,63 @@ function uikit.section(text, opts) end
 ---@return integer w The body's width.
 ---@return integer h The body's height, without the tail.
 function uikit.balloon(text, opts) end
+
+---What `rq.uikit.travel_map` takes.
+---
+---Since: 2.81.0
+---@class rq.TravelMapSpec
+---@field places? string[] The places to show, by their ids (`rq.world.place`), up to 32. Default: every place the mods made.
+---@field picture? integer The map's CG, drawn at 0,0; `rq.image.add` gives one for a file in the mod. Default 5530, the game's world map.
+---@field title? string A title at the top, in the game's font.
+---@field current? string A place's id drawn as where the party is: its name in gold and its tag's light playing.
+---@field on_pick? fun(place: rq.PlaceInfo, map: rq.TravelMap) Called when a place is clicked, or picked with the keys. The map stays open unless it calls `map.close()`. An error is logged.
+---@field on_close? fun(map: rq.TravelMap) Called once when the map closes, whatever closed it. An error is logged.
+
+---A travel map that `rq.uikit.travel_map` opened.
+---
+---Since: 2.81.0
+---@class rq.TravelMap
+---@field close fun() Closes it: its pictures go and `on_close` runs. Nothing when it is closed.
+---@field is_open fun(): boolean true until it closes.
+
+---Opens the game's world map with places to pick, as a map to travel on.
+---
+---The map is the game's, as its scenes show it: CG 5530 over the screen and each place's tag, the
+---game's Flash tag (`場所名札左向き` or `右向き`), its bottom corner on the place and its name in it,
+---as `rq.scene.world_map` shows one. The tag under the mouse or the keys' cursor plays the game's
+---light over it; a click picks the place (`on_pick`). The map takes the mouse and the keys from the
+---game while it shows; every mod's `rq.uikit` widgets under it take nothing and are not listed for
+---agents, and what the mods draw on the HUD (not on its top layer) is hidden. Esc, the right button
+---and its close button close it, and so does a change of screen. Its picture and tags are the calling
+---mod's sprites (`rq.sprite`), at z 8001 and 8002: over the hub and the bottom bar, under the game's
+---fades, dialogs and choice menus. The names, the title and the close button are the HUD's top layer.
+---Made at the call, it shows until it closes: call it from a button or a callback, not every update.
+---One travel map shows at a time. For agents the map is `map-travel`, each place `place-<id>` with
+---`selected` on the current one, and the close button `button-close-travel-map`, in `rq.ui.get`.
+---
+---Raises an error for a bad field, a place no mod made, more than 32 places, a picture that cannot
+---show, or while another travel map is open.
+---
+---Since: 2.81.0
+---
+---```lua
+---rq.world.place({ id = "mymod:harbour", name = "Old Harbour", x = 300, y = 420 })
+---rq.world.place({ id = "mymod:peak", name = "Frost Peak", x = 812, y = 180 })
+---rq.on_frame(function()
+---  if rq.ui.get().screen ~= "hub" then return end
+---  if rq.uikit.button("Travel", { x = 880, y = 70, w = 120 }) then
+---    rq.uikit.travel_map({ title = "Where to?", current = "mymod:harbour",
+---      on_pick = function(place, map)
+---        map.close()
+---        rq.quests.show_list({ place = place.id })
+---      end })
+---  end
+---end)
+---```
+---@param spec? rq.TravelMapSpec The places, the picture and the callbacks.
+---@return rq.TravelMap map The map, to close it or ask whether it is open.
+---@see rq.world.place
+function uikit.travel_map(spec) end
 
 ---One row of `rq.uikit.options`.
 ---
