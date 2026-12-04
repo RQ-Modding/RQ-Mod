@@ -3931,11 +3931,13 @@ function chara.max_uses(iic, skillId) end
 ---@class rq.CharaDef: rq.CharaFields
 ---@field id string The text id, such as "mymod:alice", under 64 bytes.
 ---@field no? integer The character number, 1000 to 9999, picked by the mod. Default: 1000 + an FNV-1a hash of `id` modulo 9000. A number of its own keeps a large project's characters off each other's and other mods' numbers. Since 2.71.0.
----@field lines? string[] Battle lines, up to 5, each said at a moment of a fight: 1 on the character's own turn, 2 on another's turn, 3 with a basic attack, 4 with a special attack, 5 with support. `$` is a line break. Written when the character is made (since 2.70.1 up to 5: the docs said 6, and a sixth wrote past the game's list and closed the game).
+---@field lines? string[]|rq.CharaLines The character's lines. As a list, up to 5, each said at a moment of a fight: 1 on the character's own turn, 2 on another's turn, 3 with a basic attack, 4 with a special attack, 5 with support; `$` is a line break; written when the character is made (since 2.70.1 up to 5: the docs said 6, and a sixth wrote past the game's list and closed the game). Since 2.80.0 also pools by kind, drawn each time the game asks for a line, after a fight and on the map too: see `rq.CharaLines`.
+---@field events? (fun(s: rq.scene, iic: integer)|rq.SceneFile|string|rq.CharaEvent)[] Scenes the character plays on a quest's map, each once per save, as `rq.chara.events` gives them. Since 2.80.0.
 ---@field on_create? fun(iic: integer) Runs when this character is created.
 
----A patch for `rq.chara.edit`. `level`, `level_max`, `skills` and `lines` do not apply.
+---A patch for `rq.chara.edit`. `level`, `level_max` and `skills` do not apply.
 ---@class rq.CharaEdit: rq.CharaFields
+---@field lines? rq.CharaLines The character's lines, as `rq.chara.lines` gives them without `add`, the list's places each a pool of one line; kept until this mod's next edit of the character, which takes them away when it has no `lines`. Since 2.80.0 (before, `lines` did not apply).
 ---@field learn? rq.CharaSkillGrant[] Makes sure the character has these skills: raises a rank, never lowers it, and does not stack the uses of a use skill twice. A skill it adds or raises is marked as given in the purchase record (cost -1) when the row had no record (since 2.45.0).
 ---@field on_recalc? fun(iic: integer, preview: boolean): boolean|nil Runs after each recalculation of this character; return true to ask for one more. `preview` (since 2.66.0) is true inside one of the loader's tries, as `rq.chara.on_recalc`'s.
 
@@ -3972,14 +3974,27 @@ function chara.max_uses(iic, skillId) end
 ---The number is `def.no`, else the id's hash (see `rq.CharaDef.no`), and the save keeps it: a
 ---character keeps its number as long as its id and `no` stay. `rq.chara.no` gives an id's number.
 ---
+---`lines` by kind and `events` are the defining mod's, as `rq.chara.lines` and `rq.chara.events`
+---give them: other mods' lines join them or take their place by kind, and the mod's own
+---`rq.chara.events` for the character replaces its `events`. Defining the id again replaces both.
+---
 ---Raises an error for a missing or too long id, a `no` that is not a whole number from 1000 to 9999,
----an id whose number another id already has (naming both ids and their mods), `lines` that is not a
----list of at most 5, or a 1025th template.
+---an id whose number another id already has (naming both ids and their mods), `lines` that is not an
+---`rq.CharaLines` (more than 5 in the list among them), `events` that `rq.chara.events` refuses, or
+---a 1025th template.
 ---
 ---Since: 0.4.0
 ---Changed: 2.70.1 `lines` takes up to 5 and raises an error for more: a sixth closed the game when the character was made.
 ---Changed: 2.71.0 `no`; 1024 templates (96 before); the error names both mods.
 ---Changed: 2.72.0 `face` and `portrait` take an `rq.ImageFile`.
+---Changed: 2.80.0 `lines` takes pools by kind (`rq.CharaLines`), and `events`; a key of `lines` that is neither a place from 1 to 5 nor a kind is refused.
+---
+---```lua
+---rq.chara.define({ id = "mymod:alice", name = "Alice", class = 1, level = 5,
+---  lines = { own_turn = { "My turn!", "Watch this." }, attack = "Hyah!", win = "We did it!",
+---    map = { "Which way now?", "(It's so quiet here...)" } },
+---  events = { "scenes/alice-camp.json" } })
+---```
 ---@param def rq.CharaDef The template.
 ---@return integer no The character number the id maps to, 1000 or more.
 ---@see rq.chara.recruit
@@ -4138,6 +4153,122 @@ function chara.no(id) end
 ---@see rq.dungeon.figure
 function chara.figure(chara, def) end
 
+---A character's lines by kind, for `rq.chara.lines`, `rq.CharaDef.lines` and `rq.CharaEdit.lines`.
+---
+---Each kind is a text or a list of 1 to 20 texts: a pool the game draws one line from each time it
+---asks for that kind, as it draws from its own characters' pools. In a line `$` or a line break
+---starts a new line of the balloon, and a line that starts with `(` is shown as a thought, as the
+---game's are.
+---
+---The places 1 to 5 of the list are the five fight lines as `rq.chara.define` has always taken them,
+---one text each: written when a defined character is made, and each a pool of one line for
+---`rq.chara.lines` and `rq.chara.edit`. A place and its kind are not given together.
+---
+---Since: 2.80.0
+---@class rq.CharaLines
+---@field [integer] string The five fight lines by place, 1 to 5: `own_turn`, `other_turn`, `attack`, `special`, `support`.
+---@field own_turn? string|string[] Said on the character's own turn in a fight, while the player picks its skill.
+---@field other_turn? string|string[] Said in a fight while another acts.
+---@field attack? string|string[] Said with a basic attack.
+---@field special? string|string[] Said with a special attack.
+---@field support? string|string[] Said with support: a heal, a buff.
+---@field win? string|string[] Said after a won fight, over its last screen, by a party member the game picks.
+---@field draw? string|string[] Said after a fight that ended with no win, the game's draw, as `win`.
+---@field map? string|string[] Said on a quest's map now and then (every 3 seconds or more) by a party member the game picks.
+---@field map_tense? string|string[] Said on a quest's map in the place of `map` while the quest is tense (the game's `FA[267]` is 1; the game sets it in some of its story's quests, and clears it when a quest starts).
+---@field poison? string|string[] Said in a fight in the place of the turn lines (`own_turn`, `other_turn`) while the character is poisoned. The game gives one only to Rance.
+---@field low_hp? string|string[] Said in a fight in the place of the turn lines while the character has less than a third of its most HP, over `poison`. The game gives one only to Sachiko.
+
+---How `rq.chara.lines` gives its lines.
+---
+---Since: 2.80.0
+---@class rq.CharaLinesOpts
+---@field add? boolean true: each kind's lines join the character's own (the game's lines, or a defined character's `lines`), drawn among them. Default false: the kinds given take the place of its own, and the kinds not given stay as they were.
+
+---A character's event on a quest's map, in `rq.chara.events` and `rq.CharaDef.events`.
+---
+---An entry of the list is a scene, or this table, which names it and says when it may play. A scene
+---is a function `fn(s, iic)` as `rq.scene.play` takes it (`iic` the character's roster slot), a
+---scene file from `rq.scene.file`, or a scene file's path in the mod's folder.
+---
+---Since: 2.80.0
+---@class rq.CharaEvent
+---@field scene fun(s: rq.scene, iic: integer)|rq.SceneFile|string The scene: a function, a scene file, or its path.
+---@field id? string What its seen flag is kept by in the save, 1 to 64 bytes. Default: a file's path, else its place in the list ("#2"); give one so the flag holds when the list changes.
+---@field when? fun(iic: integer): boolean|nil Whether it may play now, asked when the game picks the character, with its roster slot: a false or nil answer, or an error (logged), passes it by until the next time. Default: always.
+
+---Gives a character lines in pools by kind, a game character's too.
+---
+---The game draws a character's lines from pools by kind: one of each kind each time it registers the
+---character's lines (at each of its turns in a fight, and each time it asks for a line after a fight
+---or on the map), so a fight's line is the one drawn at the character's last turn. A mod's lines go
+---into those pools: with `add` each kind's lines join the character's own and are drawn among them,
+---else the kinds given take the place of its own and the others stay as they were. A character's
+---own lines are the game's for a game character, and its define's (`rq.CharaDef.lines`) for a mod's.
+---
+---A mod's character speaks after a fight and on the map only with lines from these pools: the game
+---has none for it. The `poison` and `low_hp` lines take the place of any character's turn line while
+---they hold. A line the game gives a skill of its own (Rance Attack's) stays the game's.
+---
+---Each mod keeps its last call's lines for a character, and several mods' lines go together; the
+---character's own lines of a kind go out when one of them gives that kind without `add`. nil takes
+---the calling mod's lines away. A character in the roster draws again at once.
+---
+---Raises an error for a character that is neither a number from 1 to 9999 nor a defined character's
+---id, lines that are not an `rq.CharaLines` (an unknown kind, an empty list or more than 20 lines, a
+---line that is not a text or is empty, a place and its kind together) or give no line, and opts
+---that are not an `rq.CharaLinesOpts`.
+---
+---Since: 2.80.0
+---
+---```lua
+---rq.chara.lines(rq.ids.chara.RANCE, {
+---  win = { "Gahahaha! Too easy!", "Who's next?" },
+---  map = "Where's the treasure?",
+---}, { add = true })
+---rq.chara.lines("mymod:alice", { poison = "Ugh... I feel sick...", low_hp = "Not... yet..." })
+---```
+---@param who integer|string The character number (`rq.ids.chara`), or a defined character's id.
+---@param lines rq.CharaLines|nil The lines, or nil to take this mod's away.
+---@param opts? rq.CharaLinesOpts Whether they join the character's own lines.
+---@see rq.chara.events
+function chara.lines(who, lines, opts) end
+
+---Gives a character events: scenes it plays on a quest's map, each once per save.
+---
+---At the third new area the party walks into on a quest's map the game picks a party member, not the
+---one it picked last time, and plays that member's next event if it has one. There the first of the
+---mods' events for that character not seen yet, whose `when` allows it, plays as the mod that gave
+---it, over the map, and is marked seen in the save as `rq.scene.once` marks a scene; the game's own
+---events for the character wait until the mods' are all seen. The map goes on after it.
+---
+---The game plays none on the maps of the Building, the Snow, the Water Cave, the Burning Forest, the
+---Tower and the Waterside tilesets, in one of its quests, nor while a quest has locked the party; a
+---quest of a mod's own plays them unless its map has `chatter = false`.
+---
+---Each mod keeps its last call's list for a character; the lists of several mods play in the order
+---of their first calls. nil or an empty list takes the calling mod's away. A defined character's
+---`events` (`rq.CharaDef.events`) are its defining mod's list.
+---
+---Raises an error for a character that is neither a number from 1 to 9999 nor a defined character's
+---id, a list that is not a list of scenes and `rq.CharaEvent`, a path `rq.scene.file` refuses, and
+---two entries kept by one flag (give one an `id`).
+---
+---Since: 2.80.0
+---
+---```lua
+---rq.chara.events("mymod:alice", {
+---  "scenes/alice-1.json",
+---  { id = "alice-2", scene = "scenes/alice-2.json", when = function() return rq.quests.state("mymod:ruins") == 2 end },
+---  function(s, iic) s.narrate("Alice stops and listens.") end,
+---})
+---```
+---@param who integer|string The character number (`rq.ids.chara`), or a defined character's id.
+---@param list (fun(s: rq.scene, iic: integer)|rq.SceneFile|string|rq.CharaEvent)[]|nil The events in order, or nil to take this mod's away.
+---@see rq.chara.lines
+---@see rq.scene.once
+function chara.events(who, list) end
+
 ---Patches a character, again at the end of every recalculation, so it covers old saves too.
 ---
 ---Each mod keeps one patch per character; calling again replaces it. Every edited character is
@@ -4150,6 +4281,7 @@ function chara.figure(chara, def) end
 ---Changed: 1.2.1 Edited characters are recalculated once after a save loads.
 ---Changed: 2.71.0 1024 patches (192 before).
 ---Changed: 2.72.0 `face` and `portrait` take an `rq.ImageFile`.
+---Changed: 2.80.0 `lines` applies, as `rq.chara.lines` without `add`; with it the id must be defined first.
 ---
 ---```lua
 ---rq.chara.edit("mymod:alice", { init = { spd = 10 }, weakness_known = true })
@@ -11859,7 +11991,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.79.0"
+rq.version = "2.80.0"
 
 rq.units = units
 rq.items = items
