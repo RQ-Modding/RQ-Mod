@@ -688,6 +688,15 @@ int rq_model_derive_file(int slot, int base, float scale, float x, float y, floa
  * (frames[k] each). Returns the entry's index as rq_model_derive does. */
 int rq_model_derive_moves(int slot, int base, float scale, float x, float y, float z, bool textures,
                           const char *const motion[5], const int frames[5]);
+/* 2.80.0: the party's figure from another entry (from: any entry's place, a game model's or a mod's
+ * model's), copied whole with its folder at the scale given, its motion 1 the walk, or its idle
+ * when it has none; copied again whenever that mod's model is. Returns the entry's index as
+ * rq_model_derive does. */
+int rq_model_derive_figure(int slot, int from, float scale);
+/* modloader_query.c (2.80.0): a class's name, 1 to 8, as rq.chara.get and rq.ui.get give it (the
+ * game's, or a mod's from rq.chara.class); set takes NULL or "" for the game's again. */
+const char *rq_class_name(int job);
+void rq_class_name_set(int job, const char *name);
 /* modloader_model.c (2.73.0): model_file_stage, model_file_commit and model_file_drop for
  * lua/monster.lua, set in the private table at priv; the models' count and files' bytes for
  * rq.debug.stats. */

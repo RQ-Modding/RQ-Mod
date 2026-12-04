@@ -990,11 +990,7 @@ static void classify(void)
 /* ï¼£è·æ¥­æ–‡å­—åˆ—(ii, 0) */
 static const char *job_name(int job)
 {
-	static const char *names[] = {
-		"-----", "Fighter", "Guard", "Gunner", "Sorcerer",
-		"Healer", "Ranger", "Brawler", "Civilian"
-	};
-	return job >= 1 && job <= 8 ? names[job] : names[0];
+	return rq_class_name(job); /* a mod's name in the game's place (2.80.0) */
 }
 
 static void add_party_json(cJSON *root)

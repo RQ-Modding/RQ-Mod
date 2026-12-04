@@ -227,13 +227,31 @@ static void global_str(int *gi, const char *utf, char *dst, int n)
 	free(u);
 }
 
-static const char *job_name(int job)
+/* The game's class names (Ｃ職業文字列(ii, 0)), and a mod's in their place (rq.chara.class, 2.80.0,
+ * lua/cast.lua through rq_class_name_set), for rq.chara.get and rq.ui.get. */
+static char g_class_names[9][48];
+
+const char *rq_class_name(int job)
 {
 	static const char *names[] = {
 		"-----", "Fighter", "Guard", "Gunner", "Sorcerer",
 		"Healer", "Ranger", "Brawler", "Civilian"
 	};
-	return job >= 1 && job <= 8 ? names[job] : names[0];
+	if (job < 1 || job > 8)
+		return names[0];
+	return g_class_names[job][0] ? g_class_names[job] : names[job];
+}
+
+void rq_class_name_set(int job, const char *name)
+{
+	if (job < 1 || job > 8)
+		return;
+	snprintf(g_class_names[job], sizeof g_class_names[job], "%s", name ? name : "");
+}
+
+static const char *job_name(int job)
+{
+	return rq_class_name(job);
 }
 
 static const char *item_type_name(int kind)

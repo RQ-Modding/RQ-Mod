@@ -83,6 +83,10 @@ struct rq_derived {
 	/* A game model with an animations file (2.73.0): marked as for textures of its own, motion[k]
 	 * the file's animation for the motions it plays, the base's for the rest. */
 	bool moves;
+	/* The party's figure from another entry (2.80.0): base is then any entry's place, a game
+	 * model's or a mod's model's, copied whole with its folder (a mod's model's mark included, so
+	 * it draws that model's textures, file or animations); its motion 1 the walk, or its idle. */
+	bool figure;
 };
 static struct rq_derived *rq_derived = NULL;
 static unsigned rq_nderived = 0;
@@ -415,14 +419,45 @@ static void rq_moves_motions(struct monster *m, const struct rq_derived *d, cons
 	}
 }
 
-static void rq_apply_one(unsigned k)
+/* The player on a quest's map plays its entry's motion 0 while it stands and motion 1 while it walks
+ * (C_Player's SetMotion and SetNextMotion, by place). Only the game's figures 200, 215 and 216 name
+ * a motion 1 歩き; any other model walks with its idle (2.80.0). */
+static void rq_figure_walk(struct monster *m)
+{
+	static char *walk;
+
+	if (!walk)
+		walk = utf2sjis("歩き", 0);
+	if (m->nr_motions > 1 && m->motions[1].name && !strcmp(m->motions[1].name, walk))
+		return;
+	if (!m->nr_motions)
+		return;
+	if (m->nr_motions < 2) {
+		m->motions = xrealloc_array(m->motions, m->nr_motions, 2, sizeof *m->motions);
+		m->nr_motions = 2;
+	} else {
+		free(m->motions[1].name);
+		free(m->motions[1].data_name);
+		free(m->motions[1].effect_name);
+	}
+	m->motions[1] = m->motions[0];
+	m->motions[1].name = strdup(walk);
+	m->motions[1].data_name = dup_or_null(m->motions[0].data_name);
+	m->motions[1].effect_name = NULL;
+}
+
+static void rq_apply_entry(unsigned k)
 {
 	struct rq_derived *d = &rq_derived[k];
 	unsigned at = rq_file_count + k;
 	struct monster *m;
 
-	if (d->base < 0 || (unsigned)d->base >= rq_file_count)
+	if (d->figure) {
+		if (d->base < 0 || (unsigned)d->base >= nr_monsters || (unsigned)d->base == at)
+			return;
+	} else if (d->base < 0 || (unsigned)d->base >= rq_file_count) {
 		return;
+	}
 	if (at >= nr_monsters) {
 		monsters = xrealloc_array(monsters, nr_monsters, at + 1, sizeof(struct monster));
 		nr_monsters = at + 1;
@@ -430,6 +465,11 @@ static void rq_apply_one(unsigned k)
 	m = &monsters[at];
 	free_monster(m);
 	copy_monster(m, &monsters[d->base]);
+	if (d->figure) {
+		m->scale = d->scale;
+		rq_figure_walk(m);
+		return;
+	}
 	m->scale = d->scale;
 	m->pos_x = d->x;
 	m->pos_y = d->y;
@@ -455,6 +495,17 @@ static void rq_apply_one(unsigned k)
 	}
 	if (d->moves)
 		rq_moves_motions(m, d, &monsters[d->base]);
+}
+
+/* An entry, then the figures copied from it (2.80.0), so a mod's model changed again or applied
+ * after a figure made from it shows in that figure too. */
+static void rq_apply_one(unsigned k)
+{
+	rq_apply_entry(k);
+	for (unsigned j = 0; j < rq_nderived; j++) {
+		if (j != k && rq_derived[j].figure && rq_derived[j].base == (int)(rq_file_count + k))
+			rq_apply_entry(j);
+	}
 }
 
 static void rq_apply_derived(void)
@@ -571,6 +622,21 @@ int rq_model_derive_moves(int slot, int base, float scale, float x, float y, flo
 		d->motion[s] = motion[s] ? strdup(motion[s]) : NULL;
 		d->frames[s] = motion[s] ? frames[s] : 0;
 	}
+	rq_apply_one(slot);
+	return rq_file_count + slot;
+}
+
+int rq_model_derive_figure(int slot, int from, float scale)
+{
+	if (!rq_models_ensure() || from < 0 || (unsigned)from >= nr_monsters)
+		return -1;
+	if (slot >= 0 && (unsigned)from == rq_file_count + (unsigned)slot)
+		return -1;
+	if ((slot = rq_derive_slot(slot)) < 0)
+		return -1;
+	struct rq_derived *d = &rq_derived[slot];
+	*d = (struct rq_derived){ from, scale, 0, 0, 0, false, NULL, { NULL }, { 0 } };
+	d->figure = true;
 	rq_apply_one(slot);
 	return rq_file_count + slot;
 }

@@ -996,6 +996,8 @@ local nmodels = 0
 local base_of = {} -- a mod's model number -> its base's (2.64.0)
 -- A model's own attack effects (2.76.0), defined with the effect table's hook below.
 local check_effects, effects_set, effects_listed, effect_rows
+-- A figure copied from a mod's model shows that model made again (2.80.0), defined with the figure.
+local figures_follow
 
 local function model_table()
   local n, file = priv.models_count()
@@ -1017,7 +1019,7 @@ function monster.models()
       out[#out + 1] = { model = MODEL0 + i, name = name, poly = poly, scale = scale, x = x, y = y, z = z,
         motions = motions, id = id, textures = made and made.textures and copy(made.textures) or nil,
         file = made and made.file or nil, animations = made and made.animations or nil,
-        figure = made and made.figure or nil,
+        figure = made and made.figure or nil, figure_model = made and made.figure and made.model or nil,
         hit = made and (type(made.hit) == "table" and copy(made.hit) or made.hit) or nil,
         effects = effects_listed(MODEL0 + i, made, rows) }
     end
@@ -1188,6 +1190,7 @@ function monster.model(def)
   hit_of[old.no] = hit
   effects_set(old.no, effects)
   priv.textures_commit(old.no, id)
+  figures_follow(id)
   return old.no
 end
 
@@ -1201,8 +1204,11 @@ end
 -- everyone's (rq.dungeon.figure). On a map a change shows at a pass of the map's loop where the
 -- figure stands still (T_Map@checkInput, outside the game's UPDATE, as the game's own marker change
 -- runs), the leader read four times a second there. The hooks are placed by the first call.
+-- A figure may also be a game model or a mod's model (2.80.0): an entry copied whole from it
+-- (priv.model_derive_figure), its motion 1 the model's walk, or its idle when it has none (only the
+-- game's figures 200, 215 and 216 walk), copied again in C when that mod's model is made again.
 local FIGURE = 200
-local FIGURE_FIELDS = { id = true, file = true, motions = true, scale = true }
+local FIGURE_FIELDS = { id = true, file = true, model = true, motions = true, scale = true }
 local FIGURE_KIND = { moments = { "idle", "walk" }, motion = { idle = 0, walk = 1 },
   name = { idle = "taiki", walk = "aruki" }, needed = { "idle", "walk" } }
 local fig = {
@@ -1254,6 +1260,15 @@ local function figure_look()
     or "the game's figure", rq.debug.stats().time_ms - t0)
 end
 
+-- The figures copied from the mod's model id, which C has copied again: shown again at once.
+figures_follow = function(id)
+  for _, m in pairs(models_made) do
+    if m.figure and m.model == id then
+      fig.reload, fig.dirty = m.no - MODEL0, true
+    end
+  end
+end
+
 local function figure_hooks()
   if fig.hooked then return end
   fig.hooked = true
@@ -1291,8 +1306,33 @@ local function set_figure(who, place, def)
   for k in pairs(def) do
     if not FIGURE_FIELDS[k] then error(who .. ": no field " .. tostring(k), 3) end
   end
-  local file = def.file
-  if type(file) ~= "string" or file == "" then error(who .. ": file must be a text", 3) end
+  local file, model = def.file, def.model
+  if file ~= nil and model ~= nil then error(who .. ": file or model, not both", 3) end
+  if file == nil and model == nil then error(who .. ": give a file or a model", 3) end
+  if file ~= nil and (type(file) ~= "string" or file == "") then error(who .. ": file must be a text", 3) end
+  if model ~= nil and def.motions ~= nil then
+    error(who .. ": motions with model: a model walks with its walk, or its idle", 3)
+  end
+  local from -- the entry a model's figure is copied from
+  if type(model) == "string" then
+    local m = models_made[model]
+    if model == "" or not m or m.figure then
+      error(string.format("%s: model: no monster's model with the id %s (make it with rq.monster.model first)", who,
+        model), 3)
+    end
+    from = m.no - MODEL0
+  elseif model ~= nil then
+    local _, file_count = model_table()
+    if not int(model) or model < MODEL0 or model >= MODEL0 + file_count then
+      error(string.format("%s: model must be a game model, %d to %d, or the id of a monster's model (rq.monster.model)",
+        who, MODEL0, MODEL0 + file_count - 1), 3)
+    end
+    local name, poly, _, _, _, _, count = priv.model_info(model - MODEL0)
+    if not name or poly == "" or (count or 0) < 1 then
+      error(string.format("%s: model %d: no game model there with an idle", who, model), 3)
+    end
+    from = model - MODEL0
+  end
   local scale = def.scale
   if scale ~= nil then
     if type(scale) ~= "number" or scale ~= scale or scale == math.huge then error(who .. ": scale must be a number", 3) end
@@ -1311,23 +1351,31 @@ local function set_figure(who, place, def)
   if old and not old.figure then error(who .. ": the id of a monster's model (rq.monster.model)", 3) end
   local _, file_count = model_table()
   if FIGURE >= file_count then error(who .. ": the game's figure is not in the model table", 3) end
-  local got, ferr = priv.model_file_stage(file, who)
-  if not got then error(ferr, 3) end
-  local pick, perr = pick_motions(who, file, got, motions, FIGURE_KIND)
-  if not pick then
-    priv.model_file_unstage()
-    error(perr, 3)
+  local at
+  if file then
+    local got, ferr = priv.model_file_stage(file, who)
+    if not got then error(ferr, 3) end
+    local pick, perr = pick_motions(who, file, got, motions, FIGURE_KIND)
+    if not pick then
+      priv.model_file_unstage()
+      error(perr, 3)
+    end
+    local _, _, base_scale = priv.model_info(FIGURE)
+    at = priv.model_file_commit(old and old.slot or -1, FIGURE, scale or base_scale or 2, 0, 0, 0, pick, who, true)
+  else
+    local _, _, from_scale = priv.model_info(from)
+    at = priv.model_derive_figure(old and old.slot or -1, from, scale or from_scale or 1)
   end
-  local _, _, base_scale = priv.model_info(FIGURE)
-  local at = priv.model_file_commit(old and old.slot or -1, FIGURE, scale or base_scale or 2, 0, 0, 0, pick, who, true)
   if not at then error(who .. ": the model cannot be made", 3) end
   if not old then
     old = { slot = nmodels, mod = mod, figure = true }
     nmodels = nmodels + 1
     models_made[id] = old
   end
+  if old.file and not file then priv.model_file_drop(MODEL0 + at) end
   old.no = MODEL0 + at
   old.file = file
+  old.model = model
   fig.index[at] = true
   if place == "all" then fig.all = id else fig.by_chara[place] = id end
   fig.reload, fig.dirty = at, true

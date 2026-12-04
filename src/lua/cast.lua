@@ -1,7 +1,11 @@
--- The cast's lines and events (loader 2.80.0):
+-- The cast's lines, events, familiars and classes (loader 2.80.0):
 --   rq.chara.lines(who, lines, opts)   a character's lines in pools by kind, the game's own too
 --   rq.chara.events(who, list)         scenes a character plays at the map's moment for one
 --   rq.chara.define's lines by kind and its events; rq.chara.edit's lines
+--   rq.item.define's familiar          a familiar item with its own Flash icon and cut-in
+--   rq.chara.class(n, spec)            a game class's name, short name, icon and vault filter
+--   rq.chara.set_class(iic, class)     the class change the character creator makes
+-- (The party's figure from a game model or a mod's model, rq.FigureDef's model, is monster.lua's.)
 --
 -- The game's lines: Ｃ台詞登録(iic, no, iis, 条件) has a branch per character number whose
 -- セリフ登録(iic, kind, text) calls fill nine pools of up to 20 (◆自分待機, ◆他人待機, ◆基本攻撃,
@@ -549,4 +553,359 @@ function chara.edit(who, patch)
     if mod and no and drop_layer(no, mod .. "\0edit") then changed(no) end
   end
   return inner_edit(who, patch)
+end
+
+-- ---- familiars (2.80.0) ----
+-- A familiar is an item of kind detail 20 in the item slot whose effects 1, 2 and 3 hold the monster
+-- number, the class (1 to 4: how surely its owner calls it) and the growth (0 to 5000); its owner
+-- needs Familiar Knowledge (321). In a fight T_BattleGirl::create asks 戦闘従魔_アイコン and
+-- 戦闘従魔_カットイン for Flash names by the item's icon CG (the game's 18: 6500 to 6516 and 6632) and
+-- plays Data/Flash/System/<name>.swf; a CG they do not list makes no familiar (it never acts).
+-- rq.item.define's familiar writes the three effects and, for its own Flash files, answers both
+-- switches by its icon CG (after hooks, `only` on the mods' CGs while 16 or fewer).
+local FLASH_SYSTEM = "Data/Flash/System/"
+local GAME_FAMILIAR = { [6632] = true }
+for cg = 6500, 6516 do GAME_FAMILIAR[cg] = true end
+local FAMILIAR_FIELDS = { monster = true, class = true, growth = true, icon = true, cutin = true }
+local fam = {
+  by_cg = {},    -- an icon CG -> { icon, cutin, item (id), mod, later, missing }
+  remove = nil,  -- takes the switches' hooks away
+  only = nil,    -- the CGs they were placed for
+}
+
+-- A Flash name in Data/Flash/System; true when it is checked later (in init.lua the game has not
+-- opened its Flash files, and a mod's file may be added after the call).
+local function flash_name(who, what, v, level)
+  if type(v) ~= "string" or v == "" then
+    error(string.format("%s: %s must be a Flash file's name in %s", who, what, FLASH_SYSTEM), level)
+  end
+  if v:find("[/\\]") or v:lower():find("%.swf$") or v:lower():find("%.aff$") then
+    error(string.format('%s: %s: the name alone, such as "%s": the game plays %s<name>.swf', who, what,
+      (v:gsub("^.*[/\\]", ""):gsub("%.[^.]*$", "")), FLASH_SYSTEM), level)
+  end
+  local key = FLASH_SYSTEM .. v .. ".swf"
+  if #key > 103 then error(string.format("%s: %s: the name is too long (%s past 103 bytes)", who, what, key), level) end
+  local info = rq.image.flash_info(key)
+  if not info and priv.flash_ready() then
+    error(string.format('%s: %s: no Flash file %s: add one under that name first (rq.image.add_flash("%s", ...))', who,
+      what, key, v), level)
+  end
+  return not info
+end
+
+local function familiar_answer(kind)
+  return function(h)
+    local f = fam.by_cg[h.args[1]]
+    if not f then return end
+    if f.later then
+      -- named in init.lua before the game's Flash files were open: looked for at each fight until
+      -- both are there
+      local missing
+      for _, k in ipairs({ "icon", "cutin" }) do
+        local key = FLASH_SYSTEM .. f[k] .. ".swf"
+        if not missing and not rq.image.flash_info(key) then missing = k .. ": no Flash file " .. key end
+      end
+      if missing then
+        if not f.logged then
+          f.logged = true
+          rq.log(string.format("rq.item.define: familiar %s: %s: it takes no turn until the file is there (a mod's own "
+            .. "file is added with rq.image.add_flash before a fight)", f.item, missing))
+        end
+        h.result = ""
+        return
+      end
+      f.later = nil
+    end
+    h.result = f[kind]
+  end
+end
+
+local function place_familiar_hooks()
+  local cgs = {}
+  for cg in pairs(fam.by_cg) do cgs[#cgs + 1] = cg end
+  table.sort(cgs)
+  local only = #cgs <= 16 and table.concat(cgs, ",") or "all"
+  if #cgs == 0 then only = nil end
+  if only == fam.only then return end
+  if fam.remove then fam.remove() end
+  fam.remove, fam.only = nil, only
+  if not only then return end
+  local a = { after = familiar_answer("icon") }
+  local b = { after = familiar_answer("cutin") }
+  if only ~= "all" then a.only, b.only = { [1] = cgs }, { [1] = cgs } end
+  local ra = hook("戦闘従魔_アイコン", a)
+  local rb = hook("戦闘従魔_カットイン", b)
+  fam.remove = function() ra() rb() end
+end
+
+-- The def's familiar checked; returns the fields for C's define (subtype, type, effects) and the
+-- switches' entry, or raises an error at the mod's call.
+local function check_familiar(who, def, level)
+  local f = def.familiar
+  if type(f) ~= "table" then error(who .. ": familiar must be a table (rq.FamiliarDef)", level) end
+  for k in pairs(f) do
+    if not FAMILIAR_FIELDS[k] then error(who .. ": familiar: no field " .. tostring(k), level) end
+  end
+  if def.effects ~= nil then error(who .. ": effects with familiar: the familiar's three effects are its own", level) end
+  if def.subtype ~= nil and def.subtype ~= 20 then error(who .. ": a familiar's subtype is 20", level) end
+  if def.type ~= nil and def.type ~= "item" then error(who .. ': a familiar\'s type is "item" (the item slot)', level) end
+  local monster = f.monster
+  if type(monster) == "string" then
+    local no = rq.monster.no(monster)
+    if not no then
+      error(string.format("%s: familiar.monster: no monster with the id %s (define it first)", who, monster), level)
+    end
+    monster = no
+  elseif not int(monster) or monster < 1 or monster > 9999 then
+    error(who .. ": familiar.monster must be a monster's number or a defined monster's id", level)
+  end
+  local class = f.class == nil and 1 or f.class
+  if not int(class) or class < 1 or class > 4 then error(who .. ": familiar.class must be 1 to 4", level) end
+  local growth = f.growth == nil and 0 or f.growth
+  if not int(growth) or growth < 0 or growth > 5000 then error(who .. ": familiar.growth must be 0 to 5000", level) end
+  local icon = def.icon
+  local entry
+  if f.icon ~= nil or f.cutin ~= nil then
+    if f.icon == nil or f.cutin == nil then error(who .. ": familiar: give both icon and cutin", level) end
+    if icon == nil then
+      error(who .. ": familiar: give the item an icon of its own: the game picks the familiar's Flash files by it", level)
+    end
+    if int(icon) and GAME_FAMILIAR[icon] then
+      error(string.format("%s: familiar: the item's icon %d is a game familiar's, which shows that familiar's "
+        .. "pictures: give the item an icon of its own", who, icon), level)
+    end
+    local later = flash_name(who, "familiar.icon", f.icon, level + 1)
+    later = flash_name(who, "familiar.cutin", f.cutin, level + 1) or later
+    entry = { icon = f.icon, cutin = f.cutin, item = def.id, later = later or nil }
+  elseif not (int(icon) and GAME_FAMILIAR[icon]) then
+    error(who .. ": familiar: give icon and cutin, the Flash files it shows in a fight (or give the item a game "
+      .. "familiar's icon, 6500 to 6516 or 6632, for that familiar's)", level)
+  end
+  return { monster, class, growth }, entry
+end
+
+local c_item_define = rq.item.define
+rq.item.define = function(def)
+  if type(def) ~= "table" or def.familiar == nil then
+    local ok, no = pcall(c_item_define, def)
+    if not ok then error(plain(no), 2) end
+    -- an item defined again without its familiar shows none of its pictures any more
+    local dropped = false
+    for c, e in pairs(fam.by_cg) do
+      if e.item == def.id then fam.by_cg[c], dropped = nil, true end
+    end
+    if dropped then place_familiar_hooks() end
+    return no
+  end
+  local who = "rq.item.define"
+  local values, entry = check_familiar(who, def, 3)
+  local mod = mod_id() or "_"
+  if entry then
+    -- an icon another item's familiar shows, refused before the item is made: the same CG, or the
+    -- same file of the same mod (C gives it the same CG)
+    local icon = def.icon
+    if type(icon) == "string" then entry.ident = mod .. "|" .. icon
+    elseif type(icon) == "table" then entry.ident = mod .. "|" .. tostring(icon.path) .. (icon.scale == 2 and "|2x" or "")
+    end
+    for c, e in pairs(fam.by_cg) do
+      if e.item ~= def.id and ((int(icon) and c == icon) or (entry.ident and e.ident == entry.ident)) then
+        error(string.format("%s: familiar: the icon is %s's (mod %s), which shows other pictures: give the item an "
+          .. "icon of its own", who, e.item, e.mod), 2)
+      end
+    end
+  end
+  local arg = {}
+  for k, v in pairs(def) do arg[k] = v end
+  arg.familiar = nil
+  arg.subtype, arg.type = 20, "item"
+  arg.effects = { { kind = 0, value = values[1] }, { kind = 0, value = values[2] }, { kind = 0, value = values[3] } }
+  local ok, no = pcall(c_item_define, arg)
+  if not ok then error(plain(no), 2) end
+  -- C turned a picture file into its CG number in arg (rq_image_resolve_fields)
+  local cg = arg.icon
+  for c, e in pairs(fam.by_cg) do
+    if e.item == def.id then fam.by_cg[c] = nil end
+  end
+  if entry and int(cg) then
+    local other = fam.by_cg[cg]
+    if other then
+      -- another mod's picture number given as this item's icon: the item stands, its familiar shows
+      -- the other's pictures until one of them is defined again
+      logf("rq.item.define: familiar %s: its icon %d is %s's too (mod %s): it shows that familiar's pictures", def.id,
+        cg, other.item, other.mod)
+    else
+      entry.mod = mod
+      fam.by_cg[cg] = entry
+    end
+  end
+  place_familiar_hooks()
+  return no
+end
+
+-- ---- classes (2.80.0) ----
+-- The game's eight classes: the name and short name from Ｃ職業文字列(ii, fg) (fg 0 and 1; 職業_名前,
+-- 職業_短縮名 and the item card call it), the icon from 職業_アイコン (CGs 10081 to 10088; 10086 is also
+-- RQ MOD's key icon, kept), the vault's filter buttons CGs 11072 to 11079 (T_LimitJob). After hooks
+-- on the two functions, placed by the first rq.chara.class, answer a mod's; the filter is the CG
+-- replaced; RQ MOD's own copy of the names in C (rq.chara.get, rq.ui.get) set through
+-- priv.class_name. Each mod's last call per class is kept; a field is the last mod's that gives it.
+local CLASS_FIELDS = { name = true, short = true, icon = true, filter = true }
+local CLASS_ICON0, CLASS_FILTER0 = 10080, 11071
+local cls = {
+  layers = {},   -- class -> { order = { mod... }, by = { [mod] = { name, short, icon (cg), filter } } }
+  now = {},      -- class -> the fields in effect { name, short, icon, filter, filter_mod }
+  hooked = false,
+}
+
+local function class_hooks()
+  if cls.hooked then return end
+  cls.hooked = true
+  hook("Ｃ職業文字列", { after = function(h)
+    local now = cls.now[h.args[1]]
+    if not now then return end
+    local v
+    if h.args[2] == 0 then v = now.name elseif h.args[2] == 1 then v = now.short end
+    if v then h.result = v end
+  end })
+  hook("職業_アイコン", { after = function(h)
+    local now = cls.now[h.args[1]]
+    if now and now.icon then h.result = now.icon end
+  end })
+end
+
+local function same_file(a, b)
+  if type(a) == "table" and type(b) == "table" then return a.path == b.path and a.scale == b.scale end
+  return a == b
+end
+
+-- The fields in effect for class n after a change: the names to C, the filter's CG replaced again.
+local function class_apply(n)
+  local ly = cls.layers[n]
+  local out = {}
+  if ly then
+    for _, mod in ipairs(ly.order) do
+      for k, v in pairs(ly.by[mod]) do
+        out[k] = v
+        if k == "filter" then out.filter_mod = mod end
+      end
+    end
+  end
+  local was = cls.now[n] or {}
+  priv.class_name(n, out.name)
+  if not same_file(was.filter, out.filter) or was.filter_mod ~= out.filter_mod then
+    rq.image.restore(CLASS_FILTER0 + n)
+    if out.filter then
+      local f = out.filter
+      local path, opts = f, nil
+      if type(f) == "table" then path, opts = f.path, { scale = f.scale } end
+      local ok, err = pcall(priv.as_mod, out.filter_mod, rq.image.replace, CLASS_FILTER0 + n, path, opts)
+      if not ok then logf("class %d's filter (%s): %s", n, out.filter_mod, plain(err)) end
+    end
+  end
+  cls.now[n] = next(out) and out or nil
+end
+
+local function check_picture(who, what, v, level)
+  if type(v) == "string" then
+    if v == "" then error(who .. ": " .. what .. " must be a file in the mod's folder", level) end
+    return
+  end
+  if type(v) == "table" then
+    if type(v.path) ~= "string" or v.path == "" then error(who .. ": " .. what .. ".path must be a text", level) end
+    if v.scale ~= nil and v.scale ~= 1 and v.scale ~= 2 then error(who .. ": " .. what .. ".scale must be 1 or 2", level) end
+    for k in pairs(v) do
+      if k ~= "path" and k ~= "scale" then error(who .. ": " .. what .. ": no field " .. tostring(k), level) end
+    end
+    return
+  end
+  error(who .. ": " .. what .. " must be a file in the mod's folder or an rq.ImageFile", level)
+end
+
+function chara.class(n, spec)
+  local who = "rq.chara.class"
+  if not int(n) or n < 1 or n > 8 then error(who .. ": the class must be one of the game's, 1 to 8", 2) end
+  local mod = mod_id()
+  if not mod then error(who .. ": call it from a mod", 2) end
+  local s
+  if spec ~= nil then
+    if type(spec) ~= "table" then error(who .. ": expected a table (rq.ClassDef) or nil", 2) end
+    for k in pairs(spec) do
+      if not CLASS_FIELDS[k] then error(who .. ": no field " .. tostring(k), 2) end
+    end
+    if spec.name ~= nil and (type(spec.name) ~= "string" or spec.name == "" or #spec.name > 40) then
+      error(who .. ": name must be a text of 1 to 40 bytes", 2)
+    end
+    if spec.short ~= nil and (type(spec.short) ~= "string" or spec.short == "" or #spec.short > 8) then
+      error(who .. ": short must be a text of 1 to 8 bytes", 2)
+    end
+    local icon = spec.icon
+    if icon ~= nil and not int(icon) then check_picture(who, "icon", icon, 3) end
+    if int(icon) and (icon < 1 or not rq.image.info(icon).exists) then
+      error(string.format("%s: icon: no picture on CG %d", who, icon), 2)
+    end
+    if spec.filter ~= nil then check_picture(who, "filter", spec.filter, 3) end
+    if not next(spec) then error(who .. ": give a name, short, icon or filter, or nil", 2) end
+    s = { name = spec.name, short = spec.short, filter = spec.filter }
+    if icon ~= nil and not int(icon) then
+      -- a file: added as the mod's at the game icon's size
+      local path, scale = icon, nil
+      if type(icon) == "table" then path, scale = icon.path, icon.scale end
+      local game = rq.image.info(CLASS_ICON0 + n)
+      local opts = { fit = "contain", scale = scale }
+      if game and game.w and game.h then opts.w, opts.h = game.w, game.h end
+      local ok, cg = pcall(rq.image.add, mod .. ":class-" .. n .. "-icon", path, opts)
+      if not ok then error(who .. ": icon: " .. plain(cg), 2) end
+      icon = cg
+    end
+    s.icon = icon
+    if s.filter ~= nil then
+      -- checked now, as the mod: the picture replaces the filter's CG while this mod's is in effect
+      local f = s.filter
+      local path, opts = f, nil
+      if type(f) == "table" then path, opts = f.path, { scale = f.scale } end
+      local ok, err = pcall(rq.image.replace, CLASS_FILTER0 + n, path, opts)
+      if not ok then error(who .. ": filter: " .. plain(err), 2) end
+      rq.image.restore(CLASS_FILTER0 + n)
+    end
+  end
+  local ly = cls.layers[n]
+  if not ly then
+    if not s then return end
+    ly = { order = {}, by = {} }
+    cls.layers[n] = ly
+  end
+  for i, m in ipairs(ly.order) do
+    if m == mod then table.remove(ly.order, i) break end
+  end
+  ly.by[mod] = s
+  if s then
+    local held = ly.order[#ly.order]
+    if held then logf("class %d: %s's in the place of %s's", n, mod, held) end
+    ly.order[#ly.order + 1] = mod
+  end
+  if not next(ly.by) then cls.layers[n] = nil end
+  -- the filter in effect may be the same file, now this mod's: replaced again below
+  if cls.now[n] then cls.now[n].filter_mod = nil end
+  class_apply(n)
+  class_hooks()
+end
+
+-- The class change the character creator makes (T_StatusCard::setJob): the class, the old class's
+-- starting skills taken and the new one's given (ＣＳ職業別基本スキル登録), the character recalculated.
+function chara.set_class(iic, class)
+  local who = "rq.chara.set_class"
+  if not int(iic) then error(who .. ": iic must be a roster slot", 2) end
+  if not int(class) or class < 1 or class > 8 then error(who .. ": the class must be one of the game's, 1 to 8", 2) end
+  if not running() then error(who .. ": no game is loaded", 2) end
+  if priv.in_battle() then error(who .. ": not in a fight", 2) end
+  local fine, no = pcall(chara.number, iic)
+  if not fine or not int(no) or no < 1 then error(who .. ": no character in roster slot " .. iic, 2) end
+  local ok, old = pcall(call, "キャラ_職業", iic)
+  if not ok or not int(old) then error(who .. ": no character in roster slot " .. iic, 2) end
+  if call("キャラ_職業設定", iic, class) <= 0 then error(who .. ": no character in roster slot " .. iic, 2) end
+  local t0 = rq.time_ms()
+  call("ＣＳ職業別基本スキル登録", iic, class, old)
+  call("キャラ_再計算", iic, true)
+  logf("character %d (slot %d): class %d to %d in %d ms", no, iic, old, class, rq.time_ms() - t0)
+  return old
 end

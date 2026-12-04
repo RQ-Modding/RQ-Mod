@@ -1082,12 +1082,14 @@ function dungeon.skins() end
 ---@param opts? {at?: rq.QuestArrival, floor?: integer} `at`: where the party arrives. Default "start". `floor`: on a map of floors, the floor of the area, 1 to 16. Default the floor the party is on.
 function dungeon.go(area, opts) end
 
----What `rq.dungeon.figure` and `rq.chara.figure` take.
+---What `rq.dungeon.figure` and `rq.chara.figure` take: a file of the mod's own or a model, one of the
+---two.
 ---@class rq.FigureDef
 ---@field id string The figure's id, such as "mymod:hero". Not the id of a monster's model (`rq.monster.model`).
----@field file string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/hero.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
----@field motions? rq.FigureMotions The file's animations it plays, by their names in the file.
----@field scale? number Its size: the file's times this, above 0 and at most 50. Default: 2, the game's figure's, so a model as tall as Rance's figure in Blender (1.78 m, as Rance Browser exports it) stands as tall as Rance.
+---@field file? string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/hero.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
+---@field model? integer|string A model of the game's model table in the place of a file: a game model's number (`rq.monster.models`), such as the figures 100215 and 100216 that some story quests show or a monster's, or the id of a monster's model a mod made (`rq.monster.model`), with its textures, its file or its animations. It plays its own idle and walk, its idle as its walk when it has none (a monster has none). Since 2.80.0.
+---@field motions? rq.FigureMotions The file's animations it plays, by their names in the file. Not with `model`.
+---@field scale? number Its size: the file's or the model's times this, above 0 and at most 50. Default: for a file 2, the game's figure's, so a model as tall as Rance's figure in Blender (1.78 m, as Rance Browser exports it) stands as tall as Rance; for a model its own size in the table (a monster's, made for a fight, may look small on the map).
 
 ---The animations the party's figure plays on a quest's map (`rq.FigureDef`'s `motions`), each by its
 ---name in the file, round and round at the game's 30 frames a second.
@@ -1105,6 +1107,12 @@ function dungeon.go(area, opts) end
 ---drawn with the game's outline, lights and shadow, plays its idle while it stands and its walk
 ---while it walks, and stands where the game's figure stands, facing where it faces.
 ---
+---In the place of a file, `model` takes a model of the game's model table: a game model by its
+---number, such as the figures some story quests show or a monster's, or a monster's model a mod made
+---with `rq.monster.model`, drawn with its textures, its file or its animations and shown again when
+---that model is made again. It plays its idle while it stands and its walk while it walks, its idle
+---when it has no walk, and has its own size unless `scale` gives another.
+---
 ---It shows from the next map that loads; on a map, as soon as the figure stands still (a step it is
 ---taking ends first), and a call again with another file shows the new file the same way. A
 ---character's own figure (`rq.chara.figure`) wins while that character leads the party. The figures
@@ -1116,23 +1124,30 @@ function dungeon.go(area, opts) end
 ---changes that figure, another id makes a new one) or with nil, which puts the game's figure back.
 ---
 ---Raises an error for a `def` that is neither a table nor nil, an id that is not a text, is a
----monster model's id (`rq.monster.model`) or was made by another mod, an unknown field, a `scale`
----that is not a number above 0 and at most 50, `motions` that is not a table, names a moment other
----than `idle` and `walk` or an animation the file lacks, no animation for the idle or the walk, a
----`file` that is not a text, outside the mod's folder, missing or larger than 64 MB, or that the
----game cannot draw (with the file's problems), and when another mod set everyone's figure. A call
----that raises an error changes nothing.
+---monster model's id (`rq.monster.model`) or was made by another mod, an unknown field, a `file` and
+---a `model` both or neither, a `scale` that is not a number above 0 and at most 50, `motions` with a
+---`model`, `motions` that is not a table, names a moment other than `idle` and `walk` or an
+---animation the file lacks, no animation for the idle or the walk, a `file` that is not a text,
+---outside the mod's folder, missing or larger than 64 MB, or that the game cannot draw (with the
+---file's problems), a `model` that is neither a game model's number with an idle nor the id of a
+---monster's model (`rq.monster.model`), and when another mod set everyone's figure. A call that
+---raises an error changes nothing.
 ---
 ---Since: 2.73.0
+---Changed: 2.80.0 `model`.
 ---
 ---```lua
 ---rq.dungeon.figure({ id = "mymod:hero", file = "models/hero.glb" })
 ----- a file whose animations have other names, drawn a little smaller than Rance
 ---rq.dungeon.figure({ id = "mymod:hero", file = "models/hero.glb", scale = 1.8,
 ---  motions = { idle = "Idle", walk = "Walk" } })
+----- one of the game's models: a story figure, or a monster's model of the mod's in its colours
+---rq.dungeon.figure({ id = "mymod:hero", model = 100216 })
+---rq.monster.model({ id = "mymod:blue-roach", base = 100122, textures = { ["*"] = { hue = 200 } } })
+---rq.dungeon.figure({ id = "mymod:hero", model = "mymod:blue-roach", scale = 2 })
 ---rq.dungeon.figure(nil) -- the game's figure again
 ---```
----@param def rq.FigureDef|nil The figure's id and file, or nil for the game's figure.
+---@param def rq.FigureDef|nil The figure's id and file or model, or nil for the game's figure.
 ---@return integer|nil model The figure's model number (`rq.monster.models`), or nil for nil.
 ---@see rq.chara.figure
 function dungeon.figure(def) end
@@ -4127,9 +4142,9 @@ function chara.no(id) end
 ---The party's leader is its first character in rank order (`rq.party.get`). While this character
 ---leads, the map draws this figure; otherwise the figure `rq.dungeon.figure` set, else the game's.
 ---On a map the figure follows the leader: read four times a second, it changes as soon as the
----figure stands still, such as after the party screen or a character sent home. The file, its
----animations and its size are as `rq.dungeon.figure` takes them, and so are the story's figures and
----a suspend save.
+---figure stands still, such as after the party screen or a character sent home. The file or the
+---model, its animations and its size are as `rq.dungeon.figure` takes them, and so are the story's
+---figures and a suspend save.
 ---
 ---One mod sets a character's figure: the mod that set it may call again with another def or with
 ---nil, which takes it away. A figure's id may serve several characters and everyone's figure; each
@@ -4140,6 +4155,7 @@ function chara.no(id) end
 ---`rq.dungeon.figure` refuses. A call that raises an error changes nothing.
 ---
 ---Since: 2.73.0
+---Changed: 2.80.0 `model`.
 ---
 ---```lua
 ---rq.chara.figure(rq.ids.chara.KENSHIN_UESUGI, { id = "mymod:kenshin", file = "models/kenshin.glb" })
@@ -4148,7 +4164,7 @@ function chara.no(id) end
 ---rq.chara.figure(rq.ids.chara.KENSHIN_UESUGI, nil) -- taken away: Kenshin leads with everyone's figure
 ---```
 ---@param chara integer|string The character number (`rq.ids.chara`, `rq.chara.number`), or a defined character's id.
----@param def rq.FigureDef|nil The figure's id and file, or nil to take it away.
+---@param def rq.FigureDef|nil The figure's id and file or model, or nil to take it away.
 ---@return integer|nil model The figure's model number (`rq.monster.models`), or nil for nil.
 ---@see rq.dungeon.figure
 function chara.figure(chara, def) end
@@ -4268,6 +4284,65 @@ function chara.lines(who, lines, opts) end
 ---@see rq.chara.lines
 ---@see rq.scene.once
 function chara.events(who, list) end
+
+---A class's name and pictures, for `rq.chara.class`; each field left out stays the game's.
+---
+---Since: 2.80.0
+---@class rq.ClassDef
+---@field name? string The class's name, 1 to 40 bytes: on the status page, in the character creator's list, and in `rq.units`, `rq.ui.get`'s rows and `rq.items`' class names.
+---@field short? string Its short name, 1 to 8 bytes: in an item card's list of the classes that may equip it.
+---@field icon? integer|string|rq.ImageFile Its icon on the status page, the party's cards, the item card and the vault's lists: a game CG, or a picture of the mod's folder fitted to the game's icon (an `rq.ImageFile` with `scale = 2` for one at twice that size). The game's CG 10086, also RQ MOD's key icon, is never changed.
+---@field filter? string|rq.ImageFile The vault's button that shows only the class's gear: a picture of the mod's folder in the place of the game's (CGs 11072 to 11079, class 1 to 8).
+
+---Gives one of the game's eight classes a name, a short name, an icon or a vault filter of a mod's.
+---
+---The classes are 1 Fighter, 2 Guard, 3 Gunner, 4 Sorcerer, 5 Healer, 6 Ranger, 7 Brawler and 8
+---Civilian (`rq.ids.class`). What a call gives shows wherever the game shows the class, on the
+---screens the game makes after it (one already shown, such as the hub's party cards, keeps what it
+---drew until the game makes it again); what it leaves out stays the game's. A class's stats, skills
+---and gear stay the game's rules, which `rq.chara.on_recalc`, `rq.chara.on_offer` and
+---`rq.item.on_can_equip` change. A new class (9 and up) is not made.
+---
+---Each mod keeps its last call for a class, so a call gives every field it wants; with several mods a
+---field is the last caller's that gives it. nil takes the calling mod's away, and a field no mod
+---gives is the game's again.
+---
+---Raises an error for a class that is not 1 to 8, a spec that is neither an `rq.ClassDef` nor nil
+---(an unknown field, a name or short name of the wrong length, an icon CG that shows nothing), an
+---empty one, a picture `rq.image.add` or `rq.image.replace` refuses, and when no mod calls it. A call
+---that raises an error changes nothing.
+---
+---Since: 2.80.0
+---
+---```lua
+---rq.chara.class(rq.ids.class.SORCERER, { name = "Witch", short = "WI", icon = "icons/witch.png" })
+---rq.chara.class(rq.ids.class.SORCERER, nil) -- the game's Sorcerer again
+---```
+---@param class integer The class, 1 to 8 (`rq.ids.class`).
+---@param spec rq.ClassDef|nil What to give it, or nil to take this mod's away.
+---@see rq.chara.set_class
+function chara.class(class, spec) end
+
+---Changes a character's class as the game's character creator does.
+---
+---The class is set; the old class's starting skills are taken away and the new one's given with the
+---creator's uses and ranks, the new ones set for battle in the place of the skills there; and the
+---character is recalculated. Its other skills stay.
+---An open status page shows it when it is opened again.
+---
+---Raises an error for a roster slot with no character, a class that is not 1 to 8, with no game
+---loaded, and in a fight.
+---
+---Since: 2.80.0
+---
+---```lua
+---local old = rq.chara.set_class(iic, rq.ids.class.HEALER)
+---```
+---@param iic integer The roster slot.
+---@param class integer The class, 1 to 8 (`rq.ids.class`).
+---@return integer old The class it had.
+---@see rq.chara.class
+function chara.set_class(iic, class) end
 
 ---Patches a character, again at the end of every recalculation, so it covers old saves too.
 ---
@@ -5581,6 +5656,24 @@ function image.play_flash(key, opts) end
 ---@field vanishes? boolean Vanishes (`消滅します`).
 ---@field keep? boolean The player cannot get rid of it: the vault's DISCARD, SELL and DONATE refuse it, as the game does for Chaos the Darksword (`アイテム_破棄可能` says false). `rq.item.remove` still removes it. Default false. Since 2.50.0.
 ---@field on_create? fun(ii: integer) Runs when an instance is created.
+---@field familiar? rq.FamiliarDef The item as a familiar, written as the game reads one: the item slot, `subtype` 20 and the monster, class and growth as effects 1 to 3 (no `effects`, and no other `type` or `subtype`), with Flash files of its own shown by its own icon, or a game familiar's look by that familiar's icon (6500 to 6516, 6632). Since 2.80.0.
+
+---A familiar, for `rq.ItemDef.familiar`: the item its owner holds to call a monster into a fight.
+---
+---At a fight's start the game calls one familiar: the first party member in rank order who holds one
+---in the item slot and has Familiar Knowledge (321), by a chance its class and the knowledge's rank
+---give. It fights on the party's side as its monster, stronger as it grows, with a picture by its
+---owner's card and a cut-in when it acts: two Flash files the game picks by the item's icon. A game
+---familiar's icon shows that familiar's files; an item of a mod's own with `icon` and `cutin` shows
+---those, by an icon of its own.
+---
+---Since: 2.80.0
+---@class rq.FamiliarDef
+---@field monster integer|string The monster it calls: a monster number (`rq.ids.monster`), or the id of a monster a mod defined (`rq.monster.define`).
+---@field class? integer How surely it comes, 1 to 4: 1 always; 2, 3 and 4 less and less often, more often at a higher rank of Familiar Knowledge (4: never at rank 1, 60% at rank 4). Default 1.
+---@field growth? integer Its growth, 0 to 5000: its attack and magic are 100% and a tenth of this in percent, at most 600%. The game adds to it after each fight it is called to. Default 0.
+---@field icon? string The Flash file shown by its owner's card in a fight, by its name in `Data/Flash/System`: a file of the mod's own added with `rq.image.add_flash` under a bare key ("mymod_fox_icon" for `Data/Flash/System/mymod_fox_icon.swf`), or a game file. With `cutin`; the item then needs an icon of its own.
+---@field cutin? string The Flash file played over its owner's card when it acts, named as `icon`. With `icon`.
 
 ---What `rq.item.get` returns.
 ---@class rq.ItemInfo
@@ -5614,8 +5707,9 @@ function image.play_flash(key, opts) end
 ---
 ---A familiar is an item in the item slot with `subtype = 20`; its owner needs Familiar Knowledge
 ---(321). The game reads three effects by place: the monster number, the class (1 to 4) and the
----growth. Its icon must be 6500 to 6516 or 6632, or the familiar never takes a turn. The monster may
----be a mod's (`rq.monster.define`), whose `capture` gives such an item (`rq.MonsterCapture`).
+---growth. Its icon must be 6500 to 6516 or 6632, or the familiar never takes a turn, unless the item
+---is defined with `familiar` and Flash files of its own (`rq.FamiliarDef`). The monster may be a
+---mod's (`rq.monster.define`), whose `capture` gives such an item (`rq.MonsterCapture`).
 ---
 ---Since: 0.8.0
 ---
@@ -5636,12 +5730,35 @@ local item = {}
 ---Up to 1024 templates, every mod's together. The number is `def.no`, else the id's hash, and the
 ---save keeps it in each instance; `rq.item.no` gives an id's number.
 ---
+---With `familiar` the item is a familiar (`rq.FamiliarDef`). A familiar's Flash files named at the
+---top level of `init.lua`, where the game's are not open yet, are looked for at each fight until
+---they are there: until then it takes no turn, and the log says so once.
+---
 ---Raises an error for a `no` that is not a whole number from 1000 to 9999, a text id whose number
----another id already has (naming both ids and their mods), or a 1025th template.
+---another id already has (naming both ids and their mods), or a 1025th template. With `familiar`,
+---also for one that is not an `rq.FamiliarDef` (an unknown field, a monster that is neither a
+---monster number nor a defined monster's id, a class outside 1 to 4, a growth outside 0 to 5000),
+---`effects` beside it, a `subtype` other than 20 or a `type` other than "item", an `icon` without a
+---`cutin` or the reverse, a Flash file's name with a folder or an extension or of no file, Flash
+---files with no icon of the item's own or with a game familiar's icon, an icon another item's
+---familiar shows, and with no Flash files an icon that is no game familiar's. A call that raises an
+---error defines nothing.
 ---
 ---Since: 0.8.0
 ---Changed: 2.71.0 `no`; 1024 templates (128 before); the error names both mods.
 ---Changed: 2.72.0 `icon` takes an `rq.ImageFile`.
+---Changed: 2.80.0 `familiar`.
+---
+---```lua
+---rq.image.add_flash("mymod_fox_icon", "flash/fox-icon.aff")
+---rq.image.add_flash("mymod_fox_cutin", "flash/fox-cutin.aff")
+---rq.item.define({ id = "mymod:fox_charm", name = "Fox Charm", icon = "icons/fox-charm.png", price = 3000,
+---  info = "A fox follows whoever carries it.",
+---  familiar = { monster = "mymod:fox", class = 2, icon = "mymod_fox_icon", cutin = "mymod_fox_cutin" } })
+----- a game familiar's look: the Yamorin's icon and files for a monster of the game's
+---rq.item.define({ id = "mymod:roach_charm", name = "Roach Charm", icon = 6502,
+---  familiar = { monster = rq.ids.monster.COCKROACH } })
+---```
 ---@param def rq.ItemDef The template.
 ---@return integer no The item number.
 function item.define(def) end
@@ -11620,6 +11737,7 @@ function monster.no(id) end
 ---@field animations? string For a mod's model given an animations file: the file, as `rq.monster.model` was given it. `poly` stays the base's folder. Since 2.73.0.
 ---@field hit? integer|{attack?: integer, big_attack?: integer} For a mod's model given a `hit`: a copy of it. Since 2.73.0.
 ---@field figure? boolean True for the party's figure of a mod's own (`rq.dungeon.figure`, `rq.chara.figure`), whose motions 0 and 1 are its idle and walk. Since 2.73.0.
+---@field figure_model? integer|string For a figure from a model (`rq.FigureDef.model`): that model, its number or its id. `poly` is its folder. Since 2.80.0.
 ---@field effects? rq.ModelEffects The attack effects a fight plays for the model: a game model's row of the game's effect table (none listed for a game model with no row, which plays none), a mod's model's own `effects` (none listed for one that plays its base's). Since 2.76.0.
 
 ---Lists the game's model table, with the models mods made after it.

@@ -196,6 +196,25 @@ static int l_model_derive(lua_State *L)
 	return 1;
 }
 
+/* model_derive_figure(slot, from, scale) -> index, or nil (2.80.0): the party's figure from entry
+ * from, a game model or a mod's model. */
+static int l_model_derive_figure(lua_State *L)
+{
+	int at = rq_model_derive_figure((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
+		(float)luaL_checknumber(L, 3));
+	if (at < 0)
+		return 0;
+	lua_pushinteger(L, at);
+	return 1;
+}
+
+/* class_name(class, name or nil) (2.80.0): a class's name for rq.chara.get and rq.ui.get. */
+static int l_class_name(lua_State *L)
+{
+	rq_class_name_set((int)luaL_checkinteger(L, 1), luaL_optstring(L, 2, NULL));
+	return 0;
+}
+
 void rq_state_private(lua_State *L, int priv)
 {
 	lua_pushcfunction(L, l_fight_mark);
@@ -217,6 +236,10 @@ void rq_state_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_info");
 	lua_pushcfunction(L, l_model_derive);
 	lua_setfield(L, priv, "model_derive");
+	lua_pushcfunction(L, l_model_derive_figure);
+	lua_setfield(L, priv, "model_derive_figure");
+	lua_pushcfunction(L, l_class_name);
+	lua_setfield(L, priv, "class_name");
 	/* 2.64.0: a mod's model's own textures (lua/monster.lua). */
 	rq_texture_private(L, priv);
 	/* 2.73.0: a mod's model of its own file (lua/monster.lua). */
