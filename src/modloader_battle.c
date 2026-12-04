@@ -2142,6 +2142,8 @@ extern const char rq_quests_lua[];
 extern const unsigned rq_quests_lua_len;
 extern const char rq_owngame_lua[];
 extern const unsigned rq_owngame_lua_len;
+extern const char rq_credits_lua[];
+extern const unsigned rq_credits_lua_len;
 extern const char rq_skills_lua[];
 extern const unsigned rq_skills_lua_len;
 extern const char rq_combat_more_lua[];
@@ -2231,6 +2233,9 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * new game and the game's story shut. After quests, whose set_state and unlock it lets through
 	 * and whose quests' ids its start takes. */
 	run_embedded(L, rq_index, rq_owngame_lua, rq_owngame_lua_len, "=owngame");
+	/* rq.scene.credits (lua/credits.lua, loader 2.79.0): a roll of the mod's own in the look of the
+	 * game's staff roll. After scene (its depth) and timers (in_job). */
+	run_embedded(L, rq_index, rq_credits_lua, rq_credits_lua_len, "=credits");
 	/* rq.chara.on_learn, base_skills, skill_points_max, learnable, price and learn, and the
 	 * purchase record in a skill row's cost field (lua/skills.lua, loader 2.45.0). After combat,
 	 * whose callback helpers it shares. */

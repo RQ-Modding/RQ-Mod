@@ -314,6 +314,48 @@ function DO.world_map(st, step)
   local w = step.world_map
   if type(w) == "table" then st.s.world_map(w.x, w.y, w.name) else st.s.world_map(w) end
 end
+-- A roll of the mod's own (2.79.0): rq.scene.credits with the file's pictures, its cast's faces and
+-- names, and its values in the texts.
+function DO.credits(st, step, place)
+  local v = step.credits
+  local function text(s) return s ~= nil and fill(st, s, place) or nil end
+  local spec = { logo = text(unnull(v.logo)), speed = unnull(v.speed), skip = unnull(v.skip),
+    music = unnull(v.music) }
+  local bg = unnull(v.background)
+  if bg == false then spec.background = false elseif bg ~= nil then spec.background = picture(st, bg) end
+  if v.sections then
+    spec.sections = {}
+    for i, s in ipairs(v.sections) do
+      local names = unnull(s.names)
+      if type(names) == "table" then
+        local l = {}
+        for k, n in ipairs(names) do l[k] = text(n) end
+        names = l
+      else
+        names = text(names)
+      end
+      spec.sections[i] = { title = text(s.title), names = names, page = unnull(s.page) }
+    end
+  end
+  if v.cast then
+    spec.cast = {}
+    for i, e in ipairs(v.cast) do
+      local face, name = unnull(e.face), unnull(e.name)
+      if is_name(face) then
+        local c = st.c.cast[face]
+        face = c.face
+        if name == nil then name = c.name end
+      end
+      spec.cast[i] = { face = picture(st, face), name = text(name), text = text(unnull(e.text)) }
+    end
+  end
+  local ok, r = pcall(st.s.credits, spec)
+  if not ok then
+    if tostring(r):find(TITLE, 1, true) then error(r, 0) end
+    fail(st, place, (tostring(r):gsub("^rq%.scene%.credits: ", "")))
+  end
+  if step.into then st.vars[step.into] = r end
+end
 function DO.flag(st, step) scene.seen(step.flag, true) end
 function DO.unflag(st, step) scene.seen(step.unflag, false) end
 function DO.label() end

@@ -1833,7 +1833,8 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushvalue(L, rq_index);
 	lua_pushcfunction(L, l_menu_open);
 	lua_pushcfunction(L, rq_lua_menu_comment);
-	if (lua_pcall(L, 3, 0, 0) != LUA_OK) {
+	rq_private_push(L);
+	if (lua_pcall(L, 4, 0, 0) != LUA_OK) {
 		rq_log("scene: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;

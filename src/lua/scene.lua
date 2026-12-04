@@ -9,7 +9,7 @@
 -- for a scene of the game's own to end: the game never plays one scene inside another, and
 -- a mod scene's ADVOFF there would clear the game's background under its next line. And it
 -- waits for the game's save to end (2.50.0).
-local rq, menu_open, menu_comment = ...
+local rq, menu_open, menu_comment, priv = ...
 local scene = rq.scene
 local play = scene.play
 
@@ -121,6 +121,9 @@ end
 function scene.active()
   return depth > 0 or pending ~= nil or running ~= nil
 end
+
+-- The scenes open now (2.79.0: rq.scene.credits waits in one, also one rq.scene.start runs).
+priv.scene_depth = function() return depth end
 
 -- A function, or a table that can be called: a scene file (rq.scene.file, 2.60.0).
 local function callable(fn)

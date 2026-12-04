@@ -31,6 +31,7 @@ local check_off
 local from_mod = false    -- rq.music.play is calling the game
 local entries = {}        -- no -> { { mod, full, rel, opts }, ... } in the order they came
 local fight_music         -- { track } or { full, rel, mod }: rq.battle.start's, for its fight
+local once_file           -- { full, rel, mod }: rq.scene.credits' file, for the next SYS_PlayBGM
 
 local function mod_id()
   return rq.mod and rq.mod.id and rq.mod.id() or "?"
@@ -223,6 +224,16 @@ local function install()
           else
             rq.log("rq.battle.start: music: " .. tostring(err))
           end
+        end
+      end
+      if once_file then
+        local s = once_file
+        once_file = nil
+        local ok, err = pcall(c.set, ctx.no, s.full, nil, nil, 100, s.mod, true, s.rel)
+        if ok then
+          once = { no = ctx.no, file = s.rel, mod = s.mod }
+        else
+          rq.log("rq.scene.credits: music: " .. tostring(err))
         end
       end
       if ctx.no ~= no then
@@ -652,8 +663,10 @@ priv.fight_music_check = function(v)
   end
   local mod = mod_id()
   local full = c.resolve(v)
-  c.set(51, full, nil, nil, 100, mod, true, v) -- the file is checked now
+  -- The file is checked now; its problem without this file's place (2.79.0).
+  local ok, err = pcall(c.set, 51, full, nil, nil, 100, mod, true, v)
   c.clear_once()
+  if not ok then error((tostring(err):gsub("^[^\n:]+:%d+: ", "")), 0) end
   return { full = full, rel = v, mod = mod }
 end
 
@@ -661,4 +674,20 @@ end
 priv.fight_music = function(spec)
   fight_music = spec
   if spec and not hooked then install() end
+end
+
+-- rq.scene.credits' music (2.79.0): a game track, or a mod's file played as `carrier` (the game's
+-- staff roll's 104), once from its start. spec as priv.fight_music_check gives it.
+priv.music_once = function(spec, carrier)
+  local no = spec.track or carrier
+  if spec.full then
+    once_file = spec
+    if not hooked then install() end
+  end
+  if global("_音楽") == no then set_global("_音楽", NONE) end
+  from_mod = true
+  local ok, err = pcall(call, "音楽１回再生", no, -1, -1)
+  from_mod = false
+  once_file = nil
+  if not ok then error(err, 0) end
 end

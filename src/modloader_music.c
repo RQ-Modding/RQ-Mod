@@ -181,6 +181,12 @@ static int c_set(lua_State *L)
 	} else if (!rq_sandbox_resolve(L, rel, m.full, (int)sizeof m.full)) {
 		return luaL_error(L, "music path '%s' is not inside the mod folder", rel);
 	}
+	/* 2.79.0: a file that is not there said so (libsndfile gave the system's message, in the
+	 * system's language and code page). */
+	FILE *probe = rq_fopen(m.full, "rb");
+	if (!probe)
+		return luaL_error(L, "music '%s': no such file in the mod's folder", rel);
+	fclose(probe);
 	SNDFILE *sf = open_sf(m.full, &info);
 	if (!sf)
 		return luaL_error(L, "music '%s': %s", rel, sf_strerror(NULL));

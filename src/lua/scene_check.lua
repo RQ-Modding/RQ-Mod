@@ -324,6 +324,99 @@ function COMPLEX.place(c, v, place)
   if m then add(c, place .. ".name", m) end
 end
 
+-- A roll of the mod's own (2.79.0), as rq.scene.credits takes it: its sections, its cast, its
+-- background, music, logo, speed and skip.
+local CREDITS = { sections = true, cast = true, background = true, music = true, logo = true,
+  speed = true, skip = true }
+local CREDITS_USAGE = 'expected a roll, such as { "sections": [ { "title": "Story", "names": "Mira" } ] }'
+function COMPLEX.credits(c, v, place)
+  if not is_object(v) then
+    add(c, place, CREDITS_USAGE)
+    return
+  end
+  for _, k in ipairs(keys_of(v)) do
+    if not CREDITS[k] then
+      add(c, place, "a roll has no field " .. quote(k)
+        .. ": sections, cast, background, music, logo, speed and skip")
+    end
+  end
+  local s, cs = v.sections, v.cast
+  if s ~= nil then
+    if not is_array(s) then
+      add(c, place .. ".sections", 'expected a list of sections, such as { "title": "Story", "names": ["Mira"] }')
+    else
+      for k = 1, #s do
+        local e, p = s[k], place .. ".sections[" .. (k - 1) .. "]"
+        if not is_object(e) then
+          add(c, p, 'expected a section: { "title": a text, "names": a text or a list of texts }')
+        else
+          for _, f in ipairs(keys_of(e)) do
+            if f ~= "title" and f ~= "names" and f ~= "page" then
+              add(c, p, "a section has no field " .. quote(f) .. ": title, names and page")
+            end
+          end
+          local m = CHECK.nonempty(e.title)
+          if m then add(c, p .. ".title", m) end
+          local n = e.names
+          if is_array(n) then
+            for j = 1, #n do
+              if type(n[j]) ~= "string" then add(c, p .. ".names[" .. (j - 1) .. "]", "expected a text") end
+            end
+          elseif n ~= nil and type(n) ~= "string" then
+            add(c, p .. ".names", "expected a text, or a list of texts (a line each)")
+          end
+          if e.page ~= nil then check_value(c, "bool", e.page, p .. ".page") end
+        end
+      end
+    end
+  end
+  if cs ~= nil then
+    if not is_array(cs) then
+      add(c, place .. ".cast", 'expected a list of characters, such as { "face": "mira", "text": "..." }')
+    else
+      for k = 1, #cs do
+        local e, p = cs[k], place .. ".cast[" .. (k - 1) .. "]"
+        if not is_object(e) then
+          add(c, p, 'expected a character: { "face": a face, "name": a text, "text": a text }')
+        else
+          for _, f in ipairs(keys_of(e)) do
+            if f ~= "face" and f ~= "name" and f ~= "text" then
+              add(c, p, "a character has no field " .. quote(f) .. ": face, name and text")
+            end
+          end
+          if e.face ~= nil then COMPLEX.face(c, e.face, p .. ".face") end
+          if e.name ~= nil then check_value(c, "str", e.name, p .. ".name") end
+          if e.text ~= nil then check_value(c, "str", e.text, p .. ".text") end
+        end
+      end
+    end
+  end
+  if (s == nil or (is_array(s) and #s == 0)) and (cs == nil or (is_array(cs) and #cs == 0)) then
+    add(c, place, 'a roll needs "sections" or "cast"')
+  end
+  if v.background ~= nil and v.background ~= false then
+    COMPLEX.picture(c, v.background, place .. ".background")
+  end
+  if v.music ~= nil and v.music ~= false then
+    if is_int(v.music) then
+      if v.music < 1 then add(c, place .. ".music", "expected a music number, 1 or more") end
+    elseif is_sound_path(v.music) then
+      picture_at(c, v.music, place .. ".music")
+    else
+      add(c, place .. ".music", "expected music: a track number, false, or a path in the mod's folder "
+        .. "ending in .wav, .ogg, .flac, .opus or .mp3 (no \"..\", no \":\")")
+    end
+  end
+  if v.logo ~= nil then
+    local m = CHECK.nonempty(v.logo)
+    if m then add(c, place .. ".logo", m) end
+  end
+  if v.speed ~= nil and (type(v.speed) ~= "number" or v.speed < 0.25 or v.speed > 10) then
+    add(c, place .. ".speed", "expected a number from 0.25 to 10")
+  end
+  if v.skip ~= nil then check_value(c, "bool", v.skip, place .. ".skip") end
+end
+
 local ROW = { text = "str", id = "int", comment = "str", r = "color", g = "color", b = "color",
   sound = "sound", ["if"] = "condition", steps = "steps", ["goto"] = "target", ["end"] = "value" }
 
@@ -412,7 +505,8 @@ local STEP = {
   jingle = { "sound", { wait = "bool" } },
   wait_click = { "on" },
   world_map = { "place" },
-  choice = { "choice", { into = "name", x = "int", y = "int" } },
+  credits = { "credits", { into = "name" } },
+  choice ={ "choice", { into = "name", x = "int", y = "int" } },
   ["if"] = { "condition", { ["then"] = "steps", ["else"] = "steps" }, need = "then" },
   flag = { "flag" },
   unflag = { "flag" },

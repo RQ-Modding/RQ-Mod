@@ -10046,6 +10046,79 @@ function scene.jingle(no, wait) end
 ---@param name? string The name on the point's tag.
 function scene.world_map(place, y, name) end
 
+---A section of `rq.scene.credits`: a title and the names under it.
+---
+---Since: 2.79.0
+---@class rq.CreditsSection
+---@field title string The title, in the game's large green letters with "≪title≫―――" behind them, as the game's roll writes a staff member's name. 1 to 200 bytes.
+---@field names? string|string[] The lines under the title, 48 px in: a text (a line break starts a new line) or a list of texts, up to 200 lines. 34 px high, 30 px when a line is longer than 25 of the game's bytes (a letter of Japanese counts two), and smaller still when one is wider than the screen leaves. The game's own roll starts each line with "・".
+---@field page? boolean true starts a new page with this section. Default false: the section goes on the page before it while it fits.
+
+---A character beside a page of `rq.scene.credits`, as the game's roll shows the party.
+---
+---Since: 2.79.0
+---@class rq.CreditsCast
+---@field face? integer The face's CG number, a game face's or one from `rq.image.add`, in the game's frame (CG 50006).
+---@field name? string The name on the plate under the face (CG 50007). Up to 200 bytes.
+---@field text? string The text under the plate, fading in once the page has stopped, laid out as the game's box lays out a character's: its font 256 at 32 px in a box of 478 by 305, a line broken after the last word that fits with its letters spaced to fill it, the font made smaller, down to 12 px, while there are more lines than the box holds, and the lines centred in the box. A line break starts a new line, and an empty line counts. Up to 2000 bytes.
+
+---What `rq.scene.credits` takes.
+---
+---Since: 2.79.0
+---@class rq.Credits
+---@field sections? rq.CreditsSection[] The sections, in order, up to 500. A page holds up to four, centred on the screen, as the game's do; a section of more than 14 lines goes on over the next pages under its title.
+---@field cast? rq.CreditsCast[] The characters, up to 500: the first beside the first page, the second beside the second, and so on; with more characters than pages, the rest have pages of their own. At least one section or one character.
+---@field background? integer|false The background, a CG number (the game's or one from `rq.image.add`) of 1024 by 768, or false for black. Default 10600, the game's roll's.
+---@field music? integer|string|false The music, played once from its start: a game track, a sound file in the calling mod's folder (played as track 104), or false to leave the music as it is. Default 104, the game's roll's.
+---@field logo? string The text that ends the roll, as the game's "ALICE SOFT": a second after the last page it comes in on the right side at the screen's middle height, in green at 40 px, and stays 10 s. Default: none, and the roll ends a second after its last page.
+---@field speed? number How fast the roll goes, 0.25 to 10 times the game's. Default 1.
+---@field skip? boolean false lets no click stop the roll. Default true: a left click asks the game's "Abridge staff roll?".
+
+---Plays a roll of credits of the mod's own, in the look and the time of the game's staff roll.
+---
+---The screen goes black in a second while the background fades in over ten, and the music starts.
+---At 15.5 s the first page comes: its sections slide up from the bottom of the right side and its
+---character down from the top of the left side, they stop for 8 s while the character's text fades
+---in, then slide off the other way; a page every 10.1 s. After the last page, a second's wait and the
+---logo; at the end everything fades out in a second with the music, and the track that played before
+---comes back. It is drawn over the whole screen and over every mod's HUD, and the game's mouse is
+---hidden under it.
+---
+---While the pages roll, a left click asks the game's "Abridge staff roll?": Yes ends the roll, No goes
+---on where it was. The game's skip mode runs the pages faster, as in the game's roll. Before the first
+---page and during the logo a click does nothing, as in the game.
+---
+---It waits until the roll ends, running the game's frames as the game's roll does: call it in a
+---scene, in a job from `rq.spawn`, in a quest's `run` or in any callback the game waits under, not
+---straight from `rq.on_frame`. In a scene file it is the step `credits`.
+---
+---The game's own roll, at its endings, stays the game's.
+---
+---Raises an error for a field that is not one of the above or out of its range, a CG that does not
+---exist, a track the game does not have or a sound file that is not in the mod's folder or cannot be
+---read, nothing to roll, a call straight from `rq.on_frame`, or a roll that already plays.
+---
+---Since: 2.79.0
+---
+---```lua
+---rq.spawn(function()
+---  local watched = rq.scene.credits({
+---    sections = {
+---      { title = "Story", names = "Mira" },
+---      { title = "Pictures", names = { "Mira", "Tomo" } },
+---      { title = "Testing", names = { "Ana", "Bea", "Caio" }, page = true },
+---    },
+---    cast = { { face = 2000, name = "Rance", text = "Off to find the next adventure." } },
+---    music = "music/ending.ogg",
+---    logo = "MY TEAM",
+---  })
+---  rq.log(watched and "seen to the end" or "skipped")
+---end)
+---```
+---@param spec rq.Credits The sections, cast, background, music, logo, speed and skip.
+---@return boolean played true when it played to its end, false when the player stopped it.
+function scene.credits(spec) end
+
 ---Clears the scene's pictures (`画面消去`).
 ---
 ---Since: 0.18.0
