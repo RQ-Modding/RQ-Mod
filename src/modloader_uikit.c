@@ -26,6 +26,8 @@ extern const char rq_uikit_windows_lua[];
 extern const unsigned rq_uikit_windows_lua_len;
 extern const char rq_uikit_map_lua[];
 extern const unsigned rq_uikit_map_lua_len;
+extern const char rq_uikit_town_lua[];
+extern const unsigned rq_uikit_town_lua_len;
 extern const char rq_dialog_lua[];
 extern const unsigned rq_dialog_lua_len;
 extern const char rq_title_lua[];
@@ -54,7 +56,9 @@ static int l_open_url(lua_State *L)
 	return 1;
 }
 
-/* Stack: ui, kit. Runs one part of the kit with rq, ui and kit; leaves the stack as it was. */
+/* Stack: ui, kit. Runs one part of the kit with rq, ui, kit and the loader's private table
+ * (2.81.0, for uikit_town.lua's town buttons, whose entries rq.gamebutton keeps); leaves the stack
+ * as it was. */
 static void run_part(lua_State *L, int rq_index, const char *buf, unsigned len, const char *name)
 {
 	if (luaL_loadbuffer(L, buf, len, name) != LUA_OK) {
@@ -65,7 +69,8 @@ static void run_part(lua_State *L, int rq_index, const char *buf, unsigned len, 
 	lua_pushvalue(L, rq_index);
 	lua_pushvalue(L, -4);
 	lua_pushvalue(L, -4);
-	if (lua_pcall(L, 3, 0, 0) != LUA_OK) {
+	rq_private_push(L);
+	if (lua_pcall(L, 4, 0, 0) != LUA_OK) {
 		rq_log("uikit: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 	}
@@ -98,6 +103,9 @@ void rq_uikit_open(lua_State *L, int rq_index)
 	run_part(L, rq_index, rq_uikit_windows_lua, rq_uikit_windows_lua_len, "=uikit_windows");
 	/* rq.uikit.travel_map (2.81.0): the game's world map with the mods' places to pick. */
 	run_part(L, rq_index, rq_uikit_map_lua, rq_uikit_map_lua_len, "=uikit_map");
+	/* rq.uikit.shop and the town tab's buttons on the hub (2.81.0): after the travel map, so its
+	 * cover holds them back; their rq.on_frame runs before the mods'. */
+	run_part(L, rq_index, rq_uikit_town_lua, rq_uikit_town_lua_len, "=uikit_town");
 	/* rq.ui.confirm, notice and ask (2.19.0): the game's dialogs, wrapped with the vault's port
 	 * of the game's WordWrapText (kit.wrap). kit.under_z sets the menu's z for the HUD's split
 	 * and kit.patch_local_int the menu's own (2.28.0: over Config). */

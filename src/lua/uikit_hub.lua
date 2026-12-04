@@ -730,6 +730,8 @@ function ui.page(o, fn)
     ui.keys() -- the arrows, Enter, Page Up and Down move the kit's cursor (2.12.0)
   end
   frame.over = true
+  -- The update a page was drawn on (2.81.0): the town tab's buttons stay away on the next one.
+  frame.page_n = frame.n
   if pa then
     return parchment_page(o, fn, pa, st, x, y, w, h)
   end

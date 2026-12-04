@@ -140,7 +140,7 @@ static uint32_t g_edit_next[N_EDIT_KEYS];
 static SDL_SpinLock g_typed_lock;
 static char g_typed[1024];
 static size_t g_typed_n;
-#define HUD_MAX_FRAME_CB 32
+#define HUD_MAX_FRAME_CB 256 /* every mod's and RQ MOD's own together; 32 until 2.81.0 */
 static int g_on_frame_ref[HUD_MAX_FRAME_CB];
 static int g_on_frame_n;
 /* The mod that registered each callback, for the stall watch. */

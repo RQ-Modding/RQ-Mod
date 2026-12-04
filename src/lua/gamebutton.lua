@@ -15,6 +15,10 @@
 -- "map" (2.32.0): tabs on a quest's map, attached to the panel's left edge under the area map, up to
 -- four. See the map panel's part below.
 --
+-- "town" (2.81.0): the castle's column on the hub while Rance Castle is shut, and its tab on the
+-- town's other screens; buttons of the kit on that column for the other entries, or for all of them
+-- while the castle is open. See the town's part below and uikit_town.lua.
+--
 -- Built on public calls only:
 --   rq.image.compose   CG 10051 (the menu's rows) and 10052 (the rows under the cursor) one row
 --                      taller: the MODS row is the game's own pieces (the SAVE row's plate, "MOD"
@@ -32,7 +36,8 @@ local gamebutton = {}
 rq.gamebutton = gamebutton
 
 local ROW_ID = 910050
-local GROUPS = { ["system-menu"] = true, ["skill-window"] = true, ["status"] = true, ["map"] = true }
+local GROUPS = { ["system-menu"] = true, ["skill-window"] = true, ["status"] = true, ["map"] = true,
+  ["town"] = true }
 
 local entries = {}   -- in the order they were added
 local hooked, composed = false, false
@@ -1331,6 +1336,376 @@ local function mp_install()
   end })
 end
 
+-- ---- The town ("town", 2.81.0) ----
+--
+-- A mod's place in the town, in the castle's column: while Rance Castle is shut (ランス城_オープン確認
+-- false when the hub is made) the first shown entry is that column, a button of the hub itself; the
+-- other shown entries, and all of them while the castle is open, are buttons of the kit at the
+-- column's foot, drawn by uikit_town.lua (priv.town_buttons and priv.town_click below), whose
+-- rq.on_frame runs before the mods' so a mod's page covers them.
+--   after T_Town@create       the hub's buttons are made (T_Town::create, at each showing of the
+--                             hub): while the castle is shut the game made the castle's button
+--                             600011 (key F1) inactive; it gets the entry's faces through
+--                             rq.ain.method on its sprites (T_ButtonSprite: state 0's base under the
+--                             hub's picture, state 1's the inactive look, state 0's frame the look
+--                             under the mouse) and is made active, or not, by enabled
+--   before T_Town@delete      forget it
+--   before T_Town@exec        600011 only (`only`, checked in C): the entry's click; the game's exec,
+--                             which would leave the hub for the castle, is skipped and answers
+--                             false, so the hub's loop goes on. The button played the click itself
+--   before T_Town@checkInput  the hub takes input (each pass of its loop): the kit's buttons and the
+--                             agents' control only then, not under the SYSTEM menu or a dialog
+--   after T_Shop@create, T_Quest@create, T_Party@create   the screen made its town tabs
+--                             (街マップ_タブ作成, which leaves out 600011 while the castle is not
+--                             open to the player): the first shown entry's tab is added in the
+--                             castle's place, 256 × 45 at 0,8, F1, as _街マップ_タブ作成 makes one
+--   after T_Shop@run, T_Quest@run, T_Party@run   the tab clicked: the screen answers 600011 (the
+--                             castle), made 600001 (the hub); on_click runs once the hub takes input
+--   rq.on_frame               shown and enabled asked every 200 ms while the hub shows, or at once
+--                             after a set; a change in the column's entry or its look makes it again
+local TW_ID, TW_KEY, TW_HUB = 600011, 112, 600001
+local TW_TOWN = { "g_sTown", "m_sButton" }
+local TW_W, TW_H = 256, 588
+local TW_MAX = 4                     -- the kit's buttons at the column's foot
+local TW_BX, TW_BY, TW_BW, TW_BH, TW_BSTEP = 4, 537, 248, 45, 49
+local TW_SCREENS = {
+  { name = "frostbuy", create = "T_Shop@create", run = "T_Shop@run", path = { "g_sShop", "m_sButton" } },
+  { name = "quests", create = "T_Quest@create", run = "T_Quest@run", path = { "g_sQuest", "m_sButton2" } },
+  { name = "party-edit", create = "T_Party@create", run = "T_Party@run", path = { "g_sParty", "m_sButton" } },
+}
+-- The hub's picture of the four columns (11001), the same under the mouse (11002, a yellow line
+-- inside the frame and the picture lit) and greyed (11003); the castle's bright tab (11005).
+local TW_CG, TW_CG_LIT, TW_CG_GREY, TW_CG_TAB = 11001, 11002, 11003, 11005
+local TW_TEXT = { 236, 232, 176 }
+local TW_OUTLINE = { 58, 53, 24 }
+-- The other screens' backgrounds lay this over the hub's top rows (11011, 11101: 0,47,33 at 179).
+local TW_DIM = { 0, 47, 33, 179 }
+
+local tw = {
+  hooked = false,
+  made = false,      -- the hub exists (after T_Town@create, until delete)
+  shut = false,      -- the castle was shut when the hub was made
+  column = nil,      -- the entry that is the castle's column now
+  active = false,    -- that column is active
+  idx = nil,         -- its index in the hub's button group
+  sig = nil,         -- the column's entry and look, as made
+  restore = nil,     -- the castle's own faces, to put back
+  input_at = -1000,  -- rq.time_ms() of the hub's last checkInput
+  listed = false,    -- the column is an agents' control now
+  next_ask = 0,
+  dirty = false,
+  tabs = {},         -- screen name -> the entry whose tab is there now
+  pending = nil,     -- an entry whose tab was clicked on another screen
+  faces = {},        -- look key -> faces
+  nfaces = 0,
+}
+
+local function tw_path(base, ...)
+  local p = {}
+  for i, v in ipairs(base) do p[i] = v end
+  for _, v in ipairs({ ... }) do p[#p + 1] = v end
+  return p
+end
+
+-- call gives nil for a false answer, as for a failure: the castle is open only on a true one.
+local function tw_shut()
+  return call("ランス城_オープン確認") ~= true
+end
+
+-- The town tabs' text (the kit's town tabs, FitText2 as the game fits its tabs): from 26 down by 2
+-- to 14 at spacing 0.95, then closer down to 0.5.
+local function tw_label(label, x, y, w, h)
+  local room = w - 2 * 34
+  local style = { font = "game", face = 258, bold = true, size = 26, spacing = 0.95 }
+  while style.size > 14 and rq.hud.text_width(label, style) > room do style.size = style.size - 2 end
+  if rq.hud.text_width(label, style) > room then
+    local lo, hi = 10, 19
+    while hi - lo > 1 do
+      local mid = (lo + hi) // 2
+      style.spacing = mid / 20
+      if rq.hud.text_width(label, style) <= room then lo = mid else hi = mid end
+    end
+    style.spacing = lo / 20
+  end
+  return { text = label, font = "game", face = 258, bold = true, size = style.size, spacing = style.spacing,
+    color = TW_TEXT, outline = TW_OUTLINE, x = x, y = y, w = w, h = h, align = "center", valign = "center" }
+end
+
+-- The column, 256 × 588, from the hub's picture `base`: the mod's picture under the frame's left,
+-- right and top strips (the frame and the title plate), or the castle's own column with its picture
+-- darkened; the castle's name covered with the plate's plain middle, the label on it.
+local function tw_column(e, base, lit)
+  local L = {}
+  if e.picture then
+    L[#L + 1] = { cg = e.picture, x = 0, y = 0, w = TW_W, h = TW_H }
+    if lit then L[#L + 1] = { fill = { 255, 255, 96, 24 }, x = 8, y = 56, w = 240, h = 532 } end
+    L[#L + 1] = { cg = base, src = { 0, 0, 8, TW_H }, x = 0, y = 0 }
+    L[#L + 1] = { cg = base, src = { 248, 0, 8, TW_H }, x = 248, y = 0 }
+    L[#L + 1] = { cg = base, src = { 8, 0, 240, 56 }, x = 8, y = 0 }
+  else
+    L[#L + 1] = { cg = base, src = { 0, 0, TW_W, TW_H } }
+    L[#L + 1] = { fill = { 10, 18, 12, lit and 236 or 246 }, x = 8, y = 56, w = 240, h = 532 }
+  end
+  L[#L + 1] = { cg = base, src = { 40, 8, 4, 45 }, x = 38, y = 8, w = 180, h = 45 }
+  L[#L + 1] = tw_label(e.label, 4, 8, 248, 45)
+  return L
+end
+
+-- An entry's faces, kept by its label and picture: the column (normal, inactive, under the mouse),
+-- the tab on the other screens (its plate dimmed as their backgrounds dim it, and bright under the
+-- mouse, drawn 4 right as the game draws its tab frames).
+local function tw_faces(e)
+  local key = e.label .. "\0" .. tostring(e.picture)
+  local f = tw.faces[key]
+  if f then return f end
+  tw.nfaces = tw.nfaces + 1
+  local n = tw.nfaces
+  local function face(name, layers, w, h)
+    return rq.image.compose(string.format("rq.gamebutton:town:%d:%s", n, name), layers, { w = w, h = h })
+  end
+  local normal = tw_column(e, TW_CG, false)
+  local grey = tw_column(e, TW_CG_GREY, false)
+  grey[#grey + 1] = { fill = { 24, 24, 24, 120 } }
+  local plate = {
+    { cg = TW_CG, src = { 0, 8, TW_W, 45 } },
+    { cg = TW_CG, src = { 40, 8, 4, 45 }, x = 38, y = 0, w = 180, h = 45 },
+    tw_label(e.label, 4, 0, 248, 45),
+    { fill = TW_DIM },
+  }
+  local bright = {
+    { cg = TW_CG_TAB },
+    { cg = TW_CG_TAB, src = { 36, 0, 4, 45 }, x = 34, y = 0, w = 180, h = 45 },
+    tw_label(e.label, 0, 0, 248, 45),
+  }
+  f = { key = key, normal = face("normal", normal, TW_W, TW_H), grey = face("grey", grey, TW_W, TW_H),
+    lit = face("lit", tw_column(e, TW_CG_LIT, true), TW_W, TW_H),
+    tab = face("tab", plate, TW_W, 45), tab_lit = face("tab-lit", bright, 248, 45) }
+  tw.faces[key] = f
+  return f
+end
+
+-- The castle's own faces, to put back when no entry is the column any more: state 0 see-through
+-- over the hub's picture, the greyed and the lit cuts.
+local function tw_restore_faces()
+  if tw.restore then return tw.restore end
+  tw.restore = {
+    normal = rq.image.compose("rq.gamebutton:town:castle:normal", { { fill = { 0, 0, 0, 0 }, mode = "copy" } },
+      { w = TW_W, h = TW_H }),
+    grey = rq.image.compose("rq.gamebutton:town:castle:grey", { { cg = TW_CG_GREY, src = { 0, 0, TW_W, TW_H } } },
+      { w = TW_W, h = TW_H }),
+    lit = rq.image.compose("rq.gamebutton:town:castle:lit", { { cg = TW_CG_LIT, src = { 0, 0, TW_W, TW_H } } },
+      { w = TW_W, h = TW_H }),
+  }
+  return tw.restore
+end
+
+local function tw_name(e) return e.mod .. "." .. e.id end
+
+local function tw_control(e, on)
+  if on then
+    pcall(rq.agent.control, tw_name(e), { label = e.label, button = TW_ID })
+  else
+    pcall(rq.agent.control, tw_name(e))
+  end
+end
+
+-- The shown entries, in the order they were added.
+local function tw_shown()
+  local list = {}
+  for _, e in ipairs(entries) do
+    if e.group == "town" then
+      e.shown_now = false
+      if not e.removed then
+        local shown, bad = ask(e, "shown")
+        if shown == nil and not bad then shown = true end
+        e.shown_now = shown == true
+        if e.shown_now then list[#list + 1] = e end
+      end
+    end
+  end
+  return list
+end
+
+-- The faces set on the hub's button 600011.
+local function tw_set_faces(normal, grey, lit)
+  local idx = m(TW_TOWN, "T_ButtonGroup@getButtonIndex", TW_ID)
+  if not idx or idx < 0 then return false end
+  tw.idx = idx
+  local function sp(state, field) return { "g_sTown", "m_sButton", "m_asButton", idx, "m_aspButton", state, field } end
+  m(sp(0, "m_spBase"), "T_TextSprite@setCg", normal)
+  m(sp(1, "m_spBase"), "T_TextSprite@setCg", grey)
+  m(sp(0, "m_spFrame"), "T_TextSprite@setCg", lit)
+  -- A sprite given a CG starts again at 0,0 and z 0: the button's place, z and show again.
+  m(TW_TOWN, "T_ButtonGroup@setButtonPos", TW_ID, 0, 0)
+  m(TW_TOWN, "T_ButtonGroup@setButtonZ", TW_ID, 2)
+  m(TW_TOWN, "T_ButtonGroup@setButtonShow", TW_ID, true)
+  return true
+end
+
+-- Asks the entries; makes the column again when its entry or look changed, else sets enabled.
+local function tw_place()
+  if not tw.made then return end
+  local list = tw_shown()
+  local e = tw.shut and list[1] or nil
+  local sig = e and (tw_name(e) .. "\0" .. e.label .. "\0" .. tostring(e.picture)) or nil
+  if sig ~= tw.sig then
+    if tw.column and tw.listed then tw_control(tw.column, false) end
+    if e then
+      local f = tw_faces(e)
+      if tw_set_faces(f.normal, f.grey, f.lit) then
+        tw.column, tw.active = e, is_enabled(e)
+        m(TW_TOWN, "T_ButtonGroup@setButtonActive", TW_ID, tw.active)
+        if tw.listed then tw_control(e, true) end
+      else
+        logf("%s %s: the castle's column was not found on the hub", e.mod, e.id)
+        tw.column = nil
+      end
+    elseif tw.column then
+      -- No entry any more: the castle's own look, shut.
+      local r = tw_restore_faces()
+      tw_set_faces(r.normal, r.grey, r.lit)
+      m(TW_TOWN, "T_ButtonGroup@setButtonActive", TW_ID, false)
+      tw.column = nil
+    end
+    tw.sig = sig
+    return
+  end
+  if tw.column then
+    local active = is_enabled(tw.column)
+    if active ~= tw.active then
+      tw.active = active
+      m(TW_TOWN, "T_ButtonGroup@setButtonActive", TW_ID, active)
+    end
+  end
+end
+
+local function tw_click(e)
+  if e.removed then return end
+  local ok, err = pcall(e.on_click, e.handle)
+  if not ok then logf("%s %s on_click: %s", e.mod, e.id, tostring(err)) end
+end
+
+-- The kit's buttons at the column's foot (uikit_town.lua draws them): nil unless the hub takes
+-- input. Each { e, id, label, enabled, tip, x, y, w, h }, from the bottom up.
+function priv.town_buttons()
+  if not tw.made or rq.time_ms() - tw.input_at >= 300 then return nil end
+  local out = {}
+  for _, e in ipairs(entries) do
+    if e.group == "town" and not e.removed and e.shown_now and e ~= tw.column then
+      if #out >= TW_MAX then
+        if not e.warned then
+          e.warned = true
+          logf("%s %s: no room left for a button on the castle's column (up to %d)", e.mod, e.id, TW_MAX)
+        end
+      else
+        local i = #out
+        out[i + 1] = { e = e, id = e.mod .. "-" .. e.id, label = e.label, enabled = is_enabled(e),
+          tip = type(e.tip) == "string" and e.tip or nil, x = TW_BX, y = TW_BY - TW_BSTEP * i, w = TW_BW, h = TW_BH }
+      end
+    end
+  end
+  return out[1] and out or nil
+end
+
+function priv.town_click(e) tw_click(e) end
+
+local function tw_tab(s)
+  tw.tabs[s.name] = nil
+  if not tw_shut() then return end
+  local e = tw_shown()[1]
+  if not e then return end
+  local path = s.path
+  -- The screen made its town tabs (the Party screen only in its town modes), and no castle's tab.
+  local other
+  for id = 600012, 600014 do
+    local i = m(path, "T_ButtonGroup@getButtonIndex", id)
+    if i and i >= 0 then
+      other = i
+      break
+    end
+  end
+  if not other then return end
+  local own = m(path, "T_ButtonGroup@getButtonIndex", TW_ID)
+  if own and own >= 0 then return end
+  local f = tw_faces(e)
+  m(path, "T_ButtonGroup@addButtonRect", TW_ID, TW_W, 45, -1, -1, -1, -1)
+  local idx = m(path, "T_ButtonGroup@getButtonIndex", TW_ID)
+  if not idx or idx < 0 then
+    logf("%s %s: the tab was not made on %s", e.mod, e.id, s.name)
+    return
+  end
+  m(tw_path(path, "m_asButton", idx, "m_aspButton", 0, "m_spBase"), "T_TextSprite@setCg", f.tab)
+  m(path, "T_ButtonGroup@setButtonFrameCg", TW_ID, 0, f.tab_lit, 4, 0, 0)
+  local z = m(tw_path(path, "m_asButton", other), "T_Button@getZ")
+  if z and z > 0 then m(path, "T_ButtonGroup@setButtonZ", TW_ID, z) end
+  m(path, "T_ButtonGroup@setButtonPos", TW_ID, 0, 8)
+  m(path, "T_ButtonGroup@setButtonKey", TW_ID, TW_KEY)
+  m(path, "T_ButtonGroup@setButtonShow", TW_ID, true)
+  m(path, "T_ButtonGroup@setButtonActive", TW_ID, is_enabled(e))
+  tw.tabs[s.name] = e
+  tw_control(e, true)
+end
+
+local function tw_install()
+  tw.hooked = true
+  hook("T_Town@create", { after = function()
+    tw.made, tw.shut, tw.column, tw.sig, tw.listed = true, tw_shut(), nil, nil, false
+    tw_place()
+  end })
+  hook("T_Town@delete", { before = function()
+    if tw.column and tw.listed then tw_control(tw.column, false) end
+    tw.made, tw.column, tw.sig, tw.listed = false, nil, nil, false
+  end })
+  hook("T_Town@exec", { only = { [1] = TW_ID }, before = function(h)
+    local e = tw.column
+    if not e then return end
+    h.skip = true
+    h.result = false
+    if e.removed or not tw.active then
+      call("効果音_エラー")
+      return
+    end
+    tw_click(e)
+  end })
+  hook("T_Town@checkInput", { before = function() tw.input_at = rq.time_ms() end })
+  for _, s in ipairs(TW_SCREENS) do
+    hook(s.create, { after = function() tw_tab(s) end })
+    hook(s.run, { after = function(h)
+      local e = tw.tabs[s.name]
+      if not e then return end
+      tw.tabs[s.name] = nil
+      tw_control(e, false)
+      if h.result == TW_ID then
+        h.result = TW_HUB
+        tw.pending = e
+      end
+    end })
+  end
+  -- The first entry added while the hub shows (a mod's call from a job or a callback): the hub's
+  -- buttons are there already, made before the hooks. At a mod's load the game does not run yet.
+  local ok, idx = pcall(method, TW_TOWN, "T_ButtonGroup@getButtonIndex", TW_ID)
+  if ok and math.type(idx) == "integer" and idx >= 0 then
+    tw.made, tw.shut = true, tw_shut()
+  end
+  rq.on_frame(function()
+    if not tw.made then return end
+    local now = rq.time_ms()
+    local live = now - tw.input_at < 300
+    if live ~= tw.listed then
+      tw.listed = live
+      if tw.column then tw_control(tw.column, live) end
+    end
+    if live and tw.pending then
+      local e = tw.pending
+      tw.pending = nil
+      tw_click(e)
+    end
+    if not tw.dirty and now < tw.next_ask then return end
+    tw.dirty, tw.next_ask = false, now + 200
+    tw_place()
+  end)
+end
+
 local function check_text(v, what, where)
   if type(v) ~= "string" or v == "" then error(where .. ": " .. what .. " must be a non-empty string", 3) end
 end
@@ -1394,6 +1769,18 @@ function gamebutton.add(spec)
   elseif spec.tip ~= nil and type(spec.tip) ~= "string" then
     error("rq.gamebutton.add: tip must be a string", 2)
   end
+  -- "town" (2.81.0): shown and picture.
+  if group == "town" then
+    if spec.shown ~= nil and type(spec.shown) ~= "boolean" and type(spec.shown) ~= "function" then
+      error("rq.gamebutton.add: shown must be a boolean or a function", 2)
+    end
+    if spec.picture ~= nil and spec.picture ~= false
+      and not (math.type(spec.picture) == "integer" and spec.picture > 0) then
+      error("rq.gamebutton.add: picture must be a CG number", 2)
+    end
+  elseif spec.picture ~= nil then
+    error("rq.gamebutton.add: picture is for the \"town\" group only", 2)
+  end
   local mod = rq.mod and rq.mod.id and rq.mod.id() or "?"
   for _, e in ipairs(entries) do
     if not e.removed and e.mod == mod and e.id == spec.id then
@@ -1403,7 +1790,7 @@ function gamebutton.add(spec)
   local e = { group = group, mod = mod or "?", id = spec.id, label = spec.label, tip = spec.tip,
     enabled = spec.enabled, on_click = spec.on_click, icon = spec.icon, shown = spec.shown, spot = spot,
     list = spec.list, text = spec.text, on_state = spec.on_state,
-    state = group == "status" and "hidden" or nil }
+    state = group == "status" and "hidden" or nil, picture = spec.picture or nil }
   local handle = {}
   function handle.id() return e.mod .. "." .. e.id end
   -- "status" (2.59.0): where it is on the page's last draw.
@@ -1451,6 +1838,23 @@ function gamebutton.add(spec)
         e.shown = opts.shown
       end
     end
+    -- "town" (2.81.0): shown and picture (false: none).
+    if group == "town" then
+      if opts.shown ~= nil then
+        if type(opts.shown) ~= "boolean" and type(opts.shown) ~= "function" then
+          error("rq.gamebutton handle set: shown must be a boolean or a function", 2)
+        end
+        e.shown = opts.shown
+      end
+      if opts.picture ~= nil then
+        if opts.picture ~= false and not (math.type(opts.picture) == "integer" and opts.picture > 0) then
+          error("rq.gamebutton handle set: picture must be a CG number or false", 2)
+        end
+        e.picture = opts.picture or nil
+      end
+    elseif opts.picture ~= nil then
+      error("rq.gamebutton handle set: picture is for the \"town\" group only", 2)
+    end
     if opts.enabled ~= nil then
       if type(opts.enabled) ~= "boolean" and type(opts.enabled) ~= "function" then
         error("rq.gamebutton handle set: enabled must be a boolean or a function", 2)
@@ -1460,6 +1864,8 @@ function gamebutton.add(spec)
     -- status: at once while the page is open. map: at the next frame.
     if group == "status" and st.made then st_place(rq.statuspage.chara()) end
     if group == "map" then mp.dirty = true end
+    -- town: the column at the next frame; the kit's buttons at once.
+    if group == "town" then tw.dirty = true end
   end
   function handle.remove()
     if e.removed then return end
@@ -1471,6 +1877,8 @@ function gamebutton.add(spec)
       if st.made then st_place(rq.statuspage.chara()) end
     elseif group == "map" then
       mp.dirty = true
+    elseif group == "town" then
+      tw.dirty = true
     else
       if e.button then
         sw_control(e, nil)
@@ -1491,6 +1899,9 @@ function gamebutton.add(spec)
   elseif group == "map" then
     if not mp.hooked then mp_install() end
     mp.dirty = true
+  elseif group == "town" then
+    if not tw.hooked then tw_install() end
+    tw.dirty = true
   elseif not sw.hooked then
     sw_install()
   end
@@ -1536,10 +1947,24 @@ function gamebutton.groups()
       shown = e.shown_now == true, placed = e.button ~= nil, button = e.button,
       x = e.cell and MP_X, y = e.cell and (MP_Y + MP_STEP * (e.cell - 1)) }
   end
+  -- town (2.81.0): the column, or a button of the kit at its foot drawn on the last update (the hub
+  -- takes input and no page of the kit or travel map covers it).
+  local town = {}
+  local kit_buttons = {}
+  for e, b in pairs(priv.town_drawn or {}) do kit_buttons[e] = b end
+  for _, e in ipairs(live("town")) do
+    local b = kit_buttons[e]
+    local col = tw.made and tw.column == e
+    town[#town + 1] = { id = e.mod .. "." .. e.id, mod = e.mod, label = e.label,
+      enabled = col and tw.active or (not col and is_enabled(e)), shown = e.shown_now == true,
+      placed = col or b ~= nil, button = col and TW_ID or nil, x = col and 0 or (b and b.x),
+      y = col and 0 or (b and b.y) }
+  end
   return {
     { name = "system-menu", open = mode > 0, row = #list > 0, entries = list },
     { name = "skill-window", open = sw_open(), entries = skill },
     { name = "status", open = rq.statuspage.chara() ~= nil, entries = status, list = mods_list },
     { name = "map", open = mp.made, entries = map },
+    { name = "town", open = tw.made, castle = tw.made and not tw.shut, entries = town },
   }
 end

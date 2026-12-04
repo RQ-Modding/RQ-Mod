@@ -10767,13 +10767,14 @@ function castle.rooms() end
 ---@class rq.GameButtonSpec
 ---@field id string The mod's own name for the entry; one per mod.
 ---@field label string The text of its row in the list.
----@field on_click? fun(entry: rq.GameButtonHandle) Runs when the player picks it: in "system-menu" after the menus close; in "skill-window", "status" and "map" with the window, page or map still there, after the game's click sound. Needed everywhere but in "status"'s `spot = "left"`, whose icons take no click (an error there).
----@field group? "system-menu"|"skill-window"|"status"|"map" The game's group. Default "system-menu". "map" since 2.32.0.
+---@field on_click? fun(entry: rq.GameButtonHandle) Runs when the player picks it: in "system-menu" after the menus close; in "skill-window", "status" and "map" with the window, page or map still there, after the game's click sound; in "town" with the hub still there, and from a tab on another screen once the hub shows again. Needed everywhere but in "status"'s `spot = "left"`, whose icons take no click (an error there).
+---@field group? "system-menu"|"skill-window"|"status"|"map"|"town" The game's group. Default "system-menu". "map" since 2.32.0, "town" since 2.81.0.
 ---@field spot? "title"|"left" "status" only: `"title"` (the default), a button in the title row by the X; `"left"`, an icon that is not a button at the left end of the LV row, under the class icon (see `rq.gamebutton`). Since 2.58.0.
----@field enabled? boolean|fun(chara?: integer): boolean "system-menu": false leaves it out of the list. "skill-window", "status" and "map": false greys the button (a click plays the deny sound and runs nothing). A function is asked each time the list or the window's skill list is built, in "status" on every draw of the card, with the character shown, and in "map" every 200 ms while the map shows, with no argument. Default true.
----@field tip? string|fun(chara: integer): string? The game's comment while the entry is under the mouse or the keys: beside the list ("system-menu"), under the button with the label as its title ("skill-window"), or beside the icon with the label as its title ("status", also on a greyed one; "map", left of the tab). A function only in "status" and "map", asked when the tip opens (in "status" with the character shown); nil or "" shows none. In "status" and "map", `\n` starts a line.
+---@field enabled? boolean|fun(chara?: integer): boolean "system-menu": false leaves it out of the list. "skill-window", "status", "map" and "town": false greys the button (a click plays the deny sound and runs nothing). A function is asked each time the list or the window's skill list is built, in "status" on every draw of the card, with the character shown, and in "map" and "town" every 200 ms while the map or the hub shows, with no argument. Default true.
+---@field tip? string|fun(chara: integer): string? The game's comment while the entry is under the mouse or the keys: beside the list ("system-menu"), under the button with the label as its title ("skill-window"), or beside the icon with the label as its title ("status", also on a greyed one; "map", left of the tab); in "town" the kit's tip beside a button of the kit at the castle's column's foot (the column itself shows none). A function only in "status" and "map", asked when the tip opens (in "status" with the character shown); nil or "" shows none. In "status" and "map", `\n` starts a line.
 ---@field icon? integer|fun(chara: integer, mode: rq.StatusPageMode?): integer "status" and "map" only, and needed there (but for a "status" entry with `list = true` and a `text`): the CG drawn as the button, such as one from `rq.image.add` or `rq.image.compose`. The cell is 32 × 29 in "status"'s title row, 32 × 26 in its left spot, and 32 × 34 inside the 40 × 44 tab in "map": a smaller icon is centered, a larger one shrunk to fit. In the MODS list's row it is fitted in 26 × 24 at the row's left. In "status" it may be a function, asked on every draw of the card with the character shown and how the page was opened (since 2.58.0); an answer that is not a CG number leaves the entry out of that draw, and the log says so once (an entry with `list = true` and a text shows its row without an icon then, with no log line). Since 2.20.0.
----@field shown? boolean|fun(chara: integer, mode: rq.StatusPageMode?): boolean "status" and "map" only: false leaves the button out, and the next entry takes its cell. A function is asked on every draw of the card in "status", and every 200 ms while the map shows in "map" (with no argument). Default true. Since 2.20.0.
+---@field shown? boolean|fun(chara: integer, mode: rq.StatusPageMode?): boolean "status", "map" and "town" only: false leaves the button out, and the next entry takes its cell (in "town" the castle's column too). A function is asked on every draw of the card in "status", and every 200 ms while the map or the hub shows in "map" and "town" (with no argument). Default true. Since 2.20.0.
+---@field picture? integer|false "town" only: the CG drawn as the castle's column while the entry is that column, stretched to 256 × 588 under the column's frame and title plate (the top 56 and the sides' 8 pixels are the frame's), such as one from `rq.image.add`; nil or false: the castle's own column, darkened. Since 2.81.0.
 ---@field list? boolean "status"'s title spot only: whether the entry goes in the MODS list (see `rq.gamebutton`). nil: in the list whenever the list shows. false: never in it; while the list shows, the entry has no button (its state is `"aside"`), and the mod shows it another way or does something else. true: the list shows whenever this entry is shown, even alone, and the entry may have a `text` instead of an `icon`. Default nil. Since 2.59.0.
 ---@field text? string|fun(chara: integer, mode: rq.StatusPageMode?): string? "status"'s title spot only: words beside the icon in the entry's MODS list row, in the game's font. A function is asked on every draw of the card; nil or "" shows the icon alone. Without it the row is the icon alone. Since 2.59.0.
 ---@field on_state? fun(state: rq.GameButtonState, chara?: integer, mode?: rq.StatusPageMode) "status" only: runs after a draw of the card when the entry's place changed, with the new state, the character shown and how the page was opened, and with `"hidden"` (no character) when the page closes. Since 2.59.0.
@@ -10792,21 +10793,21 @@ function castle.rooms() end
 ---An entry, from `rq.gamebutton.add`.
 ---@class rq.GameButtonHandle
 ---@field id fun(): string `<mod id>.<id>`.
----@field set fun(opts: {label?: string, enabled?: boolean|fun(chara?: integer): boolean, tip?: string|fun(chara: integer): string?, icon?: integer|fun(chara: integer, mode: rq.StatusPageMode?): integer, shown?: boolean|fun(chara: integer, mode: rq.StatusPageMode?): boolean, text?: string|fun(chara: integer, mode: rq.StatusPageMode?): string?}) Changes it; `tip = ""` removes the tip, `text = ""` the text (an error for an entry with no icon). In "skill-window" a new label or `enabled` shows from the next build of the skill list (`rq.skilllist.refresh` builds it at once). In "status" it shows at once while the page is open, and in "map" on the next frame; `icon` and `shown` are for "status" (2.20.0) and "map" (2.32.0) only, `icon` a function in "status" only (2.58.0), and `text` for "status"'s title spot only (2.59.0). The `spot` and `list` stay as added.
+---@field set fun(opts: {label?: string, enabled?: boolean|fun(chara?: integer): boolean, tip?: string|fun(chara: integer): string?, icon?: integer|fun(chara: integer, mode: rq.StatusPageMode?): integer, shown?: boolean|fun(chara: integer, mode: rq.StatusPageMode?): boolean, text?: string|fun(chara: integer, mode: rq.StatusPageMode?): string?, picture?: integer|false}) Changes it; `tip = ""` removes the tip, `text = ""` the text (an error for an entry with no icon). In "skill-window" a new label or `enabled` shows from the next build of the skill list (`rq.skilllist.refresh` builds it at once). In "status" it shows at once while the page is open, and in "map" and "town" on the next frame (a tab on another screen from that screen's next showing); `icon` and `shown` are for "status" (2.20.0) and "map" (2.32.0) only, `shown` also for "town" (2.81.0), `icon` a function in "status" only (2.58.0), `text` for "status"'s title spot only (2.59.0), and `picture` for "town" only (2.81.0, false for none). The `spot` and `list` stay as added.
 ---@field state fun(): rq.GameButtonState|nil "status": where it is on the page's last draw (`"hidden"` while the page is closed); nil in the other groups. Since 2.59.0.
----@field remove fun() Takes it out. "system-menu": with no entry left, the MODS row goes as well. "skill-window": the button goes at once; the others move up on the next build. "status": the button goes at once, and the next entry takes its cell. "map": the tab goes on the next frame, and the tabs under it move up.
+---@field remove fun() Takes it out. "system-menu": with no entry left, the MODS row goes as well. "skill-window": the button goes at once; the others move up on the next build. "status": the button goes at once, and the next entry takes its cell. "map": the tab goes on the next frame, and the tabs under it move up. "town": the column or the button goes on the next frame, and the next entry takes its place; with none left the castle's column is the game's again.
 
 ---An entry, as `rq.gamebutton.groups` lists it.
 ---@class rq.GameButtonInfo
 ---@field id string `<mod id>.<id>`.
 ---@field mod string The mod that added it.
 ---@field label string Its text.
----@field enabled boolean "system-menu": it is in the list now. "skill-window", "status" and "map": it is not greyed now.
----@field placed? boolean "skill-window", "status" and "map": it has a cell on the last build or draw (in "map": a tab on the map now). Since 2.17.0.
----@field shown? boolean "status" and "map": `shown` said yes on the last draw or ask. Since 2.20.0.
----@field button? integer "skill-window": its `T_Button` id on the window now, 200101 to 200104; "status": on the page now, 100101 or 100102 in the title row, 100103 or 100104 in the left spot; "map": on the map panel now, 700101 to 700104. Since 2.17.0.
----@field x? integer "skill-window", "status" and "map": its cell's left edge, in game pixels; "status", a row of the MODS list: the row's left edge (since 2.59.0). Since 2.17.0.
----@field y? integer "skill-window", "status" and "map": its cell's top edge, in game pixels; "status", a row of the MODS list: the row's top edge (since 2.59.0). Since 2.17.0.
+---@field enabled boolean "system-menu": it is in the list now. "skill-window", "status", "map" and "town": it is not greyed now.
+---@field placed? boolean "skill-window", "status" and "map": it has a cell on the last build or draw (in "map": a tab on the map now); "town": it is the castle's column on the hub now, or a button of the kit drawn on the last update (since 2.81.0). Since 2.17.0.
+---@field shown? boolean "status", "map" and "town": `shown` said yes on the last draw or ask. Since 2.20.0.
+---@field button? integer "skill-window": its `T_Button` id on the window now, 200101 to 200104; "status": on the page now, 100101 or 100102 in the title row, 100103 or 100104 in the left spot; "map": on the map panel now, 700101 to 700104; "town": 600011 while it is the castle's column (since 2.81.0). Since 2.17.0.
+---@field x? integer "skill-window", "status" and "map": its cell's left edge, in game pixels; "status", a row of the MODS list: the row's left edge (since 2.59.0); "town": 0 for the column, else its button's left edge (since 2.81.0). Since 2.17.0.
+---@field y? integer "skill-window", "status" and "map": its cell's top edge, in game pixels; "status", a row of the MODS list: the row's top edge (since 2.59.0); "town": 0 for the column, else its button's top edge (since 2.81.0). Since 2.17.0.
 ---@field spot? "title"|"left" "status": where it goes, as added. Since 2.58.0.
 ---@field icon? integer "status": the CG it shows on the last draw, nil when it has no cell or row (or a row without an icon). Since 2.58.0.
 ---@field state? rq.GameButtonState "status": where it is on the last draw. Since 2.59.0.
@@ -10826,8 +10827,9 @@ function castle.rooms() end
 
 ---A group, from `rq.gamebutton.groups`.
 ---@class rq.GameButtonGroup
----@field name string "system-menu", "skill-window", "status" or "map".
----@field open boolean The group is on the screen now. "map": the map panel exists (a quest's map, also while it hides for a dialog or a fight).
+---@field name string "system-menu", "skill-window", "status", "map" or "town".
+---@field open boolean The group is on the screen now. "map": the map panel exists (a quest's map, also while it hides for a dialog or a fight). "town": the hub exists (also under the SYSTEM menu or a dialog).
+---@field castle? boolean "town": Rance Castle was open to the player when the hub was made, so its column is the game's; false: the first shown entry is the column. Since 2.81.0.
 ---@field row? boolean "system-menu": the loader's row is in it (some entry exists).
 ---@field entries rq.GameButtonInfo[] The entries, in the order they were added.
 ---@field list? rq.GameButtonList "status": the MODS button and its list. Since 2.59.0.
@@ -10912,12 +10914,34 @@ function castle.rooms() end
 ---tab as the control `<mod id>.<id>` with its `button`, while the map takes input (not while the
 ---Quest Storage screen shows over the panel, which stays drawn under it).
 ---
+---`"town"` (2.81.0): a place of the mod's own in the town, on the hub's first column, Rance Castle's.
+---Before the story opens the castle, that column is its greyed picture. Then the first entry shown
+---takes the whole column (256 × 588 at the hub's top left): a button of the hub itself (`T_Button`
+---600011, key F1) with the entry's `picture` (or the castle's own, darkened) under the column's
+---frame, the label on the column's title plate, the column's yellow frame and lit picture under the
+---mouse, greyed while `enabled` is false (a click or F1 plays the deny sound). Its `on_click` runs
+---with the hub still there. Frostbuy, the Quests screen and the Party screen then show its tab in
+---the castle's place (256 × 45 at 0,8, F1), dimmed as the game's tabs are and bright under the
+---mouse; a click on it goes back to the hub and runs `on_click` once the hub takes input. The other
+---shown entries, and every entry once the castle is open, are buttons of the kit at the column's
+---foot: 248 × 45 at x 4 from y 537 up, 49 apart, in the order they were added (a fifth is not placed,
+---and the log says so), on the column's title plate, bright under the mouse, the label in the game's
+---font, the `tip` beside it. They show while the hub takes input (not under the SYSTEM menu or a
+---dialog), and not under a page of the kit (`rq.uikit.page`, `rq.uikit.shop`) or the travel map.
+---`shown` and `enabled` are asked every 200 ms while the hub shows, and at once after `set`. Whether
+---the castle is open is read each time the hub is made, as the game reads it; a tab is made with
+---its screen. `on_click` runs from the game's update: draw a page of your own from `rq.on_frame`
+---(`rq.uikit.shop` is a shop), and start anything that waits (a question, a scene) from a job
+---(`rq.spawn`). Agents see the column and its tab as the control `<mod id>.<id>` with its `button`,
+---and a button of the kit as `button-<mod id>-<id>`.
+---
 ---Since: 2.16.0
 ---Changed: 2.17.0 The group `"skill-window"`.
 ---Changed: 2.20.0 The group `"status"`; `enabled` gets the character there.
 ---Changed: 2.32.0 The group `"map"`.
 ---Changed: 2.58.0 `"status"`'s left spot (`spot = "left"`, icons with no `on_click`), and `icon` as a function there.
 ---Changed: 2.59.0 `"status"`'s MODS list for more than two title entries: `list`, `text`, `on_state` and the handle's `state`; a third title entry no longer goes unplaced.
+---Changed: 2.81.0 The group `"town"`, with `picture`.
 ---
 ---```lua
 ---rq.gamebutton.add({ id = "settings", label = "My Mod settings", tip = "Opens My Mod's page",
@@ -10947,6 +10971,18 @@ function castle.rooms() end
 ---rq.gamebutton.add({ group = "map", id = "bag", label = "My Bag", icon = 11329,
 ---  tip = "What is in my bag.", enabled = function() return rq.dungeon.exploring() end,
 ---  on_click = function() open = true end })
+----- A tavern in the town: the castle's column before the story opens it, then a button at its foot.
+---local in_tavern = false
+---rq.gamebutton.add({ group = "town", id = "tavern", label = "Tavern", tip = "A drink and the news.",
+---  picture = rq.image.add("my-mod:tavern", "pictures/tavern.png"),
+---  on_click = function() in_tavern = true end })
+---rq.on_frame(function()
+---  if in_tavern then
+---    in_tavern = rq.uikit.page({ id = "tavern", title = "Tavern" }, function()
+---      rq.uikit.label("The usual?")
+---    end)
+---  end
+---end)
 ---```
 ---@class rq.gamebutton
 local gamebutton = {}
@@ -10958,13 +10994,14 @@ local gamebutton = {}
 ---`"map"` entry with no `icon` (a `"status"` entry with `list = true` may have a `text` instead), a
 ---`spot` other than `"title"` or `"left"` or outside `"status"`, a `list` or `text` outside
 ---`"status"`'s title spot or of the wrong type, an `on_state` outside `"status"` or not a function,
----or an id the mod already has.
+---a `picture` outside `"town"` or not a CG number, or an id the mod already has.
 ---
 ---Since: 2.16.0
 ---Changed: 2.20.0 The group `"status"`, with `icon` and `shown`.
 ---Changed: 2.32.0 The group `"map"`, with `icon` and `shown`.
 ---Changed: 2.58.0 `spot` in `"status"`, and `icon` as a function there.
 ---Changed: 2.59.0 `list`, `text` and `on_state` in `"status"`.
+---Changed: 2.81.0 The group `"town"`, with `shown` and `picture`.
 ---@param spec rq.GameButtonSpec The entry.
 ---@return rq.GameButtonHandle entry The entry, to change or remove it.
 function gamebutton.add(spec) end
@@ -10973,6 +11010,7 @@ function gamebutton.add(spec) end
 ---
 ---Since: 2.16.0
 ---Changed: 2.69.0 The `"system-menu"` group lists its entries again (from 2.59.0 it listed none and its `row` was false).
+---Changed: 2.81.0 The group `"town"`, with its `castle`.
 ---@return rq.GameButtonGroup[] groups One for each group.
 function gamebutton.groups() end
 
@@ -12257,13 +12295,16 @@ function rq.log(...) end
 ---the screen changed, the HUD included, and updates in between. On a still screen updates come
 ---about as often as the monitor shows frames; while the screen moves, once a frame, which with VSync
 ---off can be hundreds of times a second. Use `rq.time_ms` for anything that must last a real time.
----An error in `fn` is logged once for each new error text, not on every update.
+---An error in `fn` is logged once for each new error text, not on every update. Up to 256 callbacks
+---in all, every mod's and RQ MOD's own parts together; one more raises an error.
 ---
 ---Since: 0.2.0
 ---Changed: 0.3.0 Every mod keeps its own callback (before, the last mod replaced the others).
 ---Changed: 2.69.0 A still screen updates about as often as the monitor shows frames (it updated
 ---thousands of times a second), and a HUD drawn the same as on the last update asks for no new
 ---frame.
+---Changed: 2.81.0 Up to 256 callbacks; there were 32 for every mod and RQ MOD's own parts together,
+---so with many mods installed the next mod's call failed at its load.
 ---
 ---```lua
 ---rq.on_frame(function()
@@ -14318,6 +14359,77 @@ function uikit.balloon(text, opts) end
 ---@return rq.TravelMap map The map, to close it or ask whether it is open.
 ---@see rq.world.place
 function uikit.travel_map(spec) end
+
+---One thing a shop of `rq.uikit.shop` sells.
+---
+---Since: 2.81.0
+---@class rq.ShopEntry
+---@field item integer|string An item number the game has, or the id of an item a mod defined (`rq.item.define`).
+---@field price? integer Its price in gold, 0 or more. Default: the item's own price (`rq.item.info`).
+---@field count? integer How many are left, 0 or more: shown on its icon, one less after each purchase (the shop writes it into this table), greyed at 0. Default: no end.
+
+---What `rq.uikit.shop` takes.
+---
+---Since: 2.81.0
+---@class rq.ShopSpec
+---@field stock rq.ShopEntry[] What it sells, in this order.
+---@field id? string|integer The page's id, as `rq.uikit.page`'s, for its controls and its state. Default "shop".
+---@field title? string The page's title. Default "Shop".
+---@field keeper? integer A CG drawn on the page's left, standing on its foot: the shopkeeper. Shrunk to fit 580 × 467, never grown.
+---@field say? string What the keeper says, in Frostbuy's balloon at the page's top left (`rq.uikit.balloon`).
+---@field sell? boolean false: no SELL tab, the shop only sells. Default true.
+---@field on_buy? fun(entry: rq.ShopEntry, ii: integer) After a purchase: the entry and the new item's instance, in the vault.
+---@field on_sell? fun(ii: integer, price: integer) After a sale: the instance sold (gone now) and the gold it gave.
+
+---A shop of the mod's own: a page over the hub with the shop's items, to buy, and the vault's, to sell.
+---
+---The page is `rq.uikit.page`'s, with the title; on its right the BUY and SELL tabs (the town's tabs)
+---over three item rows at a time in the look of the game's shop (`rq.uikit.item_list`'s `"shop"`
+---style, the price in the GOLD box), with their scroll bar; on its left the keeper and the balloon.
+---BUY lists `stock`: a row greyed when the money is short or none is left, the count left on its
+---icon. A click on a row (or Enter on it) asks "Purchase NAME?" as Frostbuy asks; Yes puts the item
+---in the vault, takes the price and counts it as money spent, as Frostbuy does, with its sound and
+---the money bar's number blinking, and lowers the entry's `count`. The money is read again after the
+---question: when it is short then, the game's notice says so and nothing is bought. SELL lists the
+---vault's items that are not locked and that the game lets go (as `rq.item.sell` sells them), in the
+---vault's order, each at what a sale gives (100 gold for an item priced over 1000, else 10); a click
+---asks the game's question and sells it (`rq.item.sell`). The questions are the game's, from a job,
+---with the page drawn under them; the page takes nothing else while one shows.
+---
+---Call it on every update while the shop is open, as `rq.uikit.page`, from `rq.on_frame`; it returns
+---false on the update it closes (its close button, Esc or the right button). Agents see the page as
+---`page-<id>`, the tabs as `tab-shop-<id>-tab-1` and `-2`, the rows as `row-shop-<id>-buy-N` or
+---`-sell-N` and the close button as `button-close-<id>`.
+---
+---Raises an error for a spec or an entry that is not a table, a field it does not know, a stock that
+---is not a list, a `price` or `count` that is not a whole number of 0 or more, an `item` that is not a
+---number or a text, an id no mod defined, a number the game has no item for, or a `keeper`, `say`,
+---`title`, `sell`, `on_buy` or `on_sell` of the wrong type.
+---
+---Since: 2.81.0
+---
+---```lua
+---local KEEPER = rq.image.add("my-mod:barkeep", "pictures/barkeep.png")
+---local stock = {
+---  { item = "my-mod:ale", price = 30 },
+---  { item = 4, count = 3 },
+---}
+---local open = false
+---rq.gamebutton.add({ group = "town", id = "tavern", label = "Tavern",
+---  on_click = function() open = true end })
+---rq.on_frame(function()
+---  if open then
+---    open = rq.uikit.shop({ id = "tavern", title = "Tavern", stock = stock,
+---      keeper = KEEPER,
+---      say = "What'll it be?",
+---      on_buy = function(entry, ii) rq.log("bought", ii) end })
+---  end
+---end)
+---```
+---@param spec rq.ShopSpec The stock, the page's look and the callbacks.
+---@return boolean open false on the update it closes.
+---@see rq.gamebutton
+function uikit.shop(spec) end
 
 ---One row of `rq.uikit.options`.
 ---
