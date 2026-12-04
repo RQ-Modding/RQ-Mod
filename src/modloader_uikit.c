@@ -28,6 +28,8 @@ extern const char rq_uikit_map_lua[];
 extern const unsigned rq_uikit_map_lua_len;
 extern const char rq_uikit_town_lua[];
 extern const unsigned rq_uikit_town_lua_len;
+extern const char rq_town_lua[];
+extern const unsigned rq_town_lua_len;
 extern const char rq_dialog_lua[];
 extern const unsigned rq_dialog_lua_len;
 extern const char rq_title_lua[];
@@ -106,6 +108,9 @@ void rq_uikit_open(lua_State *L, int rq_index)
 	/* rq.uikit.shop and the town tab's buttons on the hub (2.81.0): after the travel map, so its
 	 * cover holds them back; their rq.on_frame runs before the mods'. */
 	run_part(L, rq_index, rq_uikit_town_lua, rq_uikit_town_lua_len, "=uikit_town");
+	/* rq.town (2.81.0): a hub of a mod's own, its tabs drawn by the kit; after the town's part, as it
+	 * checks a place's shop with it, and after the travel map, whose cover holds the tabs back. */
+	run_part(L, rq_index, rq_town_lua, rq_town_lua_len, "=town");
 	/* rq.ui.confirm, notice and ask (2.19.0): the game's dialogs, wrapped with the vault's port
 	 * of the game's WordWrapText (kit.wrap). kit.under_z sets the menu's z for the HUD's split
 	 * and kit.patch_local_int the menu's own (2.28.0: over Config). */

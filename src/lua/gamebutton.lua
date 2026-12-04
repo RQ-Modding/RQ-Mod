@@ -1363,6 +1363,8 @@ end
 --                             castle), made 600001 (the hub); on_click runs once the hub takes input
 --   rq.on_frame               shown and enabled asked every 200 ms while the hub shows, or at once
 --                             after a set; a change in the column's entry or its look makes it again
+-- While the hub shows a town of a mod's own (rq.town, town.lua: priv.town_own), the group places
+-- nothing: no column, no buttons of the kit, no tab on the other screens.
 local TW_ID, TW_KEY, TW_HUB = 600011, 112, 600001
 local TW_TOWN = { "g_sTown", "m_sButton" }
 local TW_W, TW_H = 256, 588
@@ -1405,6 +1407,11 @@ local function tw_path(base, ...)
   for i, v in ipairs(base) do p[i] = v end
   for _, v in ipairs({ ... }) do p[#p + 1] = v end
   return p
+end
+
+-- A town of a mod's own shows in the game's hub's place (rq.town).
+local function tw_own()
+  return priv.town_own ~= nil and priv.town_own() == true
 end
 
 -- call gives nil for a false answer, as for a failure: the castle is open only on a true one.
@@ -1546,7 +1553,7 @@ end
 local function tw_place()
   if not tw.made then return end
   local list = tw_shown()
-  local e = tw.shut and list[1] or nil
+  local e = tw.shut and not tw_own() and list[1] or nil
   local sig = e and (tw_name(e) .. "\0" .. e.label .. "\0" .. tostring(e.picture)) or nil
   if sig ~= tw.sig then
     if tw.column and tw.listed then tw_control(tw.column, false) end
@@ -1588,7 +1595,7 @@ end
 -- The kit's buttons at the column's foot (uikit_town.lua draws them): nil unless the hub takes
 -- input. Each { e, id, label, enabled, tip, x, y, w, h }, from the bottom up.
 function priv.town_buttons()
-  if not tw.made or rq.time_ms() - tw.input_at >= 300 then return nil end
+  if not tw.made or rq.time_ms() - tw.input_at >= 300 or tw_own() then return nil end
   local out = {}
   for _, e in ipairs(entries) do
     if e.group == "town" and not e.removed and e.shown_now and e ~= tw.column then
@@ -1611,7 +1618,7 @@ function priv.town_click(e) tw_click(e) end
 
 local function tw_tab(s)
   tw.tabs[s.name] = nil
-  if not tw_shut() then return end
+  if not tw_shut() or tw_own() then return end
   local e = tw_shown()[1]
   if not e then return end
   local path = s.path

@@ -125,6 +125,9 @@ local function check(spec)
   end
 end
 
+-- For rq.town's places (town.lua): a shop's spec checked when the town is defined.
+kit.shop_check = check
+
 -- The BUY rows, made again when an entry's item changes; whether each can be bought, every update.
 local function buy_rows(st, stock, gold)
   local rows = st.buy

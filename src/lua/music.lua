@@ -14,6 +14,8 @@
 -- the lowest integer makes it start the track again, as the game's own load does.
 -- rq.battle.start's music (2.36.0): basics.lua sets it for one fight through the loader's private
 -- table (priv.fight_music); it is applied at the fight's own music, after the on_play callbacks.
+-- A town of a mod's own (rq.town, 2.81.0): town.lua answers priv.town_music_of() with the music of
+-- the town the save shows, applied the same way at each town moment.
 local rq, c, priv = ...
 local call, hook, global, set_global = rq.ain.call, rq.ain.hook, rq.ain.global, rq.ain.set_global
 
@@ -185,6 +187,33 @@ Play.__index = function(ctx, k)
   return nil
 end
 
+-- A fight's or a town's music over the track the game asks for: a game track in its place, or a
+-- mod's file played for it this time.
+local town_missing = {}
+local function play_spec(ctx, s, what)
+  if s.track then
+    if not c.exists(s.track) then
+      if not town_missing[s.track] then
+        town_missing[s.track] = true
+        rq.log(string.format("%s: music: the game has no music %d; the game's plays", what, s.track))
+      end
+      return
+    end
+    if once and once.no == ctx.no then
+      once = nil
+      c.clear_once()
+    end
+    ctx.no = s.track
+  else
+    local ok, err = pcall(c.set, ctx.no, s.full, nil, nil, 100, s.mod, true, s.rel)
+    if ok then
+      once = { no = ctx.no, file = s.rel, mod = s.mod }
+    else
+      rq.log(what .. ": music: " .. tostring(err))
+    end
+  end
+end
+
 local function install()
   hooked = true
   hook("SYS_PlayBGM", {
@@ -210,21 +239,11 @@ local function install()
         end
       end
       if fight_music and (kind == "fight" or kind == "boss") then
-        local s = fight_music
-        if s.track then
-          if once and once.no == ctx.no then
-            once = nil
-            c.clear_once()
-          end
-          ctx.no = s.track
-        else
-          local ok, err = pcall(c.set, ctx.no, s.full, nil, nil, 100, s.mod, true, s.rel)
-          if ok then
-            once = { no = ctx.no, file = s.rel, mod = s.mod }
-          else
-            rq.log("rq.battle.start: music: " .. tostring(err))
-          end
-        end
+        play_spec(ctx, fight_music, "rq.battle.start")
+      end
+      if kind == "town" and priv.town_music_of then
+        local ok, s = pcall(priv.town_music_of)
+        if ok and s then play_spec(ctx, s, "rq.town") end
       end
       if once_file then
         local s = once_file
@@ -668,6 +687,21 @@ priv.fight_music_check = function(v)
   c.clear_once()
   if not ok then error((tostring(err):gsub("^[^\n:]+:%d+: ", "")), 0) end
   return { full = full, rel = v, mod = mod }
+end
+
+-- A town's music (rq.town, 2.81.0), checked while the mod that defines it is on the stack: a game
+-- track (checked when it plays, as the game has not opened its music while init.lua loads), or a
+-- file in its folder, checked now. Returns what play_spec takes, and places the hook.
+priv.town_music_check = function(v)
+  local spec
+  if math.type(v) == "integer" then
+    if v < 1 then error("a music number is 1 or more", 0) end
+    spec = { track = v }
+  else
+    spec = priv.fight_music_check(v)
+  end
+  if not hooked then install() end
+  return spec
 end
 
 -- Set before the fight, nil after it.

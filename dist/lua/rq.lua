@@ -9875,6 +9875,159 @@ function world.place(def) end
 ---@return rq.PlaceInfo[] places A copy of each.
 function world.places() end
 
+---A hub of a mod's own: a town with its picture, its music and its places, in the game's hub's place.
+---
+---`rq.town.define` makes a town and `rq.town.go` shows it. From then on the hub shows the town where
+---the game draws its four columns (Rance Castle, Frostbuy, Party, Quests): the town's picture over
+---the hub's top, 1024 by 588, and its places as tabs along the top, in the look of the tabs on the
+---game's Frostbuy, Party and Quests screens. The party's cards and the system bar (SYSTEM, VAULT,
+---TRIVIA, the money) stay the game's.
+---
+---A place goes to one of the game's screens (the Party screen, the quest list, Frostbuy, Rance
+---Castle, the Vault or Trivia), which come back to the town; opens a shop of the mod's own
+---(`rq.uikit.shop`) or a page of its own (`rq.uikit.page`) under the tabs; or runs a function. The
+---town's music plays wherever the game plays the town's (the `"town"` moment of
+---`rq.music.on_play`): on the hub, Frostbuy, the Party screen and the quest list. On those three
+---screens and Rance Castle's, the game's tabs to screens no place of the town can be picked for now
+---(shown and enabled) are taken away, their places left empty, so the player stays in the town's
+---places.
+---
+---The town shown is kept with the save, as `rq.savedata` keeps a mod's data: a save loads on the
+---town it was made in. A save whose town no mod defines now (its mod removed, its id renamed) shows
+---the game's hub, and keeps the id. While a town shows, `rq.gamebutton`'s group `"town"` places
+---nothing (no column, no button, no tab): the town's own places are the way.
+---
+---Since: 2.81.0
+---
+---```lua
+---rq.town.define({
+---  id = "mymod:harbour",
+---  background = rq.image.add("mymod:harbour", "pictures/harbour.png"),
+---  music = "music/harbour.ogg",
+---  places = {
+---    { id = "crew", label = "Crew", go = "party" },
+---    { id = "board", label = "Notices", go = "quests", place = "mymod:harbour" },
+---    { id = "market", label = "Market", shop = { id = "market", title = "Market", stock = {
+---      { item = "mymod:rope", price = 20 } } } },
+---    { id = "sail", label = "Set Sail", on_click = function() open_map() end },
+---  },
+---})
+---rq.game.on_new_game(function() rq.town.go("mymod:harbour") end)
+---```
+---@class rq.town
+local town = {}
+
+---One place of a town: a tab on the town's top.
+---
+---Give one of `go`, `shop`, `page` and `on_click`.
+---
+---Since: 2.81.0
+---@class rq.TownPlace
+---@field label string The tab's text, 1 to 40 characters, with no line break. It is fitted into the tab as the game fits its own: smaller, then closer.
+---@field id? string The place's id in its town, 1 to 32 letters, digits, `-` or `_`. Default: its place in the list ("1", "2", ...). Agents see its tab as `tab-<town id>-<id>`, made as the kit makes its ids (lower case, `-` for any other character, 28 characters at most).
+---@field tip? string The tab's tip, under the mouse.
+---@field go? "party"|"quests"|"frostbuy"|"castle"|"vault"|"trivia" One of the game's screens: the Party screen, the quest list, Frostbuy and Rance Castle are left for and come back to the town, the Vault and Trivia open over it as from the system bar. `"castle"` is greyed until Rance Castle opens, `"trivia"` until the game has some.
+---@field place? string With `go = "quests"`: the list shows only the quests at that place, a place's id (`rq.world.place`) or a quest's place text, as `rq.quests.show_list` shows it.
+---@field shop? rq.ShopSpec A shop of the mod's own, opened under the tabs as `rq.uikit.shop` draws it, its tab current while it shows. Its `count`s go down in this table as they do in `rq.uikit.shop`.
+---@field page? fun() A page of the mod's own, opened under the tabs: `rq.uikit.page`'s, titled with `title` or the label, and `page` drawing inside it at each update as a page's function does. Its tab is current while it shows; it closes by its close button, the right button or Esc.
+---@field title? string With `page`: the page's title, 1 to 40 characters. Default: the label.
+---@field on_click? fun(town: string, place: string) Runs when the tab is clicked, with the town's id and the place's id, in a job (`rq.spawn`), so it may wait, ask with `rq.ui.confirm`, open `rq.uikit.travel_map` or call `rq.town.go`.
+---@field shown? boolean|fun(): boolean Whether the tab shows. A function is asked every 200 ms while the town shows. Default true.
+---@field enabled? boolean|fun(): boolean Whether the tab can be picked; greyed otherwise. A function is asked every 200 ms while the town shows. Default true.
+
+---What `rq.town.define` takes.
+---
+---Since: 2.81.0
+---@class rq.TownDef
+---@field id string The town's id, such as "mymod:harbour", 1 to 64 bytes.
+---@field places rq.TownPlace[] Its places, 1 to 6, as tabs from the left in this order. Up to four tabs are as wide as the game's; five or six share the width. F1 to F4 pick the first four.
+---@field name? string Its name, 1 to 40 characters, for the mod's own use (a travel map, `rq.town.towns`). Default: its id.
+---@field background? integer A CG (a game's, or a mod's picture from `rq.image.add`) drawn over the hub's top, 1024 by 588: grown or shrunk to cover it, its middle kept. Default: the hub's own picture, darkened as the game's other screens lay it.
+---@field music? integer|string Its music: a game track (`rq.ids.music`), or a sound file in the mod's folder, played wherever the game plays the town's music. It plays over the game's track and over `rq.music.on_play`'s callbacks, which still see the game's track. A track the game has not is logged when it should play. Default: the game's.
+
+---A place of a town, from `rq.town.towns`.
+---
+---Since: 2.81.0
+---@class rq.TownPlaceInfo
+---@field id string The place's id in its town.
+---@field label string The tab's text.
+---@field kind "go"|"shop"|"page"|"click" What it does: one of the game's screens, a shop, a page, or a function.
+---@field go? string The game's screen, for a `"go"` place.
+
+---A town, from `rq.town.towns`.
+---
+---Since: 2.81.0
+---@class rq.TownInfo
+---@field id string The town's id.
+---@field mod string The mod that defined it.
+---@field name string Its name.
+---@field background? integer Its picture's CG.
+---@field music? integer|string Its music, as given.
+---@field places rq.TownPlaceInfo[] Its places, in order.
+
+---Makes a town of the mod's own, or changes one it made.
+---
+---The town shows once `rq.town.go` names it. Called again with the same id, the town changes: when
+---it shows, its tabs change at once, and the hub is made again for a new picture or music. It can be
+---called at the top level of `init.lua`. Towns last while the game runs; the town shown is kept with
+---the save.
+---
+---Raises an error for a field it does not know or of the wrong type, no places or more than six, a
+---place with none or more than one of `go`, `shop`, `page` and `on_click`, a `go` it does not know,
+---`place` without `go = "quests"`, `title` without `page`, two places with one id, a shop that
+---`rq.uikit.shop` would refuse, a music file that is missing or not a sound, or an id another mod's
+---town has (naming that mod).
+---
+---Since: 2.81.0
+---
+---```lua
+---rq.town.define({ id = "mymod:camp", name = "Camp", places = {
+---  { label = "Party", go = "party" },
+---  { label = "Quests", go = "quests" },
+---  { label = "Vault", go = "vault" },
+---  { label = "Fire", page = function() rq.uikit.label("The fire crackles.") end },
+---} })
+---```
+---@param def rq.TownDef The town.
+---@see rq.town.go
+function town.define(def) end
+
+---Shows a town in the hub's place from now on, or the game's hub again.
+---
+---The town is kept with the save. When the hub shows, it is made again at once, with the town's
+---picture and music (the game's fade with it); else the town shows the next time the hub does. Call
+---it from `rq.game.on_new_game` for a game of the mod's own that starts in its town, or from a
+---place's `on_click` (or `rq.uikit.travel_map`'s `on_pick`) to travel between towns.
+---
+---Raises an error for an id no mod defined, a value that is not a text or nil, or before a save is
+---loaded.
+---
+---Since: 2.81.0
+---
+---```lua
+----- Each town is also a place of the world map, under the same id.
+---rq.uikit.travel_map({ places = { "mymod:harbour", "mymod:camp" }, current = rq.town.current(),
+---  on_pick = function(place, map)
+---    map.close()
+---    rq.town.go(place.id)
+---  end })
+---```
+---@param id string|nil The town's id; nil for the game's hub.
+---@see rq.town.current
+function town.go(id) end
+
+---Returns the town the save shows.
+---
+---Since: 2.81.0
+---@return string|nil id The town's id; nil for the game's hub, before a save is loaded, or when the save's town is one no mod defines now.
+function town.current() end
+
+---Returns the towns the mods defined, in the order they were first defined.
+---
+---Since: 2.81.0
+---@return rq.TownInfo[] towns A copy of each.
+function town.towns() end
+
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
 ---The commands block until they end. Run them inside `rq.scene.play` (or `once`, `start`), from a
@@ -10933,7 +11086,8 @@ function castle.rooms() end
 ---its screen. `on_click` runs from the game's update: draw a page of your own from `rq.on_frame`
 ---(`rq.uikit.shop` is a shop), and start anything that waits (a question, a scene) from a job
 ---(`rq.spawn`). Agents see the column and its tab as the control `<mod id>.<id>` with its `button`,
----and a button of the kit as `button-<mod id>-<id>`.
+---and a button of the kit as `button-<mod id>-<id>`. While a town of a mod's own shows in the hub's
+---place (`rq.town`), the group places nothing.
 ---
 ---Since: 2.16.0
 ---Changed: 2.17.0 The group `"skill-window"`.
@@ -15575,7 +15729,7 @@ local music = {}
 ---| `"fight"` | An everyday fight starts | 51, 52, 55, 60 by the save's progress; 57 against Hannies |
 ---| `"boss"` | A boss fight starts (`ボス戦闘処理`) | 53; 54, 58, 59 or 99 for some bosses |
 ---| `"dungeon"` | A quest's map plays its track (`迷宮音楽_再生`) | 1 to 14 by the quest; 57 in quest 135 |
----| `"town"` | The town, the shop, the Party and Quests screens (`システム曲_再生`) | 105 before Rance Castle opens, then 101, or 106 with the Magnum set |
+---| `"town"` | The town, the shop, the Party and Quests screens (`システム曲_再生`) | 105 before Rance Castle opens, then 101, or 106 with the Magnum set; a town of a mod's own (`rq.town`) plays its `music` over it |
 ---| `"castle"` | Rance Castle | 89 |
 ---| `"opening"` | The opening (`ＯＰ曲_再生`) | 103, or 107 with the Magnum set |
 ---| `"result"` | The results screen after a quest | 102 |
@@ -15813,6 +15967,7 @@ rq.sprite = sprite
 rq.store = store
 rq.quests = quests
 rq.world = world
+rq.town = town
 rq.scene = scene
 rq.image = image
 rq.item = item
