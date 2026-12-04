@@ -272,6 +272,7 @@ int rq_lua_sound_add(struct lua_State *L);
 bool rq_sound_added(int no);
 struct channel *rq_sound_open(int no);
 void rq_sound_private(struct lua_State *L, int priv);
+void rq_texts_private(struct lua_State *L, int priv);
 int rq_lua_battle_states(struct lua_State *L);
 int rq_lua_battle_set_state(struct lua_State *L);
 int rq_lua_battle_buffs(struct lua_State *L);
@@ -491,6 +492,7 @@ int rq_lua_ui_shot(struct lua_State *L);
 int rq_lua_ui_shot_result(struct lua_State *L);
 int rq_lua_ui_window(struct lua_State *L);
 int rq_lua_ui_set_window_size(struct lua_State *L);
+int rq_lua_ui_set_window_name(struct lua_State *L);
 int rq_lua_hud_rect(struct lua_State *L);
 int rq_lua_hud_text(struct lua_State *L);
 int rq_lua_hud_cg(struct lua_State *L);
@@ -837,5 +839,10 @@ static inline void rq_ui_clear_sprite_text(int sp_no) { (void)sp_no; }
 #endif
 
 void sys_show_simple_message_box(unsigned flags, const char *title, const char *msg);
+
+/* RQ MOD (2.79.0, video.c): a mod's name for the window in the game's place; NULL or "" for the
+ * game's. gfx_window_name gives the name the window shows, the mod's or the game's, in UTF-8. */
+void gfx_set_window_name(const char *utf8);
+void gfx_window_name(char *buf, size_t n);
 
 #endif /* RQ_MODLOADER_H */

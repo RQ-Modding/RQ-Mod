@@ -2,6 +2,8 @@
 --   rq.game.own(spec)         one mod makes the game its own: its new game, the game's story shut
 --   rq.game.owner()           that mod's id, or nil
 --   rq.game.on_new_game(fn)   the moment a new game starts, for any mod
+--   rq.game.texts(find)       the game's texts holding a text, shown or not, and why
+--   rq.game.replace_text(from, to)   the game's shown texts changed (priv.texts_*, C)
 --
 -- The game's new game: the title's START with no autosave (タイトル_ロード) jumps to the prologue,
 -- which runs quest 25 (クエスト_実行(25)); its end makes the first autosave and the hub follows.
@@ -222,7 +224,7 @@ local function check_who(v, where)
 end
 
 local START_KEYS = { party = true, gold = true, items = true, quest = true, scene = true }
-local OWN_KEYS = { start = true, keep = true, castle = true }
+local OWN_KEYS = { name = true, start = true, keep = true, castle = true }
 
 function game.own(spec)
   local mod = mod_id()
@@ -295,7 +297,14 @@ function game.own(spec)
     end
   end
   if spec.castle ~= nil and type(spec.castle) ~= "boolean" then bad("castle must be true or false") end
-  own = { mod = mod, start = start, keep = keep, castle = spec.castle == true }
+  if spec.name ~= nil then
+    if type(spec.name) ~= "string" then bad("name must be a text") end
+    local ok, err = pcall(rq.ui.set_window_name, spec.name)
+    if not ok then bad((plain(err):gsub("^rq%.ui%.set_window_name: ", ""))) end
+  elseif own and own.name then
+    rq.ui.set_window_name(nil) -- the same mod's switch again, now without a name
+  end
+  own = { mod = mod, start = start, keep = keep, castle = spec.castle == true, name = spec.name }
   hook_start()
   hook_story()
   logf("%s makes the game its own", mod)
@@ -303,6 +312,31 @@ end
 
 function game.owner()
   return own and own.mod or nil
+end
+
+-- ---- the game's texts (2.79.0) ----
+
+local function check_text(v, what, name)
+  if type(v) ~= "string" then error(name .. ": " .. what .. " must be a text", 3) end
+end
+
+function game.texts(find)
+  check_text(find, "the text to find", "rq.game.texts")
+  if find == "" then error("rq.game.texts: the text to find is empty", 2) end
+  local ok, rows = pcall(priv.texts_find, find)
+  if not ok then error((plain(rows):gsub("^rq%.game: ", "rq.game.texts: ")), 2) end
+  return rows
+end
+
+function game.replace_text(from, to)
+  check_text(from, "the text to replace", "rq.game.replace_text")
+  check_text(to, "the new text", "rq.game.replace_text")
+  if from == "" then error("rq.game.replace_text: the text to replace is empty", 2) end
+  local ok, lines, texts, ms = pcall(priv.texts_replace, from, to)
+  if not ok then error((plain(lines):gsub("^rq%.game: ", "rq.game.replace_text: ")), 2) end
+  logf("%s: replace_text %q with %q: %d message lines, %d texts of the code (%d ms)",
+    mod_id() or "?", from, to, lines, texts, ms)
+  return lines + texts
 end
 
 function game.on_new_game(fn)

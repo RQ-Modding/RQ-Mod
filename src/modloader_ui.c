@@ -7515,10 +7515,45 @@ int rq_lua_ui_window(lua_State *L)
 		lua_pushinteger(L, info.sharp_3d_h);
 		lua_setfield(L, -2, "sharp_3d_h");
 	}
+	char name[256];
+	gfx_window_name(name, sizeof name);
+	lua_pushstring(L, name);
+	lua_setfield(L, -2, "name");
 	return 1;
 }
 
 /* The window's size in points (out of full screen). */
+/* The window's name in the game's place (2.79.0): a text of 1 to 128 characters with no control
+ * character; nil puts the game's back. RQ MOD's version stays after it. */
+int rq_lua_ui_set_window_name(lua_State *L)
+{
+	if (lua_isnoneornil(L, 1)) {
+		gfx_set_window_name(NULL);
+		return 0;
+	}
+	/* A number is no name, though Lua would turn it into one. */
+	if (lua_type(L, 1) != LUA_TSTRING)
+		return luaL_error(L, "rq.ui.set_window_name: the name must be a text or nil");
+	size_t len;
+	const char *s = lua_tolstring(L, 1, &len);
+	if (len == 0)
+		return luaL_error(L, "rq.ui.set_window_name: the name is empty");
+	if (len > 255)
+		return luaL_error(L, "rq.ui.set_window_name: the name is longer than 255 bytes");
+	size_t chars = 0;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (c < 0x20 || c == 0x7f)
+			return luaL_error(L, "rq.ui.set_window_name: the name holds a control character");
+		if ((c & 0xc0) != 0x80)
+			chars++;
+	}
+	if (chars > 128)
+		return luaL_error(L, "rq.ui.set_window_name: the name is longer than 128 characters");
+	gfx_set_window_name(s);
+	return 0;
+}
+
 int rq_lua_ui_set_window_size(lua_State *L)
 {
 	lua_Integer w = luaL_checkinteger(L, 1), h = luaL_checkinteger(L, 2);

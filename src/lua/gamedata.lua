@@ -1,5 +1,6 @@
 -- Game data for mods (loader 2.23.0):
 --   rq.world.current, on_transfer, on_transfer_after   the world and the game's world transfer
+--   rq.world.set (2.79.0)                              the world set, with the game's reset or not
 --   rq.shop.donations, set_donations                   the donations count and Frostbuy's goal
 --   rq.quests.on_take, can_take, refresh               taking a quest from the list
 --   rq.quests.set_state(no, 1)                         writes the state the game's rule refuses
@@ -95,10 +96,13 @@ local before_list, add_before = handlers()
 local after_list, add_after = handlers()
 local transfer_hooked = false
 
+local transfer_from = nil -- rq.world.set's world before, while its reset runs
+
 local function run_transfer(list, what)
   local w = world_now()
+  local from = transfer_from or w - 1
   for _, h in ipairs({ table.unpack(list) }) do
-    local ok, err = pcall(h.fn, { world = w, from = w - 1 })
+    local ok, err = pcall(h.fn, { world = w, from = from })
     if not ok then logf("rq.world.%s (%s): %s", what, h.mod, tostring(err)) end
   end
 end
@@ -126,6 +130,35 @@ function world.on_transfer_after(fn)
   check_fn(fn, "rq.world.on_transfer_after")
   hook_transfer()
   return add_after(fn)
+end
+
+-- rq.world.set (2.79.0): the world the game's code reads (◆ワールド). Without reset only the
+-- number, as the game's "Return to World 1/2"; with reset the game's own transfer after it
+-- (ワールド切り替え処理), as Alice's "Go to World 2/3" does, so on_transfer and on_transfer_after
+-- run with the world before as their ctx's from.
+function world.set(n, opts)
+  if not int(n) or n < 1 or n > 3 then error("rq.world.set: the world must be 1, 2 or 3", 2) end
+  if opts ~= nil and type(opts) ~= "table" then error("rq.world.set: opts must be a table", 2) end
+  local reset = false
+  for k, v in pairs(opts or {}) do
+    if k ~= "reset" then error("rq.world.set: unknown key " .. tostring(k), 2) end
+    if type(v) ~= "boolean" then error("rq.world.set: reset must be true or false", 2) end
+    reset = v
+  end
+  local from = world.current()
+  if not from then error("rq.world.set: no save is loaded", 2) end
+  if reset and rq.quests.current() ~= 0 then
+    error("rq.world.set: a quest is running; a reset waits for the hub", 2)
+  end
+  set("◆ワールド", n)
+  if reset then
+    transfer_from = from
+    local ok, err = pcall(call, "ワールド切り替え処理")
+    transfer_from = nil
+    if not ok then error("rq.world.set: the game's reset failed: " .. tostring(err), 2) end
+    if rq.quests.refresh then pcall(rq.quests.refresh) end
+  end
+  logf("rq.world.set (%s): world %d to %d%s", mod_id(), from, n, reset and ", with the game's reset" or "")
 end
 
 -- ---- rq.shop: donations ----

@@ -375,12 +375,20 @@ static int gl_initialize(void)
 	return 0;
 }
 
+/* RQ MOD (2.79.0): a mod's name for the window, shown in the game's place (rq.ui.set_window_name).
+ * The ini's GameName stays the game's: it also names the save folder. */
+static char window_name[256];
+
 static void set_window_title(void)
 {
 	char title[1024] = { [1023] = 0 };
-	char *game_name = sjis2utf(config.game_name, 0);
-	rq_window_title(title, sizeof title, game_name);
-	free(game_name);
+	if (window_name[0]) {
+		rq_window_title(title, sizeof title, window_name);
+	} else {
+		char *game_name = sjis2utf(config.game_name, 0);
+		rq_window_title(title, sizeof title, game_name);
+		free(game_name);
+	}
 
 	SDL_SetWindowTitle(sdl.window, title);
 }
@@ -1669,6 +1677,28 @@ bool gfx_set_window_size(int w, int h)
 	SDL_SetWindowSize(sdl.window, w, h);
 	gfx_update_screen_scale();
 	return true;
+}
+
+/* The window's name: a mod's (UTF-8, at most 255 bytes), or NULL or "" for the game's. */
+void gfx_set_window_name(const char *utf8)
+{
+	snprintf(window_name, sizeof window_name, "%s", utf8 ? utf8 : "");
+	if (sdl.window)
+		set_window_title();
+}
+
+/* The name the window shows, the mod's or the game's, in UTF-8. */
+void gfx_window_name(char *buf, size_t n)
+{
+	if (!buf || !n)
+		return;
+	if (window_name[0]) {
+		snprintf(buf, n, "%s", window_name);
+	} else {
+		char *game_name = config.game_name ? sjis2utf(config.game_name, 0) : NULL;
+		snprintf(buf, n, "%s", game_name ? game_name : "");
+		free(game_name);
+	}
 }
 
 // The viewport of the window's back buffer, as drawn, saved as a PNG (rows top first).

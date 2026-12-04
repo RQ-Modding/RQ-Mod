@@ -1511,6 +1511,7 @@ function ui.shot(path, opts) end
 ---
 ---Since: 2.67.0
 ---Changed: 2.72.0 The setting's three values; `hd`, `hd_shown`, `hd_w` and `hd_h`.
+---Changed: 2.79.0 `name`.
 ---
 ---```lua
 ---local w = rq.ui.window()
@@ -1541,6 +1542,7 @@ function ui.window() end
 ---@field hd_shown boolean The last frame showed the HD frame, the whole frame drawn at the window's size. Since 2.72.0.
 ---@field hd_w? integer The HD frame's width then, in pixels (`view.w`); nil when not shown. Since 2.72.0.
 ---@field hd_h? integer Its height (`view.h`). Since 2.72.0.
+---@field name string The name the window's title shows before RQ MOD's version: a mod's (`rq.ui.set_window_name`), or the game's. Since 2.79.0.
 
 ---Sets the window's inside size, in points, out of full screen.
 ---
@@ -1559,6 +1561,26 @@ function ui.window() end
 ---@return boolean ok false when there is no window yet.
 ---@see rq.ui.window
 function ui.set_window_size(w, h) end
+
+---Sets the window's name: its title shows it in the place of the game's, RQ MOD's version still
+---after it.
+---
+---For a game of a mod's own (`rq.game.own`'s `name` calls it). Only the title changes: the game's
+---own name stays where the game uses it, as in the folder of its saves. The last call wins; nil
+---puts the game's name back. It lasts while the game runs, so call it from `init.lua`.
+---
+---Raises an error for a value that is not a text or nil, an empty name, one longer than 128
+---characters (or 255 bytes), or one holding a control character such as a line break.
+---
+---Since: 2.79.0
+---
+---```lua
+---rq.ui.set_window_name("Edo Quest")
+---rq.log(rq.ui.window().name)  -- Edo Quest
+---```
+---@param name string|nil The name, or nil for the game's.
+---@see rq.ui.window
+function ui.set_window_name(name) end
 
 ---Returns how the last `rq.ui.shot` ended, once.
 ---
@@ -9430,7 +9452,7 @@ function world.current() end
 ---What `rq.world.on_transfer` and `on_transfer_after` callbacks get.
 ---@class rq.TransferContext
 ---@field world integer The world as the game holds it: the new one, in play.
----@field from integer The world before: `world` - 1 (the game goes from 1 to 2 and from 2 to 3).
+---@field from integer The world before: `world` - 1 (the game goes from 1 to 2 and from 2 to 3), or under `rq.world.set`'s reset the world it was called in.
 
 ---Registers a function that runs at a world transfer, before the game's reset.
 ---
@@ -9458,6 +9480,34 @@ function world.on_transfer(fn) end
 ---@return fun() remove Removes this callback.
 ---@see rq.world.on_transfer
 function world.on_transfer_after(fn) end
+
+---Options of `rq.world.set`.
+---
+---Since: 2.79.0
+---@class rq.WorldSetOpts
+---@field reset? boolean true runs the game's own world transfer after the world is set, as Alice's "Go to World 2/3" does: the reset described under `rq.world`, with `rq.world.on_transfer` and `on_transfer_after` around it. Default false: only the number, as the game's "Return to World 1/2".
+
+---Sets the world the game plays.
+---
+---The game's code reads the world in much of what it does: the shop, the monsters, the items, the
+---quests, the castle and the world's badge on the system bar. Without `reset` only the
+---world changes, as when the player goes back to an earlier world; with `reset` the game's own
+---transfer runs after it, as at the end of a world, any world to any world. A mod's chapters are
+---its own data (`rq.savedata`): this call is for the world the game's code reads.
+---
+---Raises an error for a world other than 1, 2 or 3, an unknown key or a `reset` that is not true
+---or false, before a save is loaded, or for `reset` while a quest runs.
+---
+---Since: 2.79.0
+---
+---```lua
+---rq.world.set(2, { reset = true })  -- as Alice's "Go to World 2"
+---rq.world.set(1)                    -- as "Return to World 1"
+---```
+---@param world integer 1, 2 or 3.
+---@param opts? rq.WorldSetOpts How. Default: only the number.
+---@see rq.world.current
+function world.set(world, opts) end
 
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
@@ -10843,6 +10893,7 @@ function game.set_mode(mode) end
 ---
 ---Since: 2.79.0
 ---@class rq.OwnGame
+---@field name? string The window's name in the game's place (`rq.ui.set_window_name`), set at the call. Default: the game's.
 ---@field start? rq.OwnGameStart The new game. Default: the game's party and gold, and the hub at once.
 ---@field keep? integer[] The game's quests (1 to 301) the game may still open, as its story does. Default: none.
 ---@field castle? boolean true opens Rance Castle from the new game on, with the rooms the game makes for a new game and the mods' `rq.castle.room`s; false (the default) leaves it shut, as the game's story opens it.
@@ -10866,8 +10917,8 @@ function game.set_mode(mode) end
 ---
 ---Raises an error for a call outside the top level of a mod's `init.lua`, a second mod's call
 ---(naming both), an unknown key, a `start` with both `quest` and `scene`, a party of none or more
----than five or with a character twice, a value of the wrong kind, or a `keep` number outside 1 to
----301. What the start names is looked up at the new game: a character, an item or a quest no mod
+---than five or with a character twice, a value of the wrong kind, a `keep` number outside 1 to
+---301, or a `name` `rq.ui.set_window_name` refuses. What the start names is looked up at the new game: a character, an item or a quest no mod
 ---defines, or a scene file RQ MOD refuses, is left out with a line in `rqmod.log`.
 ---
 ---Since: 2.79.0
@@ -10879,6 +10930,7 @@ function game.set_mode(mode) end
 ---  return rq.scene.play(rq.scene.file("scenes/arrival.json"))
 ---end })
 ---rq.game.own({
+---  name = "Edo Quest",
 ---  start = { party = { "edo:hana" }, gold = 500, quest = "edo:arrival" },
 ---})
 ---```
@@ -10891,6 +10943,68 @@ function game.own(spec) end
 ---Since: 2.79.0
 ---@return string|nil mod The mod's id, or nil when no mod did.
 function game.owner() end
+
+---One of the game's texts `rq.game.texts` found.
+---
+---Since: 2.79.0
+---@class rq.GameText
+---@field kind "line"|"text" `"line"`: a line of the game's scenes, always shown. `"text"`: a text of the game's code, which the code may show or use as a name.
+---@field text string The whole text, as the game holds it now (a `$` is a line break in many of the game's texts).
+---@field where string The game's function that holds it, such as `NET_GetInfoText` (for a line, the first function that shows it).
+---@field shown boolean Whether `rq.game.replace_text` changes it: a line always; a text of the code where RQ MOD sees the code show it and never use it as a name.
+---@field why? string For a text not shown, why: the code never shows it as far as RQ MOD follows it (a log line, a text only written into a file), or it is a name (a file, a picture, a key, a function's) and which call takes it.
+
+---Lists the game's texts that hold a text: the lines of its scenes and the texts of its code.
+---
+---What `rq.game.replace_text` would change, before changing it: each row says whether it is shown
+---and, when not, why. The first call of this or `replace_text` reads the game's code once (about
+---20 to 60 ms); later calls only search.
+---
+---Raises an error for a value that is not a text, an empty text, or a character the game's text
+---cannot hold (its characters are Shift JIS: English, Japanese and the usual signs).
+---
+---Since: 2.79.0
+---
+---```lua
+---for _, t in ipairs(rq.game.texts("Rance Quest")) do
+---  rq.log(t.kind, t.shown, t.where, t.text, t.why or "")
+---end
+---```
+---@param find string The text to find, in UTF-8; letters' case counts.
+---@return rq.GameText[] texts The lines first, then the code's texts, in the game's order.
+---@see rq.game.replace_text
+function game.texts(find) end
+
+---Replaces a text in what the game shows: every line of its scenes, and every text of its code that
+---the code shows, that holds `from`.
+---
+---For a game of a mod's own, the game's name in its lines ("Last time on Rance Quest Magnum:").
+---A text of the code is changed only where RQ MOD sees the code show it and never use it as a name:
+---a file's, a picture's, a save's or a key's name stays the game's, so the saves and the game's
+---files are found as before. Where the code compares a text with another, both change or neither.
+---A text the game builds from parts changes only where `from` lies whole in one of them; the
+---game's pictures (a CG with words on it) are not texts. `rq.game.texts` lists what would change.
+---
+---It changes the game's code while the game runs, never its files: what the game shows next takes
+---it, a text on the screen stays until the game draws it again, and it lasts until the game
+---closes, so call it from `init.lua`. Calls add up, each over the texts as the last left them. The
+---first call reads the game's code once (about 20 to 60 ms); each call then takes a few
+---milliseconds, logged with its counts.
+---
+---Raises an error for a value that is not a text, an empty `from`, or a character the game's text
+---cannot hold (its characters are Shift JIS).
+---
+---Since: 2.79.0
+---
+---```lua
+---rq.game.replace_text("Rance Quest Magnum", "Edo Quest")
+---rq.game.replace_text("Rance Quest", "Edo Quest")
+---```
+---@param from string The text to replace, in UTF-8; letters' case counts.
+---@param to string What to put in its place; may be empty.
+---@return integer count How many lines and texts changed.
+---@see rq.game.texts
+function game.replace_text(from, to) end
 
 ---What an `rq.game.on_new_game` callback gets.
 ---
