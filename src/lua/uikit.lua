@@ -44,6 +44,8 @@ local config = {
   knob_hot = { cg = 40036, src = { 0, 0, 24, 35 } },
   list_text = { size = 16 },
   list_current = { r = 255, g = 255, b = 160 },
+  -- The green-yellow the game covers a hovered button with (button_cover), for what is new (2.85.0).
+  accent = { r = 216, g = 255, b = 0 },
   scrollbar = { r = 189, g = 195, b = 195, a = 200 },
   sound = { hover = 1001, click = 1002, error = 1003 },
 }
@@ -857,7 +859,7 @@ local function item_text(it)
   return tostring(it)
 end
 
----A list that scrolls, on a dark block. items are texts or {text, disabled, tip, id}. opts: x, y,
+---A list that scrolls, on a dark block. items are texts or {text, disabled, tip, id, color (2.85.0)}. opts: x, y,
 ---w, h (needed), row_h (default 30), id (keeps the scroll), block = false to leave out the block,
 ---bar = false to draw no bar under the chosen and hovered rows (2.68.0: the text's style shows
 ---them, the theme's list_current and list_hover), inset (the text's left inset, default 10; 2.68.0).
@@ -919,6 +921,9 @@ function ui.list(items, index, o)
       local style = with(th.list_text, { h = rh, valign = "center" })
       if i == index and th.list_current then style = with(style, th.list_current) end
       if over and not disabled and th.list_hover then style = with(style, th.list_hover) end
+      -- A row's own color (2.85.0), as the RQ MOD page shows a newer release.
+      local ic = type(it) == "table" and it.color
+      if ic then style.r, style.g, style.b = ic.r or ic[1], ic.g or ic[2], ic.b or ic[3] end
       if disabled then style.r, style.g, style.b = 128, 128, 128 end
       hud.text(x + inner + (o.inset or 10), ry, item_text(it), style)
       if ry >= y and ry + rh <= y + h then

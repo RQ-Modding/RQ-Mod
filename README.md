@@ -17,7 +17,7 @@ RQ MOD is a fork of [xsystem4](https://github.com/nunuhara/xsystem4), the open-s
 ## Features
 
 - Lua 5.4 mods loaded at startup from the `mods` folder, with dependencies, load order and conflicts declared in `mod.json`.
-- A Mods tab in the game's Config screen, where each mod can add its own settings page.
+- A Mods tab in the game's Config screen, where each mod can add its own settings page. Its first page is RQ MOD's: its version, each mod in the `mods` folder with its version and why one did not load, and what RQ Manager last found newer, with a button that opens RQ Manager; the main menu says "Update available" while something is newer. The game itself never goes on the network.
 - Debug overlay on F3 (mods can add to it).
 - Logs and crash reports in the `logs` folder.
 - Discord Rich Presence (can be turned off in Config, "Other 2").

@@ -641,7 +641,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.84.0"
+#define RQ_VERSION "2.85.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -751,6 +751,9 @@ void rq_sandbox_mod_done(struct lua_State *L, int mod, int ok);
 void rq_sandbox_watch(struct lua_State *L, int mod);
 /* rq.mod.get, id and list, in the rq table at rq_idx. */
 void rq_sandbox_open(struct lua_State *L, int rq_idx);
+/* rq.mod.info and rq.mod.updates (2.85.0, modloader_updates.c) on rq.mod, after rq_sandbox_open,
+ * the private calls of Config's RQ MOD page and the title's mark, then src/lua/updates.lua. */
+void rq_updates_open(struct lua_State *L, int rq_idx);
 /* Gives the function at fidx mod's global table as its _ENV. */
 void rq_sandbox_set_env(struct lua_State *L, int fidx, int mod);
 /* The id of the mod whose code is nearest on the call stack, as rq.mod.id gives it; NULL

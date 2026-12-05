@@ -196,7 +196,8 @@ static int l_gamepad(lua_State *L)
 	return 1;
 }
 
-/* Runs config.lua with rq, the calls above and as_mod (modloader_roster.c); sets rq.config. */
+/* Runs config.lua with rq, the calls above, as_mod (modloader_roster.c) and the loader's private
+ * table (2.85.0: RQ MOD's own page, src/lua/updates.lua); sets rq.config. */
 void rq_config_open(lua_State *L, int rq_index)
 {
 	if (luaL_loadbuffer(L, rq_config_lua, rq_config_lua_len, "=config") != LUA_OK) {
@@ -212,7 +213,8 @@ void rq_config_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, l_sharp);
 	lua_pushcfunction(L, l_discord);
 	lua_pushcfunction(L, l_gamepad);
-	if (lua_pcall(L, 8, 1, 0) != LUA_OK) {
+	rq_private_push(L);
+	if (lua_pcall(L, 9, 1, 0) != LUA_OK) {
 		rq_log("config: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;

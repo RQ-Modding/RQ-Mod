@@ -12,7 +12,9 @@
 -- without mods: the window's magnification filter, the 3D at the window's size and Discord Rich
 -- Presence, and the gamepad (2.84.0), which filter, sharp, discord and gamepad (modloader_config.c)
 -- read and set.
-local rq, set_tab, set_mods, as_mod, filter, sharp, discord, gamepad = ...
+-- RQ MOD's own page (2.85.0, src/lua/updates.lua) is first in the list and always there, so the Mods
+-- tab is there with no mod page too: given through the loader's private table (config_engine_page).
+local rq, set_tab, set_mods, as_mod, filter, sharp, discord, gamepad, priv = ...
 local ui = rq.uikit
 local hook = rq.ain.hook
 
@@ -746,6 +748,7 @@ function config.page(t)
   if id == nil then error("rq.config.page: needs an id or a title", 2) end
   id = tostring(id)
   local p = by_id[id]
+  if p and p.engine then error("rq.config.page: the id \"" .. id .. "\" is RQ MOD's own page", 2) end
   if not p then
     p = { id = id }
     by_id[id] = p
@@ -755,6 +758,18 @@ function config.page(t)
   p.draw, p.on_open, p.on_close, p.err = t.draw, t.on_open, t.on_close, nil
   if not installed then install() end
   return id
+end
+
+-- RQ MOD's own pages (2.85.0): before every mod's, in the order given, so the first shows when the
+-- Mods tab opens.
+local engine_pages = 0
+function priv.config_engine_page(t)
+  local p = { id = t.id, title = t.title, draw = t.draw, on_open = t.on_open, on_close = t.on_close,
+    engine = true }
+  engine_pages = engine_pages + 1
+  table.insert(pages, engine_pages, p)
+  by_id[p.id] = p
+  if not installed then install() end
 end
 
 ---The Mods page is on screen.

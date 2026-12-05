@@ -13174,7 +13174,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.84.0"
+rq.version = "2.85.0"
 
 rq.units = units
 rq.items = items
@@ -13677,6 +13677,93 @@ function mod.id() end
 ---@see rq.mod.get
 function mod.list() end
 
+---What `rq.mod.info` gives about a mod found in the mods folder, and each entry of
+---`rq.Updates.mods`.
+---
+---Since: 2.85.0
+---@class rq.ModInfo
+---@field id string The `id` in its `mod.json`, or its folder's name when its `mod.json` could not be read.
+---@field name string Its `name`; its `id` when it has none.
+---@field version? string Its `version`.
+---@field author? string Its `author`.
+---@field description? string Its `description`.
+---@field loader? string The RQ MOD version its `mod.json` asks for (`loader`).
+---@field loaded boolean Its `init.lua` ran to its end. False while it loads, for a mod after yours during your `init.lua`, and for one that did not load.
+---@field why? string Why it did not load, in a line: `"it needs RQ MOD 9.0.0"`, `"it needs the mod ui-lib"`, `"it conflicts with other-mod"`, `"another folder has its id"`, `"its mod.json could not be read"`, `"it has no init.lua"`, or its error's first line without the game's folder. Nil while it loads or once it loaded.
+---@field latest? string Its newer version, when RQ Manager's list has one newer than `version`.
+---@field latest_loader? string The RQ MOD version that newer version needs, with `latest`.
+---@field published? string The day that newer version came out (`"2026-12-20"`), with `latest`.
+---@field notes? string The address of that newer version's notes, with `latest`.
+
+---What `rq.mod.updates` gives: what RQ Manager's list had that is newer for this game.
+---
+---Since: 2.85.0
+---@class rq.Updates
+---@field checked? string When RQ Manager last read its list, in UTC (`"2026-12-05T21:16:02Z"`).
+---@field catalog? string The day the list was made (`"2026-12-20"`).
+---@field from_cache boolean RQ Manager could not reach the site and wrote from the list it had saved.
+---@field rqmod? rq.UpdatesRqmod A newer RQ MOD; nil when the list has none newer than this one.
+---@field mods rq.ModInfo[] The mods in the mods folder that have a newer version, in the order they were found; empty when none.
+
+---A newer RQ MOD in `rq.Updates`.
+---
+---Since: 2.85.0
+---@class rq.UpdatesRqmod
+---@field version string This RQ MOD's version, as `rq.version`.
+---@field latest string The newer version.
+---@field stage? string Its stage, such as `"Public Beta"`.
+---@field published? string The day it came out (`"2026-12-20"`).
+---@field notes? string The address of its release notes.
+
+---Returns what is known of a mod found in the mods folder: its `mod.json`, whether it loaded and
+---why not, and its newer version when RQ Manager's list has one.
+---
+---Every folder of the mods folder is found, also one whose mod did not load (it needs a newer
+---RQ MOD or another mod, it conflicts, its `init.lua` raised an error), which `rq.mod.list` leaves
+---out. The newer version comes from the file RQ Manager writes each time it reads its list
+---(`rq-manager\updates.json` in the game folder): RQ MOD reads it at the start, and again when
+---Config's RQ MOD page opens or the title first shows if it changed. Only a version newer than the
+---installed one is given.
+---
+---Since: 2.85.0
+---
+---```lua
+---local m = rq.mod.info("binoculars")
+---if m and m.latest then
+---  rq.log(m.name .. " " .. m.latest .. " is out")
+---elseif m and not m.loaded and m.why then
+---  rq.log(m.name .. " did not load: " .. m.why)
+---end
+---```
+---@param id string The mod's `id` in its `mod.json`.
+---@return rq.ModInfo|nil info A new table; nil when no folder of the mods folder has that id.
+---@see rq.mod.updates
+function mod.info(id) end
+
+---Returns what RQ Manager last found newer for this game: a newer RQ MOD and the mods in the mods
+---folder that have a newer version.
+---
+---RQ Manager writes `rq-manager\updates.json` in the game folder each time it reads its list (when
+---it opens, and `rq-manager check`). RQ MOD reads it at the start, and again when Config's RQ MOD
+---page opens or the title first shows if it changed. A file RQ Manager did not write, or one of a
+---newer format, is noted once in `rqmod.log` and not taken. Config's Mods tab shows the same on its
+---RQ MOD page, and the title shows "Update available" while something is newer.
+---
+---Since: 2.85.0
+---
+---```lua
+---local up = rq.mod.updates()
+---if up and up.rqmod then
+---  rq.log("RQ MOD " .. up.rqmod.latest .. " is out")
+---end
+---for _, m in ipairs(up and up.mods or {}) do
+---  rq.log(m.name .. " " .. m.latest .. " is out")
+---end
+---```
+---@return rq.Updates|nil updates A new table; nil when there is no such file, or it is not taken.
+---@see rq.mod.info
+function mod.updates() end
+
 rq.mod = mod
 
 ---Battle states made by mods, such as a burn, a bleed, a regeneration, a freeze or a weaken, that
@@ -14155,6 +14242,7 @@ function sound.set_volume(handle, volume, fade_ms) end
 ---@field list_current rq.HudTextStyle|{r: integer, g: integer, b: integer} The chosen list row's text: its color, or since 2.68.0 any of its style's fields (an outline, a size) over `list_text`.
 ---@field list_hover? rq.HudTextStyle The text of the list row under the mouse, over `list_text` and `list_current`, as the 3D tab's rows turn red. Not on a disabled row. Since 2.68.0.
 ---@field scrollbar {r: integer, g: integer, b: integer, a: integer} A list's scroll bar.
+---@field accent? {r: integer, g: integer, b: integer} The color that marks what is new, as the yellow-green of a hovered button's cover: Config's theme has it, for RQ MOD's page and the title's "Update available". Since 2.85.0.
 ---@field sound {hover?: integer, click?: integer, error?: integer} Sound numbers; nil plays none.
 ---@field button_style? string The button style `rq.uikit.button` draws without `opts.style`. The hub theme's is "large". Since 2.6.0.
 ---@field tabs_style? string The tabs style `rq.uikit.tabs` draws without `opts.style`. Since 2.6.0.
@@ -14579,6 +14667,7 @@ function uikit.panel(opts, fn) end
 ---Changed: 2.5.0 Stays inside a clip of your own; before, its clip replaced yours.
 ---Changed: 2.6.0 The game's scroll bar with a theme that has `scroll`.
 ---Changed: 2.68.0 Added a row's `id`, `opts.bar` and `opts.inset`, the theme's `list_hover`, and `list_current` as a whole style.
+---Changed: 2.85.0 Added a row's `color`.
 ---
 ---Agents see each row in `rq.ui.get` as `row-<list id>-<row>`, the row named by its `id` when it has
 ---one (2.68.0), else by its text. A list drawn as the game's 3D tab draws its own (no bar, the chosen
@@ -14593,7 +14682,7 @@ function uikit.panel(opts, fn) end
 ---local i, changed = rq.uikit.list({ { text = "Fast", id = "fast" }, { text = "Slow", id = "slow" } }, pick,
 ---  { id = "speed", x = 580, y = 111, w = 298, h = 156, row_h = 20, block = false, bar = false, inset = 2 })
 ---```
----@param items (string|{text: string, disabled?: boolean, tip?: string|rq.UiTip, id?: string|integer})[] The rows; `tip` since 2.13.0; `id` (2.68.0) names the row for agents instead of its text.
+---@param items (string|{text: string, disabled?: boolean, tip?: string|rq.UiTip, id?: string|integer, color?: {r: integer, g: integer, b: integer}|integer[]})[] The rows; `tip` since 2.13.0; `id` (2.68.0) names the row for agents instead of its text; `color` (2.85.0) the row's own text color, `{ r, g, b }` or `{ 255, 140, 120 }`, over the chosen and the hovered rows' (a disabled row stays grey).
 ---@param index? integer The chosen row; nil for none.
 ---@param opts rq.UiPlace|{row_h?: integer, block?: boolean, bar?: boolean, inset?: integer} `w` and `h` are needed. `row_h` (default 30), `block = false` leaves out the dark block, `bar = false` (2.68.0) draws no bar under the chosen and the hovered rows (the theme's `list_current` and `list_hover` show them), `inset` (2.68.0) the text's left inset inside a row in pixels (default 10).
 ---@return integer|nil index The chosen row.
@@ -15910,8 +15999,13 @@ function uikit.item_picker(opts) end
 ---For a page of settings, `rq.config.settings` builds it from a list of rows and keeps the values;
 ---`page` with a `draw` of its own is for a page that is more than settings.
 ---
+---RQ MOD's own page, `"rqmod"`, is the list's first, so the tab is there with no mod's page too: RQ
+---MOD's version, each mod in the mods folder with its version and why one did not load, and what
+---RQ Manager found newer (`rq.mod.updates`), with a button that opens RQ Manager.
+---
 ---Since: 1.8.0
 ---Changed: 2.35.0 Added `settings`.
+---Changed: 2.85.0 RQ MOD's own page first in the list; the tab is always there.
 ---
 ---```lua
 ---if rq.config then
@@ -15934,6 +16028,8 @@ local config = {}
 
 ---Adds a page, or replaces the one with the same id.
 ---
+---Raises an error for the id `"rqmod"`, RQ MOD's own page (2.85.0).
+---
 ---Since: 1.8.0
 ---@param page rq.ConfigPage The page.
 ---@return string id The page's id.
@@ -15949,7 +16045,7 @@ function config.is_open() end
 ---
 ---Since: 1.8.0
 ---@return string|nil current The id of the page shown, or nil.
----@return string[] ids Every page's id, in the list's order.
+---@return string[] ids Every page's id, in the list's order: `"rqmod"`, RQ MOD's own page, first (2.85.0).
 function config.pages() end
 
 ---Shows a page, now or the next time the Mods tab opens.

@@ -36,6 +36,16 @@ extern int g_rq_skip_sdl;
 void rq_log(const char *fmt, ...);
 void rq_log_tag(const char *tag, const char *fmt, ...);
 
+/* The mods the loader found and RQ Manager's file of what is newer (2.85.0, modloader_updates.c).
+ * rq_found_manifest notes a mods folder's mod.json (NULL when it is not read) under its id and gives
+ * its index; rq_found_skip says why it is not loaded, rq_found_done how its init.lua ran.
+ * rq_updates_start reads rq-manager\updates.json at the loader's start. */
+struct cJSON;
+int rq_found_manifest(const char *id, const struct cJSON *manifest);
+void rq_found_skip(int i, const char *why);
+void rq_found_done(int i, int ok, const char *why);
+void rq_updates_start(void);
+
 /* A mod's templates by number and by text id (2.71.0, modloader_numbers.c), for the characters'
  * and the items' tables: numbers 1000 to 9999, at most 1024 templates, so the id table is at most
  * half full. Entries hold the template's index + 1; templates are replaced in place, never removed. */

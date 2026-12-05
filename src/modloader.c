@@ -1942,6 +1942,7 @@ static void open_rq(lua_State *L)
 	rq_config_open(L, lua_gettop(L));
 	rq_music_open_lua(L, lua_gettop(L)); /* after rq.uikit and rq.config (2.27.0: the page) */
 	rq_sandbox_open(L, lua_gettop(L));
+	rq_updates_open(L, lua_gettop(L)); /* 2.85.0: rq.mod.info and updates; after rq.mod and rq.config */
 	rq_ids_open(L, lua_gettop(L));
 	guard_game_calls(L);
 	rq_deprecated_lua_open(L, lua_gettop(L)); /* 2.70.0: after guard_game_calls, which wraps C functions only */
@@ -2101,7 +2102,38 @@ int rq_mods_json(char **json_out)
 	return 1;
 }
 
-static int load_one_lua(lua_State *L, const char *path, const char *name, const char *note_path, int env)
+/* An error's first words without the mod's folder (dir), for the RQ MOD page's line (2.85.0). */
+static const char *mod_error(const char *msg, const char *dir)
+{
+	size_t n = dir ? strlen(dir) : 0;
+	if (!msg)
+		return "an error in init.lua";
+	if (n && !strncmp(msg, dir, n) && (msg[n] == '\\' || msg[n] == '/'))
+		return msg + n + 1;
+	/* Lua cuts a long file name at its start ("...ce Quest Magnum - Mods\mods\x\init.lua:1: ..."):
+	 * what follows the mod's folder's own name, else the file's name alone. */
+	if (n && !strncmp(msg, "...", 3)) {
+		const char *base = dir + n, *at, *lua;
+		size_t bn;
+		while (base > dir && base[-1] != '\\' && base[-1] != '/')
+			base--;
+		bn = strlen(base);
+		for (at = strstr(msg, base); bn && at; at = strstr(at + 1, base)) {
+			if (at > msg && (at[-1] == '\\' || at[-1] == '/') && (at[bn] == '\\' || at[bn] == '/'))
+				return at + bn + 1;
+		}
+		lua = strstr(msg, ".lua:");
+		if (lua) {
+			for (at = lua; at > msg && at[-1] != '\\' && at[-1] != '/'; at--)
+				;
+			if (at > msg)
+				return at;
+		}
+	}
+	return msg;
+}
+
+static int load_one_lua(lua_State *L, const char *path, const char *name, const char *note_path, int env, int found)
 {
 	int err;
 	if (name && name[0])
@@ -2109,6 +2141,7 @@ static int load_one_lua(lua_State *L, const char *path, const char *name, const 
 	err = luaL_loadfile(L, path);
 	if (err != LUA_OK) {
 		rq_log("load error %s: %s", path, lua_tostring(L, -1));
+		rq_found_done(found, 0, mod_error(lua_tostring(L, -1), note_path));
 		lua_pop(L, 1);
 		rq_sandbox_mod_done(L, env, 0);
 		return 0;
@@ -2117,11 +2150,13 @@ static int load_one_lua(lua_State *L, const char *path, const char *name, const 
 	/* What init.lua returns is what the mod shares (require of its id, rq.mod.get). */
 	if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
 		rq_log("run error %s: %s", path, lua_tostring(L, -1));
+		rq_found_done(found, 0, mod_error(lua_tostring(L, -1), note_path));
 		lua_pop(L, 1);
 		rq_sandbox_mod_done(L, env, 0);
 		return 0;
 	}
 	rq_sandbox_mod_done(L, env, 1);
+	rq_found_done(found, 1, NULL);
 	rq_log("Loaded mod file %s", path);
 	if (name && note_path)
 		note_loaded_mod(name, note_path);
@@ -2131,6 +2166,7 @@ static int load_one_lua(lua_State *L, const char *path, const char *name, const 
 #ifdef _WIN32
 struct rq_mod_disk {
 	struct rq_mod_node node;
+	int found; /* its index among the mods found (2.85.0), or -1 */
 	char dir[RQ_PATH_MAX];
 	char init[RQ_PATH_MAX];
 };
@@ -2195,6 +2231,7 @@ static int read_manifest(const char *path, const char *folder, struct rq_mod_dis
 	v = cJSON_GetObjectItemCaseSensitive(root, "id");
 	if (cJSON_IsString(v) && v->valuestring && v->valuestring[0])
 		snprintf(d->node.id, sizeof d->node.id, "%s", v->valuestring);
+	d->found = rq_found_manifest(d->node.id, root);
 	v = cJSON_GetObjectItemCaseSensitive(root, "priority");
 	if (cJSON_IsNumber(v))
 		d->node.priority = (int)v->valuedouble;
@@ -2244,6 +2281,33 @@ static void log_skips(struct rq_mod_disk *mods, int n)
 		rq_log("skip cycle: %s", cycle);
 }
 
+/* Why each skipped mod is not loaded, for rq.mod.info and the RQ MOD page (2.85.0), as the log says. */
+static void note_skips(struct rq_mod_disk *mods, int n)
+{
+	char why[200];
+	int i;
+	for (i = 0; i < n; i++) {
+		struct rq_mod_node *m = &mods[i].node;
+		if (m->skip == RQ_SKIP_NONE)
+			continue;
+		if (m->skip == RQ_SKIP_VERSION)
+			snprintf(why, sizeof why, "it needs RQ MOD %s", m->why_id);
+		else if (m->skip == RQ_SKIP_LOADER)
+			snprintf(why, sizeof why, "its loader '%s' is not a version", m->why_id);
+		else if (m->skip == RQ_SKIP_CONFLICT)
+			snprintf(why, sizeof why, "it conflicts with %s", m->why_id);
+		else if (m->skip == RQ_SKIP_DEP)
+			snprintf(why, sizeof why, "it needs the mod %s", m->why_id);
+		else if (m->skip == RQ_SKIP_DUP)
+			snprintf(why, sizeof why, "another folder has its id");
+		else if (m->skip == RQ_SKIP_CYCLE)
+			snprintf(why, sizeof why, "its dependencies go round in a circle");
+		else
+			snprintf(why, sizeof why, "skipped");
+		rq_found_skip(mods[i].found, why);
+	}
+}
+
 static int load_mods(lua_State *L)
 {
 	WIN32_FIND_DATAW fd;
@@ -2286,14 +2350,17 @@ static int load_mods(lua_State *L)
 		rc = read_manifest(json, folder, &mods[n]);
 		if (rc == 0) {
 			rq_log("skip %s: bad mod.json", folder);
+			rq_found_skip(rq_found_manifest(folder, NULL), "its mod.json could not be read");
 			continue;
 		}
 		if (rc < 0) {
 			rq_log("skip %s: too many dependencies", mods[n].node.id[0] ? mods[n].node.id : folder);
+			rq_found_skip(mods[n].found, "a list in its mod.json names more than 16 mods");
 			continue;
 		}
 		if (rq_file_attrs(init) == INVALID_FILE_ATTRIBUTES) {
 			rq_log("skip %s: no init.lua", mods[n].node.id);
+			rq_found_skip(mods[n].found, "it has no init.lua");
 			continue;
 		}
 		snprintf(mods[n].dir, sizeof mods[n].dir, "%s\\%s", g_rq_mods_dir, folder);
@@ -2310,6 +2377,7 @@ static int load_mods(lua_State *L)
 		snprintf(mods[i].node.why_id, sizeof mods[i].node.why_id, "%s", nodes[i].why_id);
 	}
 	log_skips(mods, n);
+	note_skips(mods, n);
 	/* Every mod first, so require and rq.mod know the ids of mods that load later. */
 	for (i = 0; i < norder; i++) {
 		struct rq_mod_disk *m = &mods[order[i]];
@@ -2320,7 +2388,7 @@ static int load_mods(lua_State *L)
 	for (i = 0; i < norder; i++) {
 		struct rq_mod_disk *m = &mods[order[i]];
 		rq_log("Loading %s priority %d", m->node.id, m->node.priority);
-		if (load_one_lua(L, m->init, m->node.id, m->dir, envs[i]))
+		if (load_one_lua(L, m->init, m->node.id, m->dir, envs[i], m->found))
 			loaded++;
 		rq_sandbox_watch(L, envs[i]);
 	}
@@ -2738,6 +2806,7 @@ void rq_mods_init(struct ain *ain)
 	api_dump_build(g_L);
 	n = load_mods(g_L);
 	rq_log("Loaded %d Lua mod(s). Ready.", n);
+	rq_updates_start(); /* 2.85.0: after the mods, which it compares with RQ Manager's file */
 	/* Vanilla buffs must all show with or without a mod asking for it. */
 	if (rq_battle_marks_install(ain) && !g_installed[AI_MARKS]) {
 		g_installed[AI_MARKS] = 1;

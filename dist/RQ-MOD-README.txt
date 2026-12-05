@@ -30,7 +30,12 @@ By hand: put each mod's folder in mods, with its mod.json and init.lua right
 inside it (mods\camera-zoom\mod.json, not mods\camera-zoom\camera-zoom\mod.json).
 Delete the folder to remove the mod. Restart the game after you add or remove
 one. logs\rqmod.log has a "Loading <id>" line for each mod that loaded, and says
-why for any other.
+why for any other; so does the RQ MOD page in the game's Config, Mods tab.
+
+Updates: the game never goes on the network. Each time RQ Manager looks, the
+main menu says "Update available" while a newer RQ MOD or a newer version of
+one of your mods is out, and the RQ MOD page in Config, Mods tab, lists them,
+with a button that opens RQ Manager.
 
 The mods we checked are on the Mods page, each with its download:
 https://rq-modding.github.io/rq-modding-docs/mods
