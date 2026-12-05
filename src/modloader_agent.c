@@ -22,6 +22,7 @@ void mouse_release_agent(void);
 void key_set_state(int code, int down);
 int agent_input_active(void);
 void mouse_set_wheel(int dir);
+bool input_text_open(void);
 
 static int pulse_ms = 80;
 
@@ -537,8 +538,9 @@ static int rq_agent_do(const char *line_in, char *err, int errsz, char **extra)
 	if (!_stricmp(cmd, "type")) {
 		a = skip_ws(p);
 		/* While the HUD's text input is on (2.29.0) the text goes to it, any character the
-		 * game's font draws; otherwise the keys of letters, digits and space are pulsed. */
-		if (rq_hud_text_on()) {
+		 * game's font draws, and while the game's own text input is open (2.84.0), to that;
+		 * otherwise the keys of letters, digits and space are pulsed. */
+		if (rq_hud_text_on() || input_text_open()) {
 			rq_hud_text_queue(a);
 			return 1;
 		}

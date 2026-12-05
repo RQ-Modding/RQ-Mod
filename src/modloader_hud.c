@@ -847,8 +847,19 @@ static void text_tick(void)
 	char typed[sizeof g_typed];
 	uint32_t now;
 	int i;
-	if (!g_text_on)
+	if (!g_text_on) {
+		/* rqmod-ctl type into the game's own text input (a name in the character creator). */
+		if (g_typed_n && input_text_open()) {
+			SDL_AtomicLock(&g_typed_lock);
+			memcpy(typed, g_typed, g_typed_n);
+			typed[g_typed_n] = 0;
+			g_typed_n = 0;
+			SDL_AtomicUnlock(&g_typed_lock);
+			if (typed[0])
+				input_text_give(typed);
+		}
 		return;
+	}
 	SDL_AtomicLock(&g_typed_lock);
 	memcpy(typed, g_typed, g_typed_n);
 	typed[g_typed_n] = 0;
@@ -948,6 +959,19 @@ int rq_lua_input_type(lua_State *L)
 {
 	const char *s = luaL_checkstring(L, 1);
 	if (!g_text_on) {
+		/* The game's own text input, open with none of RQ MOD's: the text as a keyboard's text
+		 * event gives it, its characters counted. */
+		if (input_text_open()) {
+			int n = 0;
+			const char *p;
+			for (p = s; *p; p++) {
+				if (((unsigned char)*p & 0xC0) != 0x80)
+					n++;
+			}
+			input_text_give(s);
+			lua_pushinteger(L, n);
+			return 1;
+		}
 		lua_pushboolean(L, 0);
 		return 1;
 	}
@@ -2034,6 +2058,7 @@ int rq_hud_tick(void)
 	rq_battle_marks_tick();
 	rq_speed_tick();
 	rq_sound_tick();
+	rq_pad_tick(L);
 	if (!L || g_on_frame_n == 0) {
 		g_watch_round = SDL_GetTicks();
 		return hud_changed();

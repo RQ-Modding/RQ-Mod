@@ -250,6 +250,7 @@ int rq_ui_cmd_flashdump(const char *args, char **json_out, char *err, int errsz)
 int rq_scene_cmd(const char *cmd, const char *args, char **out, char *err, int errsz);
 /* rq.pad (2.84.0): pushes its table; rqmod-ctl pad's words (modloader_pad.c). */
 void rq_pad_lua(struct lua_State *L);
+void rq_pad_tick(struct lua_State *L);
 int rq_pad_cmd(char *args, int paused, char **out, char *err, int errsz);
 int rq_lua_battle_set_face(struct lua_State *L);
 int rq_lua_battle_get_face(struct lua_State *L);

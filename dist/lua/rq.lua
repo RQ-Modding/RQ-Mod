@@ -1319,6 +1319,10 @@ function input.wheel(dir) end
 ---types a name: `rqmod-ctl type` does the same while a text input is on. The editing keys (Backspace,
 ---Delete, the arrows, Home, End, Ctrl+V) work from `set_key`.
 ---
+---While no text input of RQ MOD's is on and the game's own is open (a name in the character
+---creator, since 2.84.0), the text goes to the game's, as a keyboard's typed text goes there, and
+---the count is of its characters.
+---
 ---Raises an error for a text that is neither a string nor a number.
 ---
 ---Since: 2.29.0
@@ -1363,8 +1367,13 @@ function input.scroll(eat) end
 ---game's screens (A Enter, B Space, X Z, Y Ctrl, LB Page Up, RB Page Down, Back Home, Start Esc,
 ---the D-pad and the left stick the arrows, the triggers the mouse wheel), and answers the game's own
 ---pad codes in its backlog, back scene and unread skip. So a mod's widgets that take the keys
----(`rq.uikit.keys`) take the pad too, and `rq.input.key` sees the keys it holds. Config's Other 2
----turns the gamepad on and off (on by default); while it is off nothing here reads a button.
+---(`rq.uikit.keys`) take the pad too, and `rq.input.key` sees the keys it holds. On a quest's map the
+---left stick walks the party the way it points, not only in the arrows' eight ways. In a fight whose
+---selection shows the mouse's way ("Display all actions" off, which reads no arrow), the pad's first
+---arrow turns it the keys' way, as Q does, and the game keeps that choice. The right stick
+---moves the mouse; while it moved the mouse last, A is the left button and B the right one, until
+---the next arrow (`rq.PadInfo.cursor`). Config's Other 2 turns the gamepad on and off (on by
+---default); while it is off nothing here reads a button.
 ---
 ---SDL's names are used for every pad: on a PlayStation pad A is Cross and B is Circle, on a Nintendo
 ---pad A and B are the buttons so labelled. The first pad connected is the player's.
@@ -1386,6 +1395,7 @@ local pad = {}
 ---@field kind? "xbox"|"playstation"|"switch"|"other" The pad's kind while connected, for a mod that shows button names.
 ---@field last? "pad"|"keys"|"mouse" What the player used last; nil until one is used.
 ---@field agent boolean The agent's pad stands in for the real one (`rq.pad.set` or `rqmod-ctl pad`).
+---@field cursor boolean The right stick moved the mouse last: A presses the left button and B the right one, until an arrow (the D-pad or the left stick) gives them back to Enter and Space.
 
 ---Returns the gamepad's state: the setting, the pad connected and what the player used last.
 ---

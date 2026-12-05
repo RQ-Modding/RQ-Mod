@@ -465,6 +465,13 @@ if get_option('modloader')
         input: 'lua/camera.lua',
         output: 'rq_camera_lua.c',
         command: [py, meson.current_source_dir() / 'gen_lua_embed.py', '@INPUT@', '@OUTPUT@', 'rq_camera_lua'])
+    # The gamepad in the game's code: the left stick walking a quest's map in its own direction,
+    # a fight's selection turned the keys' way by an arrow (2.84.0).
+    rq_padmap_lua = custom_target(
+        'rq_padmap_lua_c',
+        input: 'lua/pad.lua',
+        output: 'rq_padmap_lua.c',
+        command: [py, meson.current_source_dir() / 'gen_lua_embed.py', '@INPUT@', '@OUTPUT@', 'rq_padmap_lua'])
     rq_combat_more_lua = custom_target(
         'rq_combat_more_lua_c',
         input: 'lua/combat_more.lua',
@@ -529,7 +536,7 @@ if get_option('modloader')
                  'modloader_chara.c', 'modloader_shop.c',
                  'modloader_debug.c', 'modloader_discord.c',
                  'modloader_saves.c', 'modloader_roster.c', 'modloader_crash.c', 'modloader_events.c', 'modloader_scene.c', 'modloader_anim.c', 'modloader_image.c', 'modloader_texture.c', 'modloader_model.c', 'modloader_effect.c', 'modloader_item.c',
-                 'modloader_uikit.c', 'modloader_config.c', 'modloader_pad.c', 'modloader_sprite.c', 'modloader_unwind.c', 'modloader_ids.c', 'modloader_numbers.c', rq_stamp, rq_uikit, rq_uikit_hub, rq_uikit_vault, rq_uikit_windows, rq_uikit_map, rq_uikit_town, rq_town, rq_dialog, rq_title, rq_discord_png, rq_config, rq_sprite, rq_scene, rq_scene_file, rq_playroom, rq_beeps, rq_scene_check, rq_ids, rq_battle_lua, rq_status_lua, rq_music_lua, rq_item_lua, rq_castle_lua, rq_statuspage_lua, rq_gamebutton_lua, rq_skilllist_lua, rq_gamedata_lua, rq_dungeon_lua, rq_basics_lua, rq_backgrounds_lua, rq_timers_lua, rq_effects_lua, rq_monster_lua, rq_combat_lua, rq_choices_lua, rq_quests_lua, rq_owngame_lua, rq_credits_lua, rq_skills_lua, rq_cast_lua, rq_places_lua, rq_cgmode_lua, rq_trivia_lua, rq_camera_lua, rq_combat_more_lua, rq_knownskills_lua, rq_savedata_lua, rq_deprecated_lua]
+                 'modloader_uikit.c', 'modloader_config.c', 'modloader_pad.c', 'modloader_sprite.c', 'modloader_unwind.c', 'modloader_ids.c', 'modloader_numbers.c', rq_stamp, rq_uikit, rq_uikit_hub, rq_uikit_vault, rq_uikit_windows, rq_uikit_map, rq_uikit_town, rq_town, rq_dialog, rq_title, rq_discord_png, rq_config, rq_sprite, rq_scene, rq_scene_file, rq_playroom, rq_beeps, rq_scene_check, rq_ids, rq_battle_lua, rq_status_lua, rq_music_lua, rq_item_lua, rq_castle_lua, rq_statuspage_lua, rq_gamebutton_lua, rq_skilllist_lua, rq_gamedata_lua, rq_dungeon_lua, rq_basics_lua, rq_backgrounds_lua, rq_timers_lua, rq_effects_lua, rq_monster_lua, rq_combat_lua, rq_choices_lua, rq_quests_lua, rq_owngame_lua, rq_credits_lua, rq_skills_lua, rq_cast_lua, rq_places_lua, rq_cgmode_lua, rq_trivia_lua, rq_camera_lua, rq_padmap_lua, rq_combat_more_lua, rq_knownskills_lua, rq_savedata_lua, rq_deprecated_lua]
     if host_machine.system() == 'windows'
         static_link_args += ['-lpsapi', '-lshell32', '-lole32']
     endif

@@ -43,7 +43,7 @@ static int l_info(lua_State *L)
 {
 	struct pad_info i;
 	pad_get_info(&i);
-	lua_createtable(L, 0, 6);
+	lua_createtable(L, 0, 7);
 	lua_pushboolean(L, i.on);
 	lua_setfield(L, -2, "on");
 	lua_pushboolean(L, i.connected);
@@ -62,6 +62,8 @@ static int l_info(lua_State *L)
 	}
 	lua_pushboolean(L, i.agent);
 	lua_setfield(L, -2, "agent");
+	lua_pushboolean(L, i.cursor);
+	lua_setfield(L, -2, "cursor");
 	return 1;
 }
 
@@ -141,6 +143,32 @@ void rq_pad_lua(lua_State *L)
 	luaL_newlib(L, fns);
 }
 
+/* Once a HUD tick, before the mods' frame callbacks: tells lua/pad.lua (priv.pad_tick) when the
+ * left stick comes in and goes out and when the pad's arrows are held and let go, so its hooks on
+ * a quest's map and in a fight stand only while they are. Two tests a tick otherwise. */
+void rq_pad_tick(lua_State *L)
+{
+	static int told_in, told_arrow;
+	int in = pad_stick_in(), arrow = pad_arrow_held();
+	if ((in == told_in && arrow == told_arrow) || !L)
+		return;
+	told_in = in;
+	told_arrow = arrow;
+	rq_private_push(L);
+	lua_getfield(L, -1, "pad_tick");
+	if (lua_isfunction(L, -1)) {
+		lua_pushboolean(L, in);
+		lua_pushboolean(L, arrow);
+		if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+			rq_log("pad: %s", lua_tostring(L, -1));
+			lua_pop(L, 1);
+		}
+	} else {
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+}
+
 /* ---- rqmod-ctl pad ---- */
 
 static char *next_word(char **ps)
@@ -184,9 +212,9 @@ static char *status_json(void)
 	} else {
 		n += snprintf(buf + n, sizeof buf - n, "null");
 	}
-	n += snprintf(buf + n, sizeof buf - n, ",\"kind\":%s%s%s,\"agent\":%s,\"last\":%s%s%s,\"down\":[",
+	n += snprintf(buf + n, sizeof buf - n, ",\"kind\":%s%s%s,\"agent\":%s,\"cursor\":%s,\"last\":%s%s%s,\"down\":[",
 		      i.kind ? "\"" : "", i.kind ? i.kind : "null", i.kind ? "\"" : "",
-		      i.agent ? "true" : "false",
+		      i.agent ? "true" : "false", i.cursor ? "true" : "false",
 		      i.last ? "\"" : "", i.last ? i.last : "null", i.last ? "\"" : "");
 	for (int b = 0; b < pad_button_count(); b++) {
 		if (!pad_down(b))

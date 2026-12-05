@@ -36,9 +36,23 @@
  *   Back             Home         - (open the back scene: Home alone)
  *   Start            Esc          -
  *   LT, RT           the wheel, up and down
+ *   Right stick      the mouse    (A the left button and B the right one while it moved it last)
  *
  * A and S (auto mode, read skip) are left out: on a quest's map they walk, as W, A, S and D are
  * the arrows there.
+ *
+ * The right stick moves the mouse, up to 1,200 of the game's pixels a second fully pushed and
+ * slowly near its dead zone, for what only the mouse reaches (the 3D appreciation mode). The game
+ * goes to its mouse when the mouse moves and back to its key cursor at a key; so does the pad:
+ * while the stick moved the mouse last, A holds the left button and B the right one, and the next
+ * arrow (the D-pad or the left stick) gives them back to Enter and Space. A press keeps the key it
+ * started with until it is let go.
+ *
+ * On a quest's map the game walks the party by its arrows toward one of eight points round the
+ * view's middle; while the left stick holds its arrows, lua/pad.lua turns that point to the
+ * stick's own direction. A fight's selection shown the mouse's way reads no arrow; an arrow the
+ * pad holds turns it the keys' way, as Q does (lua/pad.lua; rq_pad_tick tells it when the stick
+ * comes in and goes out and when an arrow is held and let go).
  *
  * A, X and Back answer no code, nor LB the code that opens the backlog (9): the message wait and
  * the back scene read a key and its code one after the other, and a click of each did it twice,
@@ -53,7 +67,7 @@
  * rq.pad.set) stands in for the real one until it is released.
  *
  * Costs: off, one test an update and one in each key read; on with a pad, a pass over 14
- * buttons and 6 axes an update.
+ * buttons and 6 axes an update, and the mouse warped while the right stick moves it.
  */
 
 #include <math.h>
@@ -121,6 +135,14 @@ static bool g_prev[PAD_NAMES];
 static bool g_right_in;
 static enum { LAST_NONE, LAST_KEYS, LAST_MOUSE, LAST_PAD } g_last;
 static uint32_t g_warp_ms;
+/* The right stick's cursor: A and B click while it moved the mouse last (g_cursor); the key each
+ * press started with; the mouse's place in fractions of a pixel, and the pixel set last. */
+static bool g_cursor;
+static enum sact_keycode g_a_key, g_b_key;
+static unsigned g_prev_arrows;
+static float g_cur_fx, g_cur_fy;
+static int g_cur_ix = -1, g_cur_iy = -1;
+static uint32_t g_cur_ms;
 
 /* The left stick holds an arrow past half its throw and lets go under a third, so a resting
  * stick never flickers; eight ways, a diagonal 30 degrees wide (an axis past half the stick's
@@ -135,6 +157,10 @@ static uint32_t g_warp_ms;
 #define TRIGGER_FULL 0.95f
 #define WHEEL_SLOW_MS 120
 #define WHEEL_FAST_MS 60
+/* The right stick's cursor: pixels a second fully pushed, by the square of the push past the dead
+ * zone; an update's step at most 50 ms (a stall moves it no further). */
+#define CURSOR_SPEED 1200.0f
+#define CURSOR_MAX_DT 0.05f
 
 static void clear_out(void)
 {
@@ -148,6 +174,9 @@ static void clear_out(void)
 	memset(&g_eff, 0, sizeof g_eff);
 	memset(g_prev, 0, sizeof g_prev);
 	g_right_in = false;
+	g_cursor = false;
+	g_a_key = g_b_key = 0;
+	g_prev_arrows = 0;
 }
 
 static const char *kind_of(SDL_GameController *c)
@@ -373,6 +402,45 @@ static void wheel(const struct pad_state *s, uint32_t now)
 	}
 }
 
+/* The right stick moves the mouse. A place the mouse went to by itself (the player's mouse, the
+ * game's own move, the agent's) is taken as the start again. */
+static void cursor_move(const struct pad_state *s, uint32_t now)
+{
+	float x = s->ax[AX_RX], y = s->ax[AX_RY];
+	float m = sqrtf(x * x + y * y), k, v, dt;
+	int px, py, nx, ny;
+	dt = (now - g_cur_ms) / 1000.0f;
+	g_cur_ms = now;
+	if (m < DEAD_ZONE)
+		return;
+	if (dt > CURSOR_MAX_DT)
+		dt = CURSOR_MAX_DT;
+	k = (m - DEAD_ZONE) / (1.0f - DEAD_ZONE);
+	if (k > 1.0f)
+		k = 1.0f;
+	v = CURSOR_SPEED * k * k / m;
+	mouse_pad_get(&px, &py);
+	if (px != g_cur_ix || py != g_cur_iy) {
+		g_cur_fx = px + 0.5f;
+		g_cur_fy = py + 0.5f;
+	}
+	g_cur_fx += x * v * dt;
+	g_cur_fy += y * v * dt;
+	nx = (int)floorf(g_cur_fx);
+	ny = (int)floorf(g_cur_fy);
+	if (nx != px || ny != py) {
+		mouse_pad_set(&nx, &ny);
+		if (nx != (int)floorf(g_cur_fx))
+			g_cur_fx = nx + 0.5f;
+		if (ny != (int)floorf(g_cur_fy))
+			g_cur_fy = ny + 0.5f;
+	}
+	g_cur_ix = nx;
+	g_cur_iy = ny;
+	g_cursor = true;
+	g_last = LAST_PAD;
+}
+
 void pad_update(void)
 {
 	struct pad_state s;
@@ -380,6 +448,7 @@ void pad_update(void)
 	bool any, was_in, rin;
 	int left, right, up, down;
 	uint32_t codes, now;
+	unsigned arrows;
 
 	if (!g_on)
 		return;
@@ -400,8 +469,21 @@ void pad_update(void)
 	up = s.b[PAD_UP] || g_stick_y < 0;
 	down = s.b[PAD_DOWN] || g_stick_y > 0;
 
-	set_key(VK_RETURN, s.b[PAD_A]);
-	set_key(VK_SPACE, s.b[PAD_B]);
+	/* The right stick's cursor, and an arrow giving A and B back to their keys. */
+	cursor_move(&s, now);
+	arrows = (unsigned)left | (unsigned)right << 1 | (unsigned)up << 2 | (unsigned)down << 3;
+	if (arrows & ~g_prev_arrows)
+		g_cursor = false;
+	g_prev_arrows = arrows;
+	if (s.b[PAD_A] && !g_prev[PAD_A])
+		g_a_key = g_cursor ? VK_LBUTTON : VK_RETURN;
+	if (s.b[PAD_B] && !g_prev[PAD_B])
+		g_b_key = g_cursor ? VK_RBUTTON : VK_SPACE;
+
+	set_key(VK_RETURN, s.b[PAD_A] && g_a_key == VK_RETURN);
+	set_key(VK_LBUTTON, s.b[PAD_A] && g_a_key == VK_LBUTTON);
+	set_key(VK_SPACE, s.b[PAD_B] && g_b_key == VK_SPACE);
+	set_key(VK_RBUTTON, s.b[PAD_B] && g_b_key == VK_RBUTTON);
 	set_key(VK_Z, s.b[PAD_X]);
 	set_key(VK_CONTROL, s.b[PAD_Y]);
 	set_key(VK_PRIOR, s.b[PAD_LB]);
@@ -421,7 +503,7 @@ void pad_update(void)
 	if (right) codes |= 1u << 2;
 	if (up) codes |= 1u << 3;
 	if (down) codes |= 1u << 4;
-	if (s.b[PAD_B]) codes |= 1u << 7;
+	if (s.b[PAD_B] && g_b_key == VK_SPACE) codes |= 1u << 7;
 	if (s.b[PAD_Y]) codes |= 1u << 8;
 	if (s.b[PAD_LB]) codes |= 1u << 11;
 	if (s.b[PAD_RB]) codes |= 1u << 12;
@@ -574,4 +656,15 @@ void pad_get_info(struct pad_info *info)
 	info->name = info->connected ? g_name : NULL;
 	info->kind = info->connected ? g_kind : NULL;
 	info->last = last[g_last];
+	info->cursor = g_on && g_cursor;
+}
+
+bool pad_stick_in(void)
+{
+	return g_on && g_stick_in;
+}
+
+bool pad_arrow_held(void)
+{
+	return g_on && g_prev_arrows != 0;
 }

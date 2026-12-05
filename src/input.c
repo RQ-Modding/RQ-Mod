@@ -238,7 +238,7 @@ bool key_is_down(enum sact_keycode code)
 	/* The agent owns these buttons until ungrab. A queued OS mouse-up must
 	 * not swallow the click the pipe just set. */
 	if (agent_input && (code == VK_LBUTTON || code == VK_RBUTTON || code == VK_MBUTTON))
-		return key_state[code];
+		return key_held(code);
 	if (rq_hud_key_blocked(code) && code != VK_LBUTTON && code != VK_RBUTTON && code != VK_MBUTTON)
 		return false;
 	if (rq_debug_swallows((int)code))
@@ -361,6 +361,38 @@ void mouse_force_pos(int x, int y)
 	agent_hold_focus();
 	pad_note_input(2);
 	mouse_set_pos(x, y);
+}
+
+void mouse_pad_get(int *x, int *y)
+{
+	int wx, wy;
+	double sx, sy;
+	if (forced_mouse || !sdl.window || sdl.viewport.w <= 0 || sdl.viewport.h <= 0) {
+		*x = forced_x;
+		*y = forced_y;
+		return;
+	}
+	SDL_GetMouseState(&wx, &wy);
+	window_scale(&sx, &sy);
+	*x = (int)((wx * sx - sdl.viewport.x) * sdl.w / sdl.viewport.w);
+	*y = (int)((wy * sy - sdl.viewport.y) * sdl.h / sdl.viewport.h);
+}
+
+void mouse_pad_set(int *x, int *y)
+{
+	if (*x < 0)
+		*x = 0;
+	if (*y < 0)
+		*y = 0;
+	if (sdl.w > 0 && *x >= sdl.w)
+		*x = sdl.w - 1;
+	if (sdl.h > 0 && *y >= sdl.h)
+		*y = sdl.h - 1;
+	if (forced_mouse) {
+		forced_x = *x;
+		forced_y = *y;
+	}
+	mouse_set_pos(*x, *y);
 }
 
 void mouse_release_agent(void)
@@ -704,6 +736,24 @@ void register_input_handler(void(*handler)(const char*))
 void clear_input_handler(void)
 {
 	input_handler = NULL;
+}
+
+/* The game's own text input (the InputString library's, between its OpenIME and CloseIME) is open:
+ * it takes text as SDL's text event gives it. RQ MOD's text input takes the same handler while it
+ * is on, so a caller asks rq_hud_text_on first. */
+bool input_text_open(void)
+{
+	return input_handler != NULL;
+}
+
+/* Text into that input, as a keyboard's text event puts it there (rq.input.type, rqmod-ctl type):
+ * false while none is open. */
+bool input_text_give(const char *utf8)
+{
+	if (!input_handler)
+		return false;
+	input_handler(utf8);
+	return true;
 }
 
 void register_editing_handler(void(*handler)(const char*, int, int))

@@ -168,6 +168,9 @@ int agent_input_active(void);
 void agent_focus_window(void);
 bool mouse_show_cursor(bool show);
 void register_input_handler(void(*handler)(const char*));
+/* The game's own text input is open, and text given to it as a keyboard's text event. */
+bool input_text_open(void);
+bool input_text_give(const char *utf8);
 void clear_input_handler(void);
 void register_editing_handler(void(*handler)(const char*, int, int));
 void clear_editing_handler(void);
@@ -208,9 +211,18 @@ void pad_agent_stick(int right, float x, float y);
 void pad_agent_trigger(int right, float v);
 void pad_agent_release(void);
 struct pad_info {
-	bool on, connected, agent;
+	bool on, connected, agent, cursor;
 	const char *name, *kind, *last;
 };
 void pad_get_info(struct pad_info *info);
+/* The left stick holds its arrows (past half its throw, until under a third). */
+bool pad_stick_in(void);
+/* The pad holds an arrow (the D-pad or the left stick). */
+bool pad_arrow_held(void);
+/* The right stick's cursor (pad.c): the mouse where the game sees it, without pumping events,
+ * and moved there as the agent's mouse is (its forced place while it holds one), kept on the
+ * game's screen. */
+void mouse_pad_get(int *x, int *y);
+void mouse_pad_set(int *x, int *y);
 
 #endif /* SYSTEM4_INPUT_H */

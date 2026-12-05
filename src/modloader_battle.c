@@ -2156,6 +2156,8 @@ extern const char rq_trivia_lua[];
 extern const unsigned rq_trivia_lua_len;
 extern const char rq_camera_lua[];
 extern const unsigned rq_camera_lua_len;
+extern const char rq_padmap_lua[];
+extern const unsigned rq_padmap_lua_len;
 extern const char rq_combat_more_lua[];
 extern const unsigned rq_combat_more_lua_len;
 extern const char rq_knownskills_lua[];
@@ -2281,6 +2283,10 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * held and moved by a mod (hll/ReignEngine.c keeps the game's pose aside), on a quest's map and in
 	 * a fight. After dungeon and battle; priv.scene_depth is read at its calls. */
 	run_embedded(L, rq_index, rq_camera_lua, rq_camera_lua_len, "=camera");
+	/* The gamepad's places in the game's code (lua/pad.lua, loader 2.84.0): the party walked in the
+	 * left stick's own direction, a fight's selection turned the keys' way by an arrow; its hooks
+	 * placed by rq_pad_tick while the stick is pushed or an arrow held. */
+	run_embedded(L, rq_index, rq_padmap_lua, rq_padmap_lua_len, "=pad");
 	/* rq.combat.on_cap and on_element, rq.battle.on_study and reveal_weakness
 	 * (lua/combat_more.lua, loader 2.46.0). After combat, whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_combat_more_lua, rq_combat_more_lua_len, "=combat_more");
