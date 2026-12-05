@@ -85,6 +85,31 @@ local function other2_cg()
   return l
 end
 
+-- The sound tab's picture (2.82.0) with a Voices row under Beep Voices, and "Mute when the window is
+-- inactive" a row lower (below, the sound tab's Voices row). The band under Beep Voices is cleared
+-- from a column of the page at the same rows (its stripes and its gradient run across, never
+-- along); Beep Voices' bar and Mute box are copied 50 px down, where the slider and the check mark
+-- are drawn, and its texts 48 px down, as the page's stripes repeat every 6 px.
+local SOUND = 40002
+local function sound_cg()
+  local l = stripped and strip(SOUND) or { { cg = SOUND } }
+  local parts = {
+    { { 900, 338, 1, 122 }, 40, 338, 760, 122 }, -- the band, clear
+    { { 105, 312, 54, 22 }, 62, 360 },   -- "Voices", out of "Beep Voices"
+    { { 279, 314, 31, 16 }, 279, 362 },  -- Low
+    { { 319, 314, 202, 17 }, 319, 364 }, -- the bar
+    { { 527, 313, 35, 21 }, 527, 361 },  -- High
+    { { 641, 306, 28, 28 }, 641, 356 },  -- the Mute box
+    { { 681, 312, 44, 18 }, 681, 360 },  -- Mute
+    { { 71, 366, 28, 28 }, 71, 416 },    -- the inactive box
+    { { 110, 372, 530, 23 }, 110, 420 }, -- its text
+  }
+  for _, p in ipairs(parts) do
+    l[#l + 1] = { cg = SOUND, src = p[1], x = p[2], y = p[3], w = p[4], h = p[5], mode = "copy" }
+  end
+  return l
+end
+
 local function blank_page()
   local l = strip(OTHER2)
   l[#l + 1] = { cg = OTHER2, src = { 950, PAGE.y, 1, PAGE.h }, x = PAGE.x, y = PAGE.y,
@@ -108,7 +133,9 @@ local function install()
     return
   end
   stripped = true
-  for _, cg in ipairs(BASES) do rq.image.compose(cg, cg == OTHER2 and other2_cg() or strip(cg)) end
+  for _, cg in ipairs(BASES) do
+    rq.image.compose(cg, cg == OTHER2 and other2_cg() or cg == SOUND and sound_cg() or strip(cg))
+  end
 
   hook("コンフィグ共通_処理", {
     before = function(h)
@@ -532,6 +559,102 @@ end
 do
   local ok, err = pcall(mag_install)
   if not ok then rq.log("config: no settings on Other 2: " .. tostring(err)) end
+end
+
+-- ---- The sound tab's Voices row (2.82.0) ----
+-- Rance Quest voices nothing: its sound tab (T_ConfigSound) has five sliders, for the mixer groups
+-- 0, 1, 2, 4 and 5 (Master, BGM, Sound Effects, Jingles, Beep Voices), and none for Voice (3), which
+-- its ini sets at 100. A mod's voiced lines play there (rq.SceneTextOpts.voice), so the tab gets a
+-- sixth row of the game's own under Beep Voices: its arrays grown by a slider (index 5) and a box
+-- (index 6, after "Mute when the window is inactive", index 5, made a row lower), and the tab's own
+-- functions told of them by hooks: the ids (slider 230006, Default 210006, Mute 220007), the group,
+-- the values, the box's click and the arrow keys' order (down the sliders, the Defaults and the
+-- boxes to Voices, then the inactive box; across the row as on the others). Its picture: sound_cg.
+local SND = { "g_sConfig", "m_sConfigSound" }
+local V_SLIDER, V_DEFAULT, V_CHECK = 230006, 210006, 220007
+
+local function snd(name, ...)
+  return rq.ain.method(SND, "T_ConfigSound@" .. name, ...)
+end
+
+local made = false -- the Voices row exists on the tab shown
+
+local function voices_install()
+  rq.image.compose(SOUND, sound_cg())
+  local function grow()
+    rq.ain.set_global_len("g_sConfig", "m_sConfigSound", "m_asSlider", 6)
+    rq.ain.set_global_len("g_sConfig", "m_sConfigSound", "m_aspCheck", 7)
+  end
+  hook("T_ConfigSound@create", { before = function()
+    made = false
+    local ok, err = pcall(grow)
+    if not ok then rq.log("config: no Voices row: " .. tostring(err)) end
+  end })
+  -- The inactive box a row lower; after it (the tab's last box), the Voices row, before the tab's
+  -- buttons are shown and its keys made.
+  hook("T_ConfigSound@createCheckBox", {
+    before = function(h) if h.args[1] == 5 then h.args[3] = 415 end end,
+    after = function(h)
+      if h.args[1] ~= 5 then return end
+      made = true -- the ids it asks for while it makes the row
+      local ok, err = pcall(function()
+        snd("createSlider", 5, 320, 365, 15001)
+        snd("createCheckBox", 6, 640, 355, 40046)
+      end)
+      if not ok then
+        made = false
+        rq.log("config: no Voices row: " .. tostring(err))
+      end
+    end,
+  })
+  local function after_map(fn, map)
+    hook("T_ConfigSound@" .. fn, { after = function(h)
+      local v = made and map[h.args[1]]
+      if v then h.result = v end
+    end })
+  end
+  after_map("getSliderID", { [5] = V_SLIDER })
+  after_map("getSliderIndex", { [V_SLIDER] = 5 })
+  after_map("getDefaultID", { [5] = V_DEFAULT })
+  after_map("getDefaultIndex", { [V_DEFAULT] = 5 })
+  after_map("getCheckID", { [6] = V_CHECK })
+  after_map("getCheckIndex", { [V_CHECK] = 6 })
+  after_map("getGroupNumber", { [5] = 3 })
+  after_map("getNextSlider", { [230005] = V_SLIDER })
+  after_map("getNextDefault", { [210005] = V_DEFAULT })
+  after_map("getNextCheckBox", { [220005] = V_CHECK, [V_CHECK] = 220006 })
+  after_map("getPrevCheckBox", { [V_CHECK] = 220005 })
+  hook("T_ConfigSound@getLastSlider", { after = function(h) if made then h.result = V_SLIDER end end })
+  hook("T_ConfigSound@getLastDefault", { after = function(h) if made then h.result = V_DEFAULT end end })
+  local function before_map(fn, map)
+    hook("T_ConfigSound@" .. fn, { before = function(h)
+      local v = made and map[h.args[1]]
+      if v then h.skip, h.result = true, v end
+    end })
+  end
+  before_map("moveLeft", { [V_SLIDER] = V_CHECK, [V_CHECK] = V_DEFAULT })
+  before_map("moveRight", { [V_DEFAULT] = V_CHECK, [V_CHECK] = V_SLIDER })
+  hook("T_ConfigSound@setValue", { after = function()
+    if not made then return end
+    pcall(function()
+      snd("setSliderValue", 5, snd("getVolume", 5))
+      rq.ain.method({ "g_sConfig", "m_sConfigSound", "m_aspCheck", 6 }, "T_Sprite@setShow",
+        snd("getMute", 5) and 1 or 0)
+    end)
+  end })
+  hook("T_ConfigSound@execCheckBox", { before = function(h)
+    if h.args[1] ~= 6 or not made then return end
+    h.skip, h.result = true, false
+    pcall(function()
+      snd("setMute", 5, not snd("getMute", 5))
+      snd("setValue")
+    end)
+  end })
+end
+
+do
+  local ok, err = pcall(voices_install)
+  if not ok then rq.log("config: no Voices row: " .. tostring(err)) end
 end
 
 -- A first run's 3D settings (2.66.2). With no 3D level saved (３Ｄ設定レベル, 1 to 5) and no

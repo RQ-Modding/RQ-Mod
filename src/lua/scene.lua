@@ -12,6 +12,7 @@
 local rq, menu_open, menu_comment, priv = ...
 local scene = rq.scene
 local play = scene.play
+local TITLE_ERROR = "rq: the game went to the title" -- modloader_unwind.c
 
 -- A row's comment as lines the game's menu never cuts (2.45.1): T_Select::showComment cuts at
 -- each "@" and every 28 bytes, mid-word, before the window starts its lines at "\n" too
@@ -53,6 +54,45 @@ function scene.item(ii, o)
   end
   if jingle then rq.ain.call("Ｒ８ジングル", jingle, false) end
   rq.ain.call("Ｒ８どこかからアイテム", ii)
+end
+
+-- A line's voice (2.82.0, rq.SceneTextOpts.voice): a sound number, or a sound file of the mod's
+-- folder, which rq.sound.add gives a number on the Voice mixer. The scene layer hands it to the
+-- game's VOICE after the line's frame: SYS_VOICE gives it to the next text, whose first letter plays
+-- it on the voice channel (SYS_PlayVoice, unless Voices is muted), and to the backlog, whose
+-- button plays it again. A number the game has not stops the game with its own error, so it is
+-- checked here first. voice(v) gives the number, or nil and why; scene_file.lua takes it too.
+local function voice(v)
+  if math.type(v) == "integer" then
+    if v < 1 or not priv.sound_exists(v) then return nil, ("%d is not a sound the game has"):format(v) end
+    return v
+  end
+  if type(v) == "string" then
+    local ok, no = pcall(rq.sound.add, v, { mixer = "voice" })
+    if not ok then
+      if tostring(no):find(TITLE_ERROR, 1, true) then error(no, 0) end
+      return nil, (tostring(no):gsub("^rq%.sound%.add: ", ""))
+    end
+    return no
+  end
+  return nil, "expected a sound number or a sound file's path"
+end
+
+for _, name in ipairs({ "say", "think", "narrate" }) do
+  local c_fn = scene[name]
+  local text_at = name == "narrate" and 1 or 2
+  scene[name] = function(...)
+    local args = table.pack(...)
+    local o = args[text_at + 1]
+    if type(o) ~= "table" or o.voice == nil then return c_fn(...) end
+    local no, why = voice(o.voice)
+    if not no then error(("rq.scene.%s: voice: %s"):format(name, why), 0) end
+    local copy = {}
+    for k, v in pairs(o) do copy[k] = v end
+    copy.voice = no
+    args[text_at + 1] = copy
+    return c_fn(table.unpack(args, 1, math.max(args.n, text_at + 1)))
+  end
 end
 
 local depth, pending, running = 0, nil, nil
@@ -124,6 +164,53 @@ end
 
 -- The scenes open now (2.79.0: rq.scene.credits waits in one, also one rq.scene.start runs).
 priv.scene_depth = function() return depth end
+
+-- A fight inside a scene (2.82.0): rq.battle.start, then the scene as it was. The fight's screens
+-- and its result take the scene's pictures down, so a scene went on over the screen under it (the
+-- hub). The layers shown before it are read from the game's parts (ＣＧ番号_壁紙 and the others)
+-- and made again by the game's own preparers, back to front, shown with a fade, and the track
+-- that played is played again.
+local LAYERS = {
+  { "ＣＧ番号_壁紙", "壁紙準備" },
+  { "ＣＧ番号_マスク壁紙", "マスク壁紙準備" },
+  { "ＣＧ番号_イベントＣＧ", "イベントＣＧ準備" },
+  { "ＣＧ番号_背景", "背景準備", true },
+  { "ＣＧ番号_ミニイベント", "ミニイベント準備" },
+  { "ＣＧ番号_立ち絵", "立ち絵準備" },
+}
+
+function scene.fight(opts)
+  if depth == 0 then error("rq.scene.fight: call it inside a scene (rq.scene.play or a scene file)", 2) end
+  if type(opts) ~= "table" then error("rq.scene.fight: expected a table of options (as rq.battle.start's)", 2) end
+  local shown = {}
+  for i, l in ipairs(LAYERS) do
+    local ok, cg = pcall(rq.ain.call, l[1])
+    shown[i] = ok and math.type(cg) == "integer" and cg > 0 and cg or nil
+  end
+  local music = music_now()
+  pcall(rq.ain.call, "枠消去")
+  local r = table.pack(pcall(rq.battle.start, opts))
+  if not r[1] then
+    local msg = tostring(r[2])
+    if msg:find(TITLE_ERROR, 1, true) then error(r[2], 0) end
+    error((msg:gsub("rq%.battle%.start:", "rq.scene.fight:", 1)), 2)
+  end
+  local any = false
+  for i, l in ipairs(LAYERS) do
+    local cg = shown[i]
+    if cg then
+      any = true
+      if l[3] then
+        pcall(rq.ain.call, l[2], cg, "", false)
+      else
+        pcall(rq.ain.call, l[2], cg)
+      end
+    end
+  end
+  if any then pcall(rq.ain.call, "画面更新", 1, 500) end
+  if music and music_now() ~= music then pcall(rq.ain.call, "音楽", music, -1, -1) end
+  return table.unpack(r, 2, r.n)
+end
 
 -- A function, or a table that can be called: a scene file (rq.scene.file, 2.60.0).
 local function callable(fn)
@@ -270,3 +357,6 @@ rq.on_reset(function()
   depth, pending, running = 0, nil, nil
   ask, asking = nil, nil
 end)
+
+-- The voice resolver, for scene_file.lua (a cast line's voice by its path or number).
+return { voice = voice }

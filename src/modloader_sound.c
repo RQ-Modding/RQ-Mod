@@ -341,6 +341,7 @@ struct added {
 	char full[RQ_PATH_MAX];
 	char rel[256];
 	char mod[64];
+	int mixer;       /* the mixer it plays on, -1 the sound effect mixer (2.82.0: "voice") */
 	bool failed;     /* logged once when it stopped opening */
 };
 
@@ -378,10 +379,21 @@ struct channel *rq_sound_open(int no)
 		rq_log("sound %d: %s's '%s' did not open", no, a->mod, a->rel);
 		a->failed = true;
 	}
+	if (ch && a->mixer >= 0)
+		channel_set_mixer(ch, a->mixer);
 	return ch;
 }
 
-/* rq.sound.add(path): the file's number, the same for the same file. */
+int rq_sound_group(int no)
+{
+	if (!rq_sound_added(no))
+		return 0;
+	int m = g_added[no - RQ_SOUND_FIRST].mixer;
+	return m >= 0 ? m : mixer_se();
+}
+
+/* rq.sound.add(path [, { mixer = "voice" }]): the file's number, the same for the same file on
+ * the same mixer. A voice plays on the game's Voice mixer, which Config's Voices row sets. */
 int rq_lua_sound_add(lua_State *L)
 {
 	const char *rel = luaL_checkstring(L, 1);
@@ -390,14 +402,38 @@ int rq_lua_sound_add(lua_State *L)
 	struct cached tmp, *c;
 	struct channel *ch;
 	struct added *a;
+	int mixer = -1;
 
 	sound_ready();
+	if (!lua_isnoneornil(L, 2)) {
+		luaL_checktype(L, 2, LUA_TTABLE);
+		lua_pushnil(L);
+		while (lua_next(L, 2)) {
+			const char *k = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+			if (!k || strcmp(k, "mixer"))
+				return luaL_error(L, "rq.sound.add: unknown option '%s' (it takes mixer)",
+						  k ? k : luaL_typename(L, -2));
+			lua_pop(L, 1);
+		}
+		lua_getfield(L, 2, "mixer");
+		if (!lua_isnil(L, -1)) {
+			const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+			if (!m || (strcmp(m, "voice") && strcmp(m, "sound")))
+				return luaL_error(L, "rq.sound.add: mixer must be \"voice\" or \"sound\"");
+			if (!strcmp(m, "voice")) {
+				mixer = mixer_voice();
+				if (mixer < 0)
+					return luaL_error(L, "rq.sound.add: the game has no Voice mixer");
+			}
+		}
+		lua_pop(L, 1);
+	}
 	if (!*rel)
 		return luaL_error(L, "rq.sound.add: path is empty");
 	if (!rq_sandbox_resolve(L, rel, full, (int)sizeof full))
 		return luaL_error(L, "rq.sound.add: '%s' is not inside the mod folder", rel);
 	for (int i = 0; i < g_nadded; i++) {
-		if (!strcmp(g_added[i].full, full)) {
+		if (!strcmp(g_added[i].full, full) && g_added[i].mixer == mixer) {
 			lua_pushinteger(L, RQ_SOUND_FIRST + i);
 			return 1;
 		}
@@ -424,7 +460,9 @@ int rq_lua_sound_add(lua_State *L)
 	snprintf(a->full, sizeof a->full, "%s", full);
 	snprintf(a->rel, sizeof a->rel, "%s", rel);
 	snprintf(a->mod, sizeof a->mod, "%s", mod ? mod : "?");
-	rq_log("sound %d: %s's '%s'", RQ_SOUND_FIRST + g_nadded, a->mod, rel);
+	a->mixer = mixer;
+	rq_log("sound %d: %s's '%s'%s", RQ_SOUND_FIRST + g_nadded, a->mod, rel,
+	       mixer >= 0 ? " (a voice)" : "");
 	lua_pushinteger(L, RQ_SOUND_FIRST + g_nadded++);
 	return 1;
 }

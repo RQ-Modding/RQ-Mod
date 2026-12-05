@@ -8,7 +8,8 @@
 --   from          a label's name or a step's place ("steps[4]", "steps[2].choice[0].steps[1]") to
 --                 start at
 --   functions     the mod's functions by name (rq.scene.functions); a name missing is a problem
---   find_game     find_game(kind, v): the game's number for a quest, chara or item, or nil and why
+--   find_game     find_game(kind, v): the game's number for a quest, chara, item or (2.82.0)
+--                 monster, or nil and why
 --   save_loaded   save_loaded(): true when a save is loaded (a mod's quest has a number only then)
 --   file_exists   file_exists(path): true when a picture's or a sound's file is in the mod's folder
 -- check gives c: c.problems ("place: what" texts, none when the file is good), and for the runner
@@ -292,6 +293,114 @@ end
 COMPLEX.quest = game_ref("quest")
 COMPLEX.chara = game_ref("chara")
 COMPLEX.item = game_ref("item")
+COMPLEX.monster = game_ref("monster")
+
+-- A line's voice (2.82.0): a sound number, 1 or more, or a mod's file, which plays on the Voice
+-- mixer as rq.sound.add's with mixer "voice".
+function COMPLEX.voice(c, v, place)
+  if is_int(v) then
+    if v < 1 then add(c, place, "expected a sound number, 1 or more") end
+  elseif is_sound_path(v) then
+    picture_at(c, v, place)
+  else
+    add(c, place, "expected a voice: a sound number, or a path in the mod's folder ending in .wav, "
+      .. ".ogg, .flac, .opus or .mp3 (no \"..\", no \":\")")
+  end
+end
+
+-- An item step's fanfare (2.82.0), the jingle as it is handed over: false for none, or a sound.
+-- Its own key, as "jingle" names a step.
+function COMPLEX.fanfare(c, v, place)
+  if v ~= false then COMPLEX.sound(c, v, place) end
+end
+
+function CHECK.storage(v)
+  if v ~= "vault" and v ~= "quest" then return 'expected "vault" or "quest"' end
+end
+
+-- A fight (2.82.0), as rq.scene.fight takes it: its enemies by rank or a mod's group, and the
+-- options rq.battle.start has.
+local FIGHT = { enemies = true, group = true, background = true, music = true, boss = true,
+  strong = true, double_hp = true, escape = true, gold = true, exp = true, names = true }
+local FIGHT_USAGE = 'expected a fight, such as { "enemies": ["COCKROACH", 0, "COCKROACH"] }'
+function COMPLEX.fight(c, v, place)
+  if not is_object(v) then
+    add(c, place, FIGHT_USAGE)
+    return
+  end
+  for _, k in ipairs(keys_of(v)) do
+    if not FIGHT[k] then
+      add(c, place, "a fight has no field " .. quote(k) .. ": enemies, group, background, music, boss, "
+        .. "strong, double_hp, escape, gold, exp and names")
+    end
+  end
+  local en, g = v.enemies, v.group
+  if en ~= nil and g ~= nil then
+    add(c, place, 'a fight takes "enemies" or "group", not both')
+  elseif en == nil and g == nil then
+    add(c, place, 'a fight needs "enemies" (monsters by rank) or "group" (a mod\'s enemy group)')
+  end
+  if en ~= nil then
+    if not is_array(en) or #en == 0 or #en > 5 then
+      add(c, place .. ".enemies", "expected a list of 1 to 5 ranks: a monster's number or name, or 0 for none")
+    else
+      local any = false
+      for k = 1, #en do
+        local m, p = en[k], place .. ".enemies[" .. (k - 1) .. "]"
+        if m == NULL or m == 0 then
+          -- an empty rank
+        elseif is_int(m) then
+          if m < 0 then add(c, p, "expected a monster number, 0 for none") else any = true end
+        elseif type(m) == "string" and m ~= "" then
+          c.games[#c.games + 1] = { "monster", m, p }
+          any = true
+        else
+          add(c, p, "expected a monster's number or name, or 0 for none")
+        end
+      end
+      if not any then add(c, place .. ".enemies", "a fight needs a monster in one rank at least") end
+    end
+  end
+  if g ~= nil and not (is_int(g) and g >= 1) and not (type(g) == "string" and g ~= "") then
+    add(c, place .. ".group", "expected a mod's enemy group: its number or its id (rq.monster.group)")
+  end
+  local b = v.background
+  if b ~= nil and not (is_int(b) and b >= 0) and not (type(b) == "string" and b ~= "") then
+    add(c, place .. ".background", "expected a fight background: a number or a name from "
+      .. "rq.battle.backgrounds, or a mod's background's id")
+  end
+  if v.music ~= nil then
+    if is_int(v.music) then
+      if v.music < 1 then add(c, place .. ".music", "expected a music number, 1 or more") end
+    elseif is_sound_path(v.music) then
+      picture_at(c, v.music, place .. ".music")
+    else
+      add(c, place .. ".music", "expected music: a track number, or a path in the mod's folder "
+        .. "ending in .wav, .ogg, .flac, .opus or .mp3 (no \"..\", no \":\")")
+    end
+  end
+  for _, k in ipairs({ "boss", "strong", "double_hp" }) do
+    if v[k] ~= nil then check_value(c, "bool", v[k], place .. "." .. k) end
+  end
+  if (v.strong == true or v.double_hp == true) and v.boss ~= true then
+    add(c, place, (v.strong == true and '"strong"' or '"double_hp"') .. ' needs "boss": true')
+  end
+  if v.escape ~= nil then check_value(c, "chance", v.escape, place .. ".escape") end
+  if v.gold ~= nil then check_value(c, "uint", v.gold, place .. ".gold") end
+  if v.exp ~= nil then check_value(c, "uint", v.exp, place .. ".exp") end
+  local n = v.names
+  if n ~= nil then
+    if not is_array(n) or #n > 5 then
+      add(c, place .. ".names", 'expected a list of up to 5 texts, a name per rank ("" keeps the monster\'s)')
+    else
+      for k = 1, #n do
+        if type(n[k]) ~= "string" and n[k] ~= NULL then
+          add(c, place .. ".names[" .. (k - 1) .. "]", "expected a text")
+        end
+      end
+    end
+  end
+end
 
 local LAYERS = { wallpaper = true, background = true, portrait = true, mini = true, cg = true }
 function COMPLEX.layers(c, v, place)
@@ -494,12 +603,13 @@ function COMPLEX.choice(c, v, place, trail)
 end
 
 -- Each step: its main value's type, its options, and an option it needs.
-local LINE = { text = "text", name = "str", hide_face = "bool", page = "bool", wait = "bool" }
+local LINE = { text = "text", name = "str", hide_face = "bool", page = "bool", wait = "bool",
+  voice = "voice" }
 local PICTURE = { effect = "uint", time = "uint" }
 local STEP = {
   say = { "face", LINE, need = "text" },
   think = { "face", LINE, need = "text" },
-  narrate = { "text", { paper = "bool", page = "bool", wait = "bool" } },
+  narrate = { "text", { paper = "bool", page = "bool", wait = "bool", voice = "voice" } },
   clear_text = { "on" },
   speed = { "speed" },
   background = { "picture", PICTURE },
@@ -524,6 +634,8 @@ local STEP = {
   wait_click = { "on" },
   world_map = { "place" },
   credits = { "credits", { into = "name" } },
+  fight = { "fight", { into = "name" } },
+  item = { "item", { place = "storage", fanfare = "fanfare", into = "name" } },
   choice ={ "choice", { into = "name", x = "int", y = "int" } },
   ["if"] = { "condition", { ["then"] = "steps", ["else"] = "steps" }, need = "then" },
   flag = { "flag" },

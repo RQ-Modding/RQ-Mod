@@ -8,8 +8,9 @@
 -- the call stack, so the read flags of its lines, its pictures (rq.image.add), its sounds' files
 -- (rq.sound.add, 2.78.0), io.open and rq.log's tag are the mod's, also when it plays from
 -- rq.scene.start or from the preview. A cast entry's beeps go to its lines as rq.SceneTextOpts.beeps,
--- checked first by beeps.lua's parser (beeps) so a refusal names its place.
-local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps = ...
+-- checked first by beeps.lua's parser (beeps) so a refusal names its place. A line's voice (2.82.0)
+-- is made a number by scene.lua's resolver (lines.voice) the same way.
+local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps, lines = ...
 local scene = rq.scene
 local NULL, ARRAY = check.NULL, check.ARRAY
 local is_array, is_int, is_name, is_place = check.is_array, check.is_int, check.is_name, check.is_place
@@ -38,7 +39,7 @@ end
 
 -- A game name (rq.ids), a number, or a mod's own id, as the number (or for a quest, the id) the
 -- game's calls take; nil and why when there is none.
-local KIND_TEXT = { quest = "quest", chara = "character", item = "item" }
+local KIND_TEXT = { quest = "quest", chara = "character", item = "item", monster = "monster" }
 local function find_game(kind, v)
   if is_int(v) then return v end
   local ok, no, why = pcall(rq.ids.find, kind, v)
@@ -49,6 +50,9 @@ local function find_game(kind, v)
   elseif kind == "item" then
     local n = rq.item.no(v)
     if n then return n end
+  elseif kind == "monster" then
+    local ok2, n = pcall(rq.monster.no, v)
+    if ok2 and n then return n end
   elseif kind == "quest" then
     local ok2, n = pcall(rq.quests.no, v)
     if ok2 and n then return v end
@@ -137,6 +141,19 @@ local function sound(st, v, place)
     if not ok then fail(st, place, (tostring(r):gsub("^rq%.sound%.add: ", ""))) end
     no = r
     st.sounds[v] = no
+  end
+  return no
+end
+
+-- A line's voice (2.82.0): the game's sound number, or a file of the mod's folder on the Voice mixer.
+local function voice(st, v, place)
+  if v == nil then return nil end
+  local no = st.voices[v]
+  if not no then
+    local why
+    no, why = lines.voice(v)
+    if not no then fail(st, place .. ".voice", why) end
+    st.voices[v] = no
   end
   return no
 end
@@ -270,11 +287,12 @@ local function line(st, step, place, kind)
   face = picture(st, face)
   if step.name ~= nil then name = step.name end
   if name ~= nil then name = fill(st, name, place) end
-  local o = { name = name, page = step.page, beeps = bp }
+  local o = { name = name, page = step.page, beeps = bp, voice = voice(st, step.voice, place) }
   if step.hide_face then o.face = false end
   show_pages(st, pages(step.text), step.wait, place, function(text, w)
     o.wait = w
     st.s[kind](face, text, o)
+    o.voice = nil -- the voice with the line's first page
   end)
 end
 
@@ -282,10 +300,11 @@ local DO = {}
 function DO.say(st, step, place) line(st, step, place, "say") end
 function DO.think(st, step, place) line(st, step, place, "think") end
 function DO.narrate(st, step, place)
-  local o = { paper = step.paper, page = step.page }
+  local o = { paper = step.paper, page = step.page, voice = voice(st, step.voice, place) }
   show_pages(st, pages(step.narrate), step.wait, place, function(text, w)
     o.wait = w
     st.s.narrate(text, o)
+    o.voice = nil
   end)
 end
 function DO.clear_text(st) st.s.clear_text() end
@@ -374,6 +393,70 @@ function DO.credits(st, step, place)
     fail(st, place, (tostring(r):gsub("^rq%.scene%.credits: ", "")))
   end
   if step.into then st.vars[step.into] = r end
+end
+-- While a recollection of CG mode replays, a fight and an item are passed by, logged once a play:
+-- nothing fought or given, as the save stays as it was; into gets nothing.
+local function passed_by(st, step, place)
+  if not replaying() then return false end
+  if not st.passed then
+    st.passed = true
+    rq.log(st.f.path .. ": " .. place .. ": a recollection replays: its fights and items are passed by")
+  end
+  if step.into then st.vars[step.into] = nil end
+  return true
+end
+-- A fight (2.82.0): rq.scene.fight with the file's monsters by name, its values in the names, and
+-- its first value ("won", "lost" or "other") into a value.
+function DO.fight(st, step, place)
+  if passed_by(st, step, place) then return end
+  local v = step.fight
+  local opts = {}
+  for _, k in ipairs({ "group", "background", "music", "boss", "strong", "double_hp", "escape", "gold", "exp" }) do
+    opts[k] = unnull(v[k])
+  end
+  if v.enemies then
+    opts.enemies = {}
+    for i = 1, #v.enemies do
+      local m = unnull(v.enemies[i])
+      if m == nil then
+        m = 0
+      elseif not is_int(m) then
+        local no, why = find_game("monster", m)
+        if not no then fail(st, place .. ".fight.enemies[" .. (i - 1) .. "]", why) end
+        m = no
+      end
+      opts.enemies[i] = m
+    end
+  end
+  if v.names then
+    opts.names = {}
+    for i = 1, #v.names do
+      local n = unnull(v.names[i])
+      opts.names[i] = n ~= nil and fill(st, n, place) or ""
+    end
+  end
+  local ok, r = pcall(st.s.fight, opts)
+  if not ok then
+    if tostring(r):find(TITLE, 1, true) then error(r, 0) end
+    fail(st, place, (tostring(r):gsub("^rq%.scene%.fight: ", "")))
+  end
+  if step.into then st.vars[step.into] = r end
+end
+-- An item handed over (2.82.0): rq.item.give, then rq.scene.item's moment; its instance into a value.
+function DO.item(st, step, place)
+  if passed_by(st, step, place) then return end
+  local no, why = find_game("item", step.item)
+  if not no then fail(st, place .. ".item", why) end
+  local ii, err = rq.item.give(no, { place = unnull(step.place) })
+  if not ii then fail(st, place, "the item was not made: " .. tostring(err)) end
+  local jingle = unnull(step.fanfare)
+  if jingle ~= nil and jingle ~= false then jingle = sound(st, jingle, place .. ".fanfare") end
+  local ok, r = pcall(st.s.item, ii, { jingle = jingle })
+  if not ok then
+    if tostring(r):find(TITLE, 1, true) then error(r, 0) end
+    fail(st, place, (tostring(r):gsub("^rq%.scene%.item: ", "")))
+  end
+  if step.into then st.vars[step.into] = ii end
 end
 function DO.flag(st, step) scene.seen(step.flag, true) end
 function DO.unflag(st, step) scene.seen(step.unflag, false) end
@@ -520,7 +603,7 @@ end
 -- Runs as the mod. An error is logged with the mod's tag and ends the scene, as a Lua scene's does;
 -- the title's goes on up.
 local function run(f, doc, c, s)
-  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, musics = {}, beeps = {}, stopped = false }
+  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, musics = {}, beeps = {}, voices = {}, stopped = false }
   if f.vars then
     for k, v in pairs(f.vars) do st.vars[k] = v end
   end

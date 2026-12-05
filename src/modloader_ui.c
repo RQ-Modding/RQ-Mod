@@ -2841,6 +2841,7 @@ static const char *cfg_check_label(int panel, int index)
 		case 3: return "Mute jingle";
 		case 4: return "Mute system sounds";
 		case 5: return "Keep playing sound when the window is in the background";
+		case 6: return "Mute voices"; /* RQ MOD's Voices row (2.82.0) */
 		}
 	}
 	if (panel == CFG_WIN) {
@@ -2929,6 +2930,7 @@ static const char *cfg_slider_label(int panel, int index)
 		case 2: return "Sound effect volume";
 		case 3: return "Jingle volume";
 		case 4: return "System sound volume";
+		case 5: return "Voice volume"; /* RQ MOD's Voices row (2.82.0) */
 		}
 	}
 	switch (index) {

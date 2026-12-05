@@ -1089,17 +1089,20 @@ static const char lua_layer[] =
 "  o = o or {}\n"
 "  local f = o.page and 'セリフＥ' or (o.face == false and 'セリフ２' or 'セリフ')\n"
 "  call(f, face, o.name or '')\n"
+"  if o.voice then call('VOICE', o.voice) end\n"
 "  text_lines(text, o.wait)\n"
 "end\n"
 "function scene.think(face, text, o)\n"
 "  o = o or {}\n"
 "  local f = o.page and '思考Ｅ' or (o.face == false and '思考２' or '思考')\n"
 "  call(f, face, o.name or '')\n"
+"  if o.voice then call('VOICE', o.voice) end\n"
 "  text_lines(text, o.wait)\n"
 "end\n"
 "function scene.narrate(text, o)\n"
 "  o = o or {}\n"
 "  call(o.paper and 'ト書き_paper' or (o.page and 'ト書きＥ' or 'ト書き'))\n"
+"  if o.voice then call('VOICE', o.voice) end\n"
 "  text_lines(text, o.wait)\n"
 "end\n"
 "function scene.text(s) say_line(tostring(s)) end\n"
@@ -1813,7 +1816,7 @@ int rq_scene_cmd(const char *cmd, const char *args, char **out, char *err, int e
 
 void rq_scene_open(lua_State *L, int rq_index)
 {
-	int check, beeps;
+	int check, beeps, voice;
 
 	lua_getfield(L, rq_index, "ain");
 	lua_pushcfunction(L, l_call);
@@ -1857,11 +1860,13 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, l_menu_open);
 	lua_pushcfunction(L, rq_lua_menu_comment);
 	rq_private_push(L);
-	if (lua_pcall(L, 4, 0, 0) != LUA_OK) {
+	if (lua_pcall(L, 4, 1, 0) != LUA_OK) {
 		rq_log("scene: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;
 	}
+	/* its voice resolver for a scene file's lines (2.82.0) */
+	voice = lua_gettop(L);
 	/* A face's beeps (lua/beeps.lua, loader 2.78.0): rq.scene.beeps and a line's beeps, over say and
 	 * think; it gives its parser to scene_file.lua for a cast entry's beeps. */
 	if (luaL_loadbuffer(L, rq_beeps_lua, rq_beeps_lua_len, "=beeps") != LUA_OK) {
@@ -1883,7 +1888,7 @@ void rq_scene_open(lua_State *L, int rq_index)
 	if (luaL_loadbuffer(L, rq_scene_check_lua, rq_scene_check_lua_len, "=scene_check") != LUA_OK
 	    || lua_pcall(L, 0, 1, 0) != LUA_OK) {
 		rq_log("scene_check: %s", lua_tostring(L, -1));
-		lua_pop(L, 2);
+		lua_pop(L, 3);
 		return;
 	}
 	check = lua_gettop(L);
@@ -1905,7 +1910,7 @@ void rq_scene_open(lua_State *L, int rq_index)
 	}
 	if (luaL_loadbuffer(L, rq_scene_file_lua, rq_scene_file_lua_len, "=scene_file") != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
-		lua_pop(L, 4);
+		lua_pop(L, 5);
 		return;
 	}
 	lua_pushvalue(L, rq_index);
@@ -1917,11 +1922,12 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushvalue(L, check);
 	lua_pushvalue(L, check + 1);
 	lua_pushvalue(L, beeps);
-	if (lua_pcall(L, 9, 0, 0) != LUA_OK) {
+	lua_pushvalue(L, voice);
+	if (lua_pcall(L, 10, 0, 0) != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 	}
-	lua_pop(L, 3);
+	lua_pop(L, 4);
 }
 
 #endif /* RQ_MODLOADER */

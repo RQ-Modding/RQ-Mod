@@ -274,6 +274,8 @@ int rq_lua_sound_set_volume(struct lua_State *L);
 int rq_lua_sound_add(struct lua_State *L);
 bool rq_sound_added(int no);
 struct channel *rq_sound_open(int no);
+/* 2.82.0: the mixer an added sound plays on (rq.sound.add's mixer), 0 for no added number. */
+int rq_sound_group(int no);
 void rq_sound_private(struct lua_State *L, int priv);
 void rq_texts_private(struct lua_State *L, int priv);
 int rq_lua_battle_states(struct lua_State *L);

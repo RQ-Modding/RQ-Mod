@@ -104,6 +104,8 @@ static struct mixer *mixers = NULL;
 static int nr_mixers = 0;
 // rqmod: sounds with no .wai entry (Flash, 3D) play here, not straight on Master.
 static int se_mixer = 0;
+// rqmod: the mixer named Voice, -1 when the game has none (a mod's voice files play on it).
+static int voice_mixer = -1;
 
 static SDL_AudioDeviceID audio_device = 0;
 static bool mixer_persist_ready = false;
@@ -758,7 +760,16 @@ void mixer_init(void)
 		parent->children = xrealloc_array(parent->children, parent->nr_children, parent->nr_children+1, sizeof(struct mixer*));
 		parent->children[parent->nr_children++] = &mixers[i];
 		if (!strcmp(mixers[i].name, "Voice") || !strcmp(mixers[i].name, SJIS_VOICE)) {
+#ifdef RQ_MODLOADER
+			// rqmod: Rance Quest lists Jingle and Beep Voice after Voice, and voices nothing; the
+			// game never shows Voice's volume (its ini fixes it at 100). Config's Voices row
+			// (lua/config.lua) sets it for the mods' voiced lines alone, so it is no parent here:
+			// as one, it turned the jingles and the beeps down with it.
+			if (voice_mixer < 0)
+				voice_mixer = i;
+#else
 			parent = &mixers[i];
+#endif
 		}
 		if (!se_mixer && is_se_mixer_name(mixers[i].name))
 			se_mixer = i;
@@ -817,6 +828,26 @@ void mixer_init(void)
 	audio_device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
 	SDL_PauseAudioDevice(audio_device, 0);
 }
+
+#ifdef RQ_MODLOADER
+/* rqmod: the Voice mixer and the sound effect mixer, for rq.sound.add's files. */
+int mixer_voice(void)
+{
+	return voice_mixer;
+}
+
+int mixer_se(void)
+{
+	return se_mixer;
+}
+
+/* rqmod: a channel opened from data with no list entry plays on mixer n (before it plays). */
+void channel_set_mixer(struct channel *ch, int n)
+{
+	if (ch && n >= 0 && n < nr_mixers && ch->voice < 0)
+		ch->mixer_no = n;
+}
+#endif
 
 int mixer_get_numof(void)
 {

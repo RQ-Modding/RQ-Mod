@@ -10051,9 +10051,11 @@ function town.towns() end
 ---`unlock` unlocked, a click between them, as the game's viewer shows a scene's variations. Its REPLAY
 ---plays its `scene` as the mod: a function, as `rq.scene.play` plays one, or a scene file, whose
 ---`{replay}` is true. While it plays, `rq.cgmode.replaying()` is true, `rq.scene.seen` reads and does
----not write, and `rq.scene.once` and a scene file's `once` play without asking or marking, so the
----save's flags stay as they were; the scene should change nothing else of the save (money, items,
----quests), as a recollection only shows. The music before it comes back after it.
+---not write, `rq.scene.once` and a scene file's `once` play without asking or marking, so the
+---save's flags stay as they were, and a scene file's steps `fight` and `item` are passed by, nothing
+---fought or given (their `into` gets nothing); a function's own code should change nothing else of
+---the save (money, items, quests), as a recollection only shows. The music before it comes back
+---after it.
 ---
 ---Since: 2.82.0
 ---
@@ -10177,8 +10179,9 @@ function cgmode.entries() end
 
 ---Whether a recollection of one of the mods' entries plays now, from CG mode's REPLAY.
 ---
----While it is true, `rq.scene.seen` reads and does not write, and `rq.scene.once` and a scene file's
----`once` play without asking or marking: the save's flags stay as they were.
+---While it is true, `rq.scene.seen` reads and does not write, `rq.scene.once` and a scene file's
+---`once` play without asking or marking, and a scene file's `fight` and `item` are passed by: the
+---save stays as it was. A function's own fights, gold and items are its to guard with it.
 ---
 ---Since: 2.82.0
 ---
@@ -10392,6 +10395,7 @@ scene.cmd = {}
 ---@field paper? boolean `narrate` only: the paper frame.
 ---@field wait? boolean false shows the text without waiting for a click, as for a question above a choice. Default true.
 ---@field beeps? integer|false|rq.SceneBeeps `say` and `think` only: this line's beeps, in the place of its face's, as `rq.scene.beeps` takes them (a game face's number, `false` for none, or two sounds and their waits). Since 2.78.0.
+---@field voice? integer|string The line's voice: a sound number (the game's, or one from `rq.sound.add`), or a sound file of the mod's folder, which `rq.sound.add` gives a number on the Voice mixer. It plays as the line's first letter shows, on the game's voice channel, unless Config's Voices row is muted; the backlog keeps it with the line and plays it again when the line is clicked there. A scene file's line of several pages plays it with its first page. Since 2.82.0.
 
 ---A face's beeps of a mod's own: the sounds the game plays in turn while a line's letters come in.
 ---
@@ -10481,11 +10485,13 @@ function scene.active() end
 ---completes it): `format` (1), `steps`, and optionally `once` (an event flag: the scene plays once per
 ---save) and `cast` (names for faces, with their name plates). Each step is an object named by its one
 ---step key, with its options beside it, such as `{ "say": "pluepet", "text": "\"Hello!\"" }`: lines
----(`say`, `think`, `narrate`, with a list of pages), pictures, music and sounds, the screen's effects,
----`world_map` (the game's map at a place, as a quest's start shows it, `rq.scene.world_map`),
----`choice`, `if`, `flag`, `unflag`, `call` (a function the mod names with `rq.scene.functions`),
----`label`, `goto`, `end` and `cmd`. `{name}` in a line takes a variable: one set by `into` (a
----choice's pick, a call's result) or given in `opts.vars`.
+---(`say`, `think`, `narrate`, with a list of pages and a `voice`), pictures, music and sounds, the
+---screen's effects, `world_map` (the game's map at a place, as a quest's start shows it,
+---`rq.scene.world_map`), `credits` (`rq.scene.credits`), `fight` (`rq.scene.fight`), `item` (an item
+---given and shown, `rq.item.give` and `rq.scene.item`), `choice`, `if`, `flag`, `unflag`, `call` (a
+---function the mod names with `rq.scene.functions`), `label`, `goto`, `end` and `cmd`. `{name}` in a
+---line takes a variable: one set by `into` (a choice's pick, a call's result, a fight's result, an
+---item's instance) or given in `opts.vars`.
 ---
 ---Nothing is read here: the file is read and checked each time it plays, so an edit shows at the next
 ---play. A file with problems does not play; they are logged, each with its place
@@ -10517,6 +10523,8 @@ function scene.active() end
 ---Changed: 2.61.0 `from` takes a step's place as well as a label.
 ---Changed: 2.62.0 The `world_map` step.
 ---Changed: 2.62.1 `rqmod-ctl playscene` takes a value in single quotes as a text.
+---Changed: 2.79.0 The `credits` step.
+---Changed: 2.82.0 The `fight` and `item` steps, and a line's `voice`.
 ---
 ---```lua
 ----- scenes/delivery.json:
@@ -10613,25 +10621,30 @@ function scene.seen(id, set) end
 ---
 ---A newline in `text` breaks the line.
 ---
+---Raises an error for a `voice` that is not a sound the game has or a sound file it can read.
+---
 ---Since: 0.18.0
+---Changed: 2.82.0 `opts.voice`.
 ---@param face integer The face CG number.
 ---@param text string The line.
----@param opts? rq.SceneTextOpts Name plate, frame and wait.
+---@param opts? rq.SceneTextOpts Name plate, frame, wait, beeps and voice.
 function scene.say(face, text, opts) end
 
 ---Shows a character's thought and waits for a click.
 ---
 ---Since: 0.18.0
+---Changed: 2.82.0 `opts.voice`.
 ---@param face integer The face CG number.
 ---@param text string The thought.
----@param opts? rq.SceneTextOpts Name plate, frame and wait.
+---@param opts? rq.SceneTextOpts Name plate, frame, wait, beeps and voice.
 function scene.think(face, text, opts) end
 
 ---Shows narration and waits for a click.
 ---
 ---Since: 0.18.0
+---Changed: 2.82.0 `opts.voice`.
 ---@param text string The narration.
----@param opts? rq.SceneTextOpts Frame and wait.
+---@param opts? rq.SceneTextOpts Frame, wait and voice.
 function scene.narrate(text, opts) end
 
 ---Adds text to the open frame without waiting.
@@ -11037,7 +11050,8 @@ function scene.choice(items, opts) end
 ---It plays the game's jingle (1008 by default) and opens the game's item window with the item's
 ---icon, name, level and effects (`Ｒ８どこかからアイテム`, as for an event's reward or the dice's
 ---prize). It only shows the item: put it where it goes with `rq.item.give`, `rq.item.set` or
----`rq.item.store` first.
+---`rq.item.store` first. A scene file's step `item` gives the item and shows it (since 2.82.0), its
+---jingle under the key `fanfare`.
 ---
 ---Raises an error when `ii` is not a whole number or not an item instance, when `o` is not a table,
 ---or when `jingle` is neither a number nor false.
@@ -11054,6 +11068,40 @@ function scene.choice(items, opts) end
 ---@param ii integer The item instance.
 ---@param o? {jingle?: integer|false} `jingle`: the jingle number, or false for none. Default 1008.
 function scene.item(ii, o) end
+
+---Plays a fight inside a scene and goes on with the scene after its result screens.
+---
+---It takes `rq.battle.start`'s options and gives its two values. Before the fight it clears the
+---message window; after it, it shows the scene's pictures again (its wallpaper, background, CG,
+---mini picture and portrait, as the scene left them) with a fade, and plays the track the scene
+---played. Call it from a scene: `rq.scene.play`, `start`, `once` or a scene file (its step `fight`).
+---
+---A lost fight goes on as `rq.battle.start` leaves it: the scene goes on, with the party as the
+---fight left it; what a loss does is the scene's to say.
+---
+---Raises an error outside a scene and for what `rq.battle.start` refuses, its message starting
+---with `rq.scene.fight:`.
+---
+---Costs: nothing until it is called; six of the game's calls before the fight and up to six after.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.scene.start(function(s)
+---  s.background(5280)
+---  s.say(2020, "Something moves in the dark.")
+---  local how = s.fight({ enemies = { 0, rq.ids.monster.COCKROACH, 0 }, background = 1 })
+---  if how == "won" then
+---    s.say(2020, "That was close.")
+---  else
+---    s.say(2020, "We have to fall back.")
+---  end
+---end)
+---```
+---@param opts rq.FightOpts The fight, as `rq.battle.start` takes it.
+---@return "won"|"lost"|"other" result As `rq.battle.start`'s.
+---@return rq.FightResult info As `rq.battle.start`'s.
+function scene.fight(opts) end
 
 ---Runs `fn` before a game scene or command.
 ---
@@ -13578,20 +13626,28 @@ function sound.play(src, opts) end
 ---memory after the first. The same file gives the same number while the game runs; the numbers are
 ---made again at each start, so a save keeps none (call it from `init.lua`).
 ---
+---With `mixer = "voice"` the file plays on the game's Voice mixer, which Config's sound tab sets
+---in its Voices row, as a voice (`rq.SceneTextOpts.voice`): the game's voice channel, the backlog's
+---replay and its mute follow it. The same file gives one number on each mixer.
+---
 ---Raises an error for a missing file, a path out of the mod folder, a file that is not a sound the
----game can read, or past 4096 files.
+---game can read, past 4096 files, or a `mixer` other than `"voice"` or `"sound"`.
 ---
 ---Costs: one comparison more for each sound the game asks for by number.
 ---
 ---Since: 2.78.0
+---Changed: 2.82.0 `opts.mixer`.
 ---
 ---```lua
 ---local tick = rq.sound.add("sounds/tick.wav")
 ---rq.scene.sound(tick)
+---local hello = rq.sound.add("voice/hello.ogg", { mixer = "voice" })
+---rq.scene.start(function(s) s.say(2020, "Hello.", { voice = hello }) end)
 ---```
 ---@param path string A path in the mod folder.
+---@param opts? {mixer?: "sound"|"voice"} `mixer`: the mixer it plays on. Default `"sound"`, the sound effects'.
 ---@return integer no The sound number.
-function sound.add(path) end
+function sound.add(path, opts) end
 
 ---Plays a sound kept inside a Flash file.
 ---

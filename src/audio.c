@@ -467,6 +467,12 @@ int bgm_prepare_from_archive_data(int id, int metadata_no, struct archive_data *
 
 int wav_get_group_num_from_data_num(int no)
 {
+#ifdef RQ_MODLOADER
+	// rq.sound.add: the mixer the mod's file plays on (the Voice mixer for a voice), which the
+	// game's voice asks to know whether it is muted (SYS_IsMuteVoice).
+	if (no >= RQ_SOUND_FIRST)
+		return rq_sound_group(no);
+#endif
 	struct wai *wai = wai_get(no);
 	return wai ? wai->channel : 0;
 }
