@@ -172,9 +172,6 @@ static enum sact_keycode sdl_to_sact_key(SDL_Scancode scancode, SDL_Keymod modif
 bool mouse_focus = true;
 bool keyboard_focus = true;
 
-#define MAX_CONTROLLERS 4
-static SDL_GameController *controllers[MAX_CONTROLLERS];
-
 #ifdef __ANDROID__
 struct deferred_keyevent {
 	STAILQ_ENTRY(deferred_keyevent) entry;
@@ -209,12 +206,18 @@ static enum sact_keycode sdl_to_sact_button(int button)
 	}
 }
 
+/* A key held by the keyboard or by the pad (pad.c, 2.84.0): down while either holds it. */
+static inline bool key_held(enum sact_keycode code)
+{
+	return key_state[code] || (pad_held && pad_keys[code]);
+}
+
 bool key_is_down_raw(enum sact_keycode code)
 {
 	if (code < 0 || code >= VK_NR_KEYCODES) {
 		return false;
 	}
-	return key_state[code];
+	return key_held(code);
 }
 
 static volatile int agent_input;
@@ -241,7 +244,7 @@ bool key_is_down(enum sact_keycode code)
 	if (rq_debug_swallows((int)code))
 		return false;
 #endif
-	return key_state[code];
+	return key_held(code);
 }
 
 static void agent_hold_focus(void);
@@ -252,6 +255,8 @@ void key_set_state(int code, int down)
 		return;
 	agent_hold_focus();
 	key_state[code] = down != 0;
+	if (down)
+		pad_note_input(1);
 }
 
 int agent_input_active(void)
@@ -344,6 +349,7 @@ void mouse_set_pos(int x, int y)
 	px = (x + 0.5) * sdl.viewport.w / sdl.w + sdl.viewport.x;
 	py = (y + 0.5) * sdl.viewport.h / sdl.h + sdl.viewport.y;
 	window_scale(&sx, &sy);
+	pad_note_warp();
 	SDL_WarpMouseInWindow(sdl.window, (int)(px / sx), (int)(py / sy));
 }
 
@@ -353,6 +359,7 @@ void mouse_force_pos(int x, int y)
 	forced_y = y;
 	forced_mouse = 1;
 	agent_hold_focus();
+	pad_note_input(2);
 	mouse_set_pos(x, y);
 }
 
@@ -423,6 +430,8 @@ static void key_event(SDL_KeyboardEvent *e, bool pressed)
 	enum sact_keycode code = sdl_to_sact_key(e->keysym.scancode, e->keysym.mod);
 	if (code) {
 		key_state[code] = pressed;
+		if (pressed)
+			pad_note_input(1);
 		if (pressed && key_handler)
 			key_handler(code);
 	}
@@ -435,6 +444,8 @@ static void mouse_event(SDL_MouseButtonEvent *e)
 		return;
 	if (code)
 		key_state[code] = e->state == SDL_PRESSED;
+	if (e->state == SDL_PRESSED)
+		pad_note_input(2);
 #ifdef DEBUGGER_ENABLED
 	if (e->button == SDL_BUTTON_MIDDLE && e->state == SDL_PRESSED
 			&& (dbg_start_in_debugger || dbg_dap))
@@ -598,7 +609,7 @@ static float joy_calc_trigger(int left, int right)
 
 bool joy_get_stick_status(int controller, int type, float *deg, float *pow)
 {
-	SDL_GameController *ctrl = controllers[controller];
+	SDL_GameController *ctrl = controller == 0 ? pad_controller() : NULL;
 	if (!ctrl)
 		goto invalid;
 	if (type == 0) {
@@ -771,6 +782,8 @@ static void handle_window_event(SDL_Event *e)
 	case SDL_WINDOWEVENT_FOCUS_LOST:
 		if (!agent_input)
 			keyboard_focus = false;
+		/* SDL sends no pad events without the focus: what the pad held is let go. */
+		pad_focus_lost();
 		break;
 	case SDL_WINDOWEVENT_SIZE_CHANGED:
 		gfx_update_screen_scale();
@@ -859,6 +872,11 @@ void handle_events(void)
 			break;
 		case SDL_MOUSEWHEEL:
 			wheel_step(e.wheel.y);
+			pad_note_input(2);
+			break;
+		case SDL_MOUSEMOTION:
+			if (e.motion.which != SDL_TOUCH_MOUSEID)
+				pad_note_input(2);
 			break;
 		case SDL_FINGERDOWN:
 			if (SDL_GetNumTouchFingers(e.tfinger.touchId) >= 2) {
@@ -901,16 +919,21 @@ void handle_events(void)
 					scroll_gesture_y = e.mgesture.y;
 				}
 			}
+			break; // RQ MOD 2.84.0: it fell into CONTROLLERDEVICEADDED, opening a pad by a wrong index
+		/* RQ MOD 2.84.0: the pad is pad.c's, opened by the Gamepad setting; a pad removed is let
+		 * go, and only the player's pad (its instance id) presses anything. */
 		case SDL_CONTROLLERDEVICEADDED:
-			if (e.cdevice.which < MAX_CONTROLLERS)
-				controllers[e.cdevice.which] = SDL_GameControllerOpen(e.cdevice.which);
+		case SDL_CONTROLLERDEVICEREMOVED:
+			pad_event(&e);
 			break;
 		case SDL_CONTROLLERAXISMOTION:
-			controller_axis_event(&e.caxis);
+			if (pad_event(&e))
+				controller_axis_event(&e.caxis);
 			break;
 		case SDL_CONTROLLERBUTTONUP:
 		case SDL_CONTROLLERBUTTONDOWN:
-			controller_button_event(&e.cbutton);
+			if (pad_event(&e) && e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX)
+				controller_button_event(&e.cbutton);
 			break;
 		case SDL_TEXTINPUT:
 			if (!input_handler) {
@@ -934,6 +957,7 @@ void handle_events(void)
 			break;
 		}
 	}
+	pad_update();
 	if (dbg_dap)
 		dbg_dap_handle_messages();
 	rq_prof_end(RQ_PROF_INPUT);

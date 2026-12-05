@@ -270,6 +270,18 @@ static int rq_agent_do(const char *line_in, char *err, int errsz, char **extra)
 			free(json);
 		return 1;
 	}
+	if (!_stricmp(cmd, "pad")) {
+		/* pad press|hold|let BUTTON, stick|trigger left|right ..., release, status (2.84.0):
+		 * the agent's pad, standing in for a real one until release (modloader_pad.c). */
+		char *answer = NULL;
+		if (!rq_pad_cmd(p, rq_ui_paused(), &answer, err, errsz))
+			return 0;
+		if (extra)
+			*extra = answer;
+		else
+			free(answer);
+		return 1;
+	}
 	if (rq_ui_paused() && is_input_cmd(cmd)) {
 		if (err)
 			snprintf(err, errsz, "paused");

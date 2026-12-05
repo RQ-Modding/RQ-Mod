@@ -10,8 +10,9 @@
 -- mod's store; as_mod (modloader_roster.c) files those store calls under the mod.
 -- Other 2 itself shows the engine's own settings as the 3D tab shows its own (2.68.0), with or
 -- without mods: the window's magnification filter, the 3D at the window's size and Discord Rich
--- Presence, which filter, sharp and discord (modloader_config.c) read and set.
-local rq, set_tab, set_mods, as_mod, filter, sharp, discord = ...
+-- Presence, and the gamepad (2.84.0), which filter, sharp, discord and gamepad (modloader_config.c)
+-- read and set.
+local rq, set_tab, set_mods, as_mod, filter, sharp, discord, gamepad = ...
 local ui = rq.uikit
 local hook = rq.ain.hook
 
@@ -294,11 +295,12 @@ end
 -- in the game's font 258 at size 20, a row every 20 pixels, red under the mouse and blue when
 -- picked; a setting is picked by a click, the mouse over it only marks it. Other 2 shows the
 -- engine's own settings the same way: the window's magnification filter
--- (2.65.2, FSR 1 since 2.68.0), the 3D at the window's size (2.67.0) and Discord Rich Presence
+-- (2.65.2, FSR 1 since 2.68.0), the 3D at the window's size (2.67.0), Discord Rich Presence
 -- (before 2.68.0 rows of checkboxes under the game's own two, Discord's a third checkbox the engine
--- wrote into the game's code). The boxes are copied from the 3D tab's picture into Other 2's (CG
+-- wrote into the game's code) and the gamepad (2.84.0). The boxes are copied from the 3D tab's picture into Other 2's (CG
 -- 40007, other2_cg above); the rows are the kit's lists, so the keys and agents reach them.
--- filter, sharp and discord (modloader_config.c) read and set each setting. The engine's own, so
+-- filter, sharp, discord and gamepad (modloader_config.c) read and set each setting; a comment may be
+-- a function, read as the setting is drawn. The engine's own, so
 -- its hooks are placed when the game starts.
 local SETTINGS = {
   {
@@ -347,6 +349,23 @@ local SETTINGS = {
     values = {
       { id = "off", text = "Disabled", about = "Nothing is shown on Discord." },
       { id = "on", text = "Enabled", about = "Shown while the game runs." },
+    },
+  },
+  {
+    id = "gamepad", text = "Gamepad",
+    comment = function()
+      local i = rq.pad.info()
+      return "Plays the game with a gamepad: A is OK, B cancels, X hides the message window, Y "
+        .. "skips, LB and RB page the backlog and lists, Back opens the back scene, Start opens "
+        .. "Config, the triggers turn the wheel. "
+        .. (i.connected and ("Connected: " .. i.name .. ".") or "No gamepad connected.")
+    end,
+    get = function() return gamepad() and "on" or "off" end,
+    set = function(v) gamepad(v == "on") end,
+    values = {
+      { id = "off", text = "Disabled", about = "The game reads no gamepad." },
+      { id = "on", text = "Enabled",
+        about = "The first gamepad connected plays, beside the keys and the mouse." },
     },
   },
 }
@@ -455,7 +474,12 @@ local function draw_block()
     if ok then cur = i end
   end
   local lines = {}
-  wrap(s.comment, lines)
+  local comment = s.comment
+  if type(comment) == "function" then
+    local ok, text = pcall(comment)
+    comment = ok and text or ""
+  end
+  wrap(comment, lines)
   local about = s.values[hovered_value(s, #s.values) or cur or 0]
   if about and about.about then
     lines[#lines + 1] = ""

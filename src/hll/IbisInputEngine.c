@@ -33,22 +33,30 @@ bool IbisInputEngine_Mouse_HideCursorByGame(bool hide)
 //void Mouse_HideByStepMessage(void);
 HLL_QUIET_UNIMPLEMENTED(, void, IbisInputEngine, Mouse_HideByStepMessage);
 
+/* RQ MOD 2.84.0: the pad (pad.c). Rance Quest asks Joystick_IsKeyDown for AliceSoft's pad codes
+ * (1 to 4 the directions, 5 to 12 the buttons) in its library's message parts, always device 0,
+ * and clears the capture after each update; it never calls GetNumofDevice or GetAxis. */
 static void IbisInputEngine_Joystick_ClearCaptureFlag(void)
 {
-	// TODO
+	pad_clear_capture();
 }
 
-//int IbisInputEngine_Joystick_GetNumofDevice(void);
-HLL_WARN_UNIMPLEMENTED(0, int,  IbisInputEngine, Joystick_GetNumofDevice);
+static int IbisInputEngine_Joystick_GetNumofDevice(void)
+{
+	return pad_device_count();
+}
 
 bool IbisInputEngine_Joystick_IsKeyDown(int DeviceNumber, int JoystickCode)
 {
-	// TODO
-	return false;
+	return DeviceNumber == 0 && pad_code_down(JoystickCode);
 }
 
-//float IbisInputEngine_Joystick_GetAxis(int DeviceNumber, int AxisType);
-HLL_WARN_UNIMPLEMENTED(0.0, float, IbisInputEngine, Joystick_GetAxis, int dev, int axis);
+/* SDL's axes: 0 and 1 the left stick, 2 and 3 the right one (-1 to 1, y down), 4 and 5 the
+ * triggers (0 to 1). */
+static float IbisInputEngine_Joystick_GetAxis(int DeviceNumber, int AxisType)
+{
+	return DeviceNumber == 0 ? pad_axis(AxisType) : 0.0f;
+}
 
 HLL_LIBRARY(IbisInputEngine,
 	    HLL_EXPORT(Mouse_GetPos, sact_Mouse_GetPos),

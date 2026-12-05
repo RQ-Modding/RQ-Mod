@@ -174,4 +174,43 @@ void clear_editing_handler(void);
 void register_key_handler(void(*handler)(int));
 void clear_key_handler(void);
 
+/* RQ MOD 2.84.0: the gamepad (src/pad.c). The keys it holds are read beside key_state[]. */
+extern bool pad_keys[VK_NR_KEYCODES];
+extern volatile int pad_held;
+/* The Gamepad setting: SDL's game controller started or stopped at once. */
+void pad_set_enabled(bool on);
+bool pad_enabled(void);
+/* An SDL event (SDL_Event *) of a game controller: true when it is the player's pad's. */
+bool pad_event(void *event);
+/* Once an update, after the events: the pad's keys, the game's codes and the wheel. */
+void pad_update(void);
+void pad_focus_lost(void);
+/* What the player used last: 1 the keys, 2 the mouse (the pad is noted by pad_update). */
+void pad_note_input(int kind);
+/* The mouse was moved by the game or the agent: its motion is not the player's. */
+void pad_note_warp(void);
+/* The player's SDL_GameController, NULL with none or the setting off. */
+void *pad_controller(void);
+/* The game's pad calls: a code (1 to 12) held at this update or since the last clear. */
+bool pad_code_down(int code);
+void pad_clear_capture(void);
+int pad_device_count(void);
+float pad_axis(int axis);
+/* rq.pad and the agent's pad: buttons by name ("a" ... "rt"). */
+int pad_button_from_name(const char *name);
+const char *pad_button_name(int b);
+int pad_button_count(void);
+bool pad_down(int b);
+void pad_stick(int right, float *x, float *y);
+float pad_trigger(int right);
+void pad_agent_button(int b, bool down);
+void pad_agent_stick(int right, float x, float y);
+void pad_agent_trigger(int right, float v);
+void pad_agent_release(void);
+struct pad_info {
+	bool on, connected, agent;
+	const char *name, *kind, *last;
+};
+void pad_get_info(struct pad_info *info);
+
 #endif /* SYSTEM4_INPUT_H */

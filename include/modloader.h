@@ -248,6 +248,9 @@ int rq_ui_cmd_flashdump(const char *args, char **json_out, char *err, int errsz)
  * scenefunctions MOD (2.61.0) and playroom MOD FILE [X,Z[,F]] | stop | status (2.75.0): cmd and its
  * words, answered by the game thread. */
 int rq_scene_cmd(const char *cmd, const char *args, char **out, char *err, int errsz);
+/* rq.pad (2.84.0): pushes its table; rqmod-ctl pad's words (modloader_pad.c). */
+void rq_pad_lua(struct lua_State *L);
+int rq_pad_cmd(char *args, int paused, char **out, char *err, int errsz);
 int rq_lua_battle_set_face(struct lua_State *L);
 int rq_lua_battle_get_face(struct lua_State *L);
 int rq_lua_battle_on_hp(struct lua_State *L);
@@ -637,7 +640,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.83.0"
+#define RQ_VERSION "2.84.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

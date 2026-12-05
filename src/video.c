@@ -536,9 +536,9 @@ int gfx_init(void)
 	if (gfx_initialized)
 		return true;
 
+	// RQ MOD 2.84.0: SDL's game controller is started by the Gamepad setting (pad.c), not by
+	// AliceStart.ini's UseJoypad, which Rance Quest ships off.
 	uint32_t flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
-	if (config.joypad)
-		flags |= SDL_INIT_GAMECONTROLLER;
 #ifdef _WIN32
 	// On a monitor scaled above 100% in Windows, Windows stretched the whole window of a program
 	// that does not know the scale, which blurred everything. In DPI-scaled points the window keeps

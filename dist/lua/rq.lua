@@ -1357,6 +1357,144 @@ function input.release() end
 ---@return integer steps Up is positive, down negative; 0 when the wheel did not move.
 function input.scroll(eat) end
 
+---Reads the gamepad, and drives a pad for the game.
+---
+---A gamepad plays the game as its keys do: each button holds the key that does that thing on the
+---game's screens (A Enter, B Space, X Z, Y Ctrl, LB Page Up, RB Page Down, Back Home, Start Esc,
+---the D-pad and the left stick the arrows, the triggers the mouse wheel), and answers the game's own
+---pad codes in its backlog, back scene and unread skip. So a mod's widgets that take the keys
+---(`rq.uikit.keys`) take the pad too, and `rq.input.key` sees the keys it holds. Config's Other 2
+---turns the gamepad on and off (on by default); while it is off nothing here reads a button.
+---
+---SDL's names are used for every pad: on a PlayStation pad A is Cross and B is Circle, on a Nintendo
+---pad A and B are the buttons so labelled. The first pad connected is the player's.
+---
+---The `set_*` calls press an agent's pad that stands in for the real one until `rq.pad.release`, as
+---a test or an automation would; `rqmod-ctl pad` does the same.
+---
+---Since: 2.84.0
+---@class rq.pad
+local pad = {}
+
+---What `rq.pad.info` gives.
+---
+---Since: 2.84.0
+---@class rq.PadInfo
+---@field on boolean The Gamepad setting is on.
+---@field connected boolean A pad is connected (with the setting on).
+---@field name? string The pad's name, as SDL gives it (`"Xbox Series X Controller"`), while connected.
+---@field kind? "xbox"|"playstation"|"switch"|"other" The pad's kind while connected, for a mod that shows button names.
+---@field last? "pad"|"keys"|"mouse" What the player used last; nil until one is used.
+---@field agent boolean The agent's pad stands in for the real one (`rq.pad.set` or `rqmod-ctl pad`).
+
+---Returns the gamepad's state: the setting, the pad connected and what the player used last.
+---
+---Since: 2.84.0
+---
+---```lua
+---local p = rq.pad.info()
+---local ok = p.last == "pad" and "A" or "Enter"
+---```
+---@return rq.PadInfo info A new table.
+function pad.info() end
+
+---Returns whether a pad button is down on this update.
+---
+---The button names: `"a"`, `"b"`, `"x"`, `"y"`, `"lb"`, `"rb"`, `"back"`, `"start"`, `"l3"`, `"r3"`
+---(the sticks pressed in), `"up"`, `"down"`, `"left"`, `"right"` (the D-pad), `"lt"` and `"rt"` (a
+---trigger past half). It reads the agent's pad while one stands in. A mod that wants a button polls
+---it in `rq.on_frame`; the pad's own keys still go to the game.
+---
+---Raises an error for an unknown name.
+---
+---Since: 2.84.0
+---
+---```lua
+---rq.on_frame(function()
+---  if rq.pad.down("r3") then rq.log("R3 is down") end
+---end)
+---```
+---@param button string A button's name.
+---@return boolean down true while it is down; false while the setting is off.
+function pad.down(button) end
+
+---Returns a stick's position on this update.
+---
+---Under about a quarter of its throw a stick reads 0, so one at rest never drifts; past that the
+---values grow from 0 to 1. y grows downward, as the screen's.
+---
+---Raises an error for a side that is neither `"left"` nor `"right"`.
+---
+---Since: 2.84.0
+---@param stick "left"|"right" The stick.
+---@return number x -1 (left) to 1 (right).
+---@return number y -1 (up) to 1 (down).
+function pad.stick(stick) end
+
+---Returns how far a trigger is pulled on this update.
+---
+---Raises an error for a side that is neither `"left"` nor `"right"`.
+---
+---Since: 2.84.0
+---@param trigger "left"|"right" The trigger.
+---@return number value 0 (let go) to 1 (fully in).
+function pad.trigger(trigger) end
+
+---Presses or lets go of a button of the agent's pad.
+---
+---The agent's pad stands in for the real one from the first `set` call until `rq.pad.release`, and
+---acts as a player's pad: its keys reach the game at the next update. A press lands when the button
+---comes up, as the keys' do, so hold it for a few updates. `"lt"` and `"rt"` pull a trigger fully in.
+---
+---Raises an error for an unknown name.
+---
+---Since: 2.84.0
+---
+---```lua
+---rq.spawn(function()
+---  rq.pad.set("a", true)
+---  rq.wait(100)
+---  rq.pad.set("a", false)
+---end)
+---```
+---@param button string A button's name, as for `rq.pad.down`.
+---@param down boolean true to press it, false to let go.
+---@see rq.pad.release
+function pad.set(button, down) end
+
+---Moves a stick of the agent's pad.
+---
+---The left stick holds the arrows past half its throw (eight ways) and lets go of them under a
+---third. `0, 0` lets the stick go.
+---
+---Raises an error for a side that is neither `"left"` nor `"right"`, or a value out of range.
+---
+---Since: 2.84.0
+---@param stick "left"|"right" The stick.
+---@param x number -1 (left) to 1 (right).
+---@param y number -1 (up) to 1 (down).
+function pad.set_stick(stick, x, y) end
+
+---Pulls a trigger of the agent's pad.
+---
+---Past half a trigger turns the mouse wheel: the left one up, the right one down, a step at once and
+---one every 120 ms, every 60 ms fully in.
+---
+---Raises an error for a side that is neither `"left"` nor `"right"`, or a value out of range.
+---
+---Since: 2.84.0
+---@param trigger "left"|"right" The trigger.
+---@param value number 0 (let go) to 1 (fully in).
+function pad.set_trigger(trigger, value) end
+
+---Gives the pad back to the player.
+---
+---Ends the agent's pad: everything it held is let go, and the real pad, if one is connected, plays
+---again.
+---
+---Since: 2.84.0
+function pad.release() end
+
 
 ---Reads what is on the screen and saves screenshots.
 ---
@@ -12990,6 +13128,7 @@ function encounters.on_encounter(fn) end
 ---@field ain rq.ain
 ---@field dungeon rq.dungeon
 ---@field input rq.input
+---@field pad rq.pad
 ---@field debug rq.debug
 ---@field hud rq.hud
 ---@field saves rq.saves
@@ -13025,7 +13164,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.83.0"
+rq.version = "2.84.0"
 
 rq.units = units
 rq.items = items
@@ -13215,6 +13354,7 @@ function rq.wait_until(cond, limit) end
 rq.ain = ain
 rq.dungeon = dungeon
 rq.input = input
+rq.pad = pad
 rq.ui = ui
 rq.hud = hud
 rq.saves = saves

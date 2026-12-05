@@ -1675,6 +1675,9 @@ static void open_rq(lua_State *L)
 	set_cfn(L, "type", rq_lua_input_type);
 	lua_setfield(L, -2, "input");
 
+	rq_pad_lua(L);
+	lua_setfield(L, -2, "pad");
+
 	lua_newtable(L);
 	set_cfn(L, "get", rq_lua_ui_get);
 	set_cfn(L, "aim", rq_lua_ui_aim);

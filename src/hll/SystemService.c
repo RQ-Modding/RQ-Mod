@@ -232,6 +232,7 @@ static void save_window_settings(void)
 	cJSON_AddItemToObject(root, "scaling_options", opts);
 	cJSON_AddBoolToObject(root, "sharp_3d", gfx_get_sharp_3d());
 	cJSON_AddBoolToObject(root, "hd", gfx_get_hd());
+	cJSON_AddBoolToObject(root, "gamepad", pad_enabled());
 	save_json("WindowSetting.json", root);
 	cJSON_Delete(root);
 	save_window_settings_sav();
@@ -258,6 +259,7 @@ static void load_window_settings_sav(void)
 
 static void load_window_settings(void)
 {
+	bool gamepad = true; // RQ MOD 2.84.0: the Gamepad setting, on unless the player turned it off
 	load_window_settings_sav();
 	cJSON *root = load_json("WindowSetting.json");
 	if (root) {
@@ -277,10 +279,13 @@ static void load_window_settings(void)
 			gfx_set_sharp_3d(cJSON_IsTrue(v));
 		if ((v = cJSON_GetObjectItem(root, "hd")) && cJSON_IsBool(v))
 			gfx_set_hd(cJSON_IsTrue(v));
+		if ((v = cJSON_GetObjectItem(root, "gamepad")) && cJSON_IsBool(v))
+			gamepad = cJSON_IsTrue(v);
 		cJSON_Delete(root);
 	}
 	apply_scaling();
 	apply_sharp_3d(sharp_mode());
+	pad_set_enabled(gamepad);
 }
 
 static bool SystemService_SetWindowSetting(int type, int value)
@@ -551,6 +556,16 @@ void rq_set_sharp_3d(int mode)
 int rq_get_sharp_3d(void)
 {
 	return sharp_mode();
+}
+
+/* The Gamepad setting from Config's Other 2 (2.84.0): SDL's game controller started or stopped
+ * at once, kept in WindowSetting.json as "gamepad". */
+void rq_set_gamepad(int on)
+{
+	if ((on != 0) == pad_enabled())
+		return;
+	pad_set_enabled(on != 0);
+	save_window_settings();
 }
 
 static void SystemService_ModuleInit(void)

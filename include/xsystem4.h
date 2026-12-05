@@ -90,6 +90,8 @@ int rq_get_scaling(void);
 // What is drawn at the window's size: 0 nothing, 1 the 3D, 2 everything (HD mode).
 void rq_set_sharp_3d(int mode);
 int rq_get_sharp_3d(void);
+// The Gamepad setting (2.84.0), saved in WindowSetting.json.
+void rq_set_gamepad(int on);
 
 void sys_show_simple_message_box(unsigned flags, const char *title, const char *msg);
 

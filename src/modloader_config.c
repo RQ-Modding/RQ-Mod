@@ -5,7 +5,7 @@
  * it adds the tab button to the game's button group (a ref argument), tells the agents' view
  * whether Other 2 stands in for the Mods page, and reads and sets the engine's own settings that
  * Other 2 shows (2.68.0, as the 3D tab shows its own): the window's magnification filter, the 3D
- * at the window's size and Discord Rich Presence.
+ * at the window's size, Discord Rich Presence and the gamepad (2.84.0).
  */
 
 #ifdef RQ_MODLOADER
@@ -23,6 +23,7 @@
 #include "system4/utfsjis.h"
 
 #include "xsystem4.h"
+#include "input.h"
 #include "gfx/gfx.h"
 #include "modloader.h"
 #include "modloader_priv.h"
@@ -185,6 +186,16 @@ static int l_discord(lua_State *L)
 	return 1;
 }
 
+/* gamepad([on]): the Gamepad setting (2.84.0), set first when a boolean is given: SDL's game
+ * controller started or stopped at once, saved in WindowSetting.json. */
+static int l_gamepad(lua_State *L)
+{
+	if (!lua_isnoneornil(L, 1))
+		rq_set_gamepad(lua_toboolean(L, 1));
+	lua_pushboolean(L, pad_enabled());
+	return 1;
+}
+
 /* Runs config.lua with rq, the calls above and as_mod (modloader_roster.c); sets rq.config. */
 void rq_config_open(lua_State *L, int rq_index)
 {
@@ -200,7 +211,8 @@ void rq_config_open(lua_State *L, int rq_index)
 	lua_pushcfunction(L, l_filter);
 	lua_pushcfunction(L, l_sharp);
 	lua_pushcfunction(L, l_discord);
-	if (lua_pcall(L, 7, 1, 0) != LUA_OK) {
+	lua_pushcfunction(L, l_gamepad);
+	if (lua_pcall(L, 8, 1, 0) != LUA_OK) {
 		rq_log("config: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 		return;
