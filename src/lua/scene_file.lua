@@ -312,7 +312,20 @@ function DO.flash(st, step) st.s.flash(step.time) end
 function DO.shake(st, step) st.s.shake(step.mode) end
 function DO.shake_face(st, step) st.s.shake_face(step.mode) end
 function DO.shake_portrait(st, step) st.s.shake_portrait(step.mode) end
-function DO.music(st, step) st.s.music(step.music, step.effect, step.time) end
+function DO.music(st, step, place)
+  local v = step.music
+  if type(v) == "string" then
+    local no = st.musics[v]
+    if not no then
+      local ok, r = pcall(rq.music.add, v)
+      if not ok then fail(st, place, (tostring(r):gsub("^rq%.music%.add: ", ""))) end
+      no = r
+      st.musics[v] = no
+    end
+    v = no
+  end
+  st.s.music(v, step.effect, step.time)
+end
 function DO.sound(st, step, place) st.s.sound(sound(st, step.sound, place)) end
 function DO.jingle(st, step, place) st.s.jingle(sound(st, step.jingle, place), step.wait) end
 function DO.wait_click(st) st.s.wait_click() end
@@ -507,7 +520,7 @@ end
 -- Runs as the mod. An error is logged with the mod's tag and ends the scene, as a Lua scene's does;
 -- the title's goes on up.
 local function run(f, doc, c, s)
-  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, beeps = {}, stopped = false }
+  local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, musics = {}, beeps = {}, stopped = false }
   if f.vars then
     for k, v in pairs(f.vars) do st.vars[k] = v end
   end

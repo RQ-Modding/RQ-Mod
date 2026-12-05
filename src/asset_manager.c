@@ -548,12 +548,12 @@ static char *get_base_name(const char *ain_filename)
 	return path;
 }
 
-void asset_manager_init(void)
+/* The game folder's archives by type, as their names say (the ain's name, then B, G, W or D and
+ * a letter for an ALD; BA, WA, Sound, Voice, CG, Flat, Pact or AFF for an AFA). With set_config,
+ * also the folder's .bgi, .wai, .ex and .fnl files into config (asset_manager_init only). */
+static void find_archives(char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX], int ald_count[ASSET_TYPE_MAX],
+		char *afa_filenames[ASSET_TYPE_MAX], bool set_config)
 {
-	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX] = {0};
-	int ald_count[ASSET_TYPE_MAX] = {0};
-	char *afa_filenames[ASSET_TYPE_MAX] = {0};
-
 	UDIR *dir;
 	char *d_name;
 
@@ -604,6 +604,8 @@ void asset_manager_init(void)
 				WARNING("Unhandled ALD file: %s", display_utf0(d_name));
 				break;
 			}
+		} else if (!set_config) {
+			// rq.music.add: the archives alone.
 		} else if (!strcasecmp(ext, "bgi")) {
 			if (config.bgi_path) {
 				WARNING("Multiple bgi files");
@@ -622,7 +624,8 @@ void asset_manager_init(void)
 				goto loop_next;
 			}
 			config.ex_path = path_join(config.game_dir, d_name);
-		} else if (!strcasecmp(ext, "afa")) {
+		}
+		if (!strcasecmp(ext, "afa")) {
 			const char *type = d_name + base_len;
 			if (!strcmp(type, "BA.afa")) {
 				afa_filenames[ASSET_BGM] = path_join(config.game_dir, d_name);
@@ -639,7 +642,7 @@ void asset_manager_init(void)
 			} else if (!strcmp(type, "AFF.afa")) {
 				afa_filenames[ASSET_FLASH] = path_join(config.game_dir, d_name);
 			}
-		} else if (!strcasecmp(ext, "fnl")) {
+		} else if (set_config && !strcasecmp(ext, "fnl")) {
 			if (!config.fnl_path)
 				config.fnl_path = path_join(config.game_dir, d_name);
 		}
@@ -648,6 +651,56 @@ void asset_manager_init(void)
 	}
 	closedir_utf8(dir);
 	free(base);
+}
+
+/* rq.music.add (2.82.0): has[no] for no 1 to n - 1, whether the game's archives of the type hold
+ * that number. Once asset_manager_init has run, its archives are asked; before (a mod's init.lua
+ * runs before it) the type's archives are found as it finds them, opened, asked and closed. */
+void asset_numbers_held(enum asset_type type, bool *has, int n)
+{
+	for (int no = 0; no < n; no++)
+		has[no] = false;
+	if (assets[type]) {
+		for (int no = 1; no < n; no++)
+			has[no] = assets[type]->exists_by_id(assets[type], no);
+		return;
+	}
+	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX] = {0};
+	int ald_count[ASSET_TYPE_MAX] = {0};
+	char *afa_filenames[ASSET_TYPE_MAX] = {0};
+	find_archives(ald_filenames, ald_count, afa_filenames, false);
+
+	int error;
+	if (ald_count[type] > 0) {
+		struct archive *ar = ald_open(ald_filenames[type], ald_count[type], MMAP_IF_64BIT, &error);
+		if (ar) {
+			for (int no = 1; no < n; no++)
+				has[no] = has[no] || archive_exists(ar, no - 1);
+			archive_free(ar);
+		}
+	}
+	if (afa_filenames[type]) {
+		struct afa_archive *ar = afa_open(afa_filenames[type], MMAP_IF_64BIT, &error);
+		if (ar) {
+			for (int no = 1; no < n; no++)
+				has[no] = has[no] || archive_exists(&ar->ar, no - 1);
+			archive_free(&ar->ar);
+		}
+	}
+	for (int t = 0; t < ASSET_TYPE_MAX; t++) {
+		for (int i = 0; i < ALD_FILEMAX; i++)
+			free(ald_filenames[t][i]);
+		free(afa_filenames[t]);
+	}
+}
+
+void asset_manager_init(void)
+{
+	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX] = {0};
+	int ald_count[ASSET_TYPE_MAX] = {0};
+	char *afa_filenames[ASSET_TYPE_MAX] = {0};
+
+	find_archives(ald_filenames, ald_count, afa_filenames, true);
 
 	// open ALD archives
 	ald_init(ASSET_BGM, ald_filenames[ASSET_BGM], ald_count[ASSET_BGM]);

@@ -130,7 +130,15 @@ bool wav_exists(int no)
 #endif
 	return asset_exists(ASSET_SOUND, no);
 }
-bool bgm_exists(int no) { return asset_exists(ASSET_BGM, no); }
+bool bgm_exists(int no)
+{
+#ifdef RQ_MODLOADER
+	// rq.music.add: a mod's track under a number the game has not.
+	if (rq_music_added(no))
+		return true;
+#endif
+	return asset_exists(ASSET_BGM, no);
+}
 
 static int audio_prepare(struct id_pool *pool, int id, enum asset_type type, int no)
 {

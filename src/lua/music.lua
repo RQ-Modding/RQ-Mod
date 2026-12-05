@@ -16,6 +16,9 @@
 -- table (priv.fight_music); it is applied at the fight's own music, after the on_play callbacks.
 -- A town of a mod's own (rq.town, 2.81.0): town.lua answers priv.town_music_of() with the music of
 -- the town the save shows, applied the same way at each town moment.
+-- A mod's own track (rq.music.add, 2.82.0): a file under a number the game has not, up to 200, as
+-- Music mode lists 1 to 200 (its arrays are 201). The C half answers the game's Music_IsExist
+-- for it and opens the file when the game prepares the number, under any replacement on it.
 local rq, c, priv = ...
 local call, hook, global, set_global = rq.ain.call, rq.ain.hook, rq.ain.global, rq.ain.set_global
 
@@ -34,6 +37,9 @@ local from_mod = false    -- rq.music.play is calling the game
 local entries = {}        -- no -> { { mod, full, rel, opts }, ... } in the order they came
 local fight_music         -- { track } or { full, rel, mod }: rq.battle.start's, for its fight
 local once_file           -- { full, rel, mod }: rq.scene.credits' file, for the next SYS_PlayBGM
+local added = {}          -- "<mod>:<path>" -> { no, mod, rel }: rq.music.add's tracks this run
+local added_no = {}       -- no -> the key of the track added under it this run
+local added_names = {}    -- no -> the name Music mode gives a mod's own track
 
 local function mod_id()
   return rq.mod and rq.mod.id and rq.mod.id() or "?"
@@ -301,8 +307,13 @@ end
 local function install_names()
   name_hooked = true
   hook("音楽の名前", { after = function(h)
-    local n = names[h.args[1]]
-    if n and not raw_names then h.result = n.name end
+    local no = h.args[1]
+    local n = names[no]
+    if n and not raw_names then
+      h.result = n.name
+    elseif added_names[no] then
+      h.result = added_names[no]
+    end
   end })
 end
 
@@ -617,7 +628,7 @@ end
 
 function music.info(no)
   track(no, "rq.music.info")
-  local out = { no = no, name = name_of(no), exists = c.exists(no) == true }
+  local out = { no = no, name = name_of(no), exists = c.exists(no) == true, added = added_no[no] ~= nil }
   local r = c.get(no)
   if r then
     out.file, out.mod, out.volume = r.file, r.mod, r.volume
@@ -669,6 +680,154 @@ function music.on_play(fn)
   if not hooked then install() end
   return function() cell.fn = nil end
 end
+
+-- ---- A mod's own tracks (rq.music.add, 2.82.0) ----
+-- The number: the first one free above the game's highest up to 200, then the free ones under it,
+-- free when the game has not the track and no key holds it. It is kept by the track's key
+-- ("<mod>:<path>") in the loader's part of rq.store.global, so it never moves: Music mode's file
+-- (shared by the saves) keeps it unlocked and a save may hold it. A number kept for a key no mod
+-- added this time stays the key's; when the game asks for it, nothing plays and the log says whose.
+
+local ADD_MAX = 200
+local STORE_MOD, ADD_PREFIX = "rq:loader", "musicadd:"
+local ADD_FIELDS = { name = true, loop_start = true, loop_end = true, volume = true }
+local kept          -- no -> key: the numbers the loader's store keeps (read once)
+local game_numbers  -- no -> true: the game's tracks 1 to 200 (read once, from the archive itself
+                    -- while init.lua runs)
+
+local function plain(msg)
+  return (tostring(msg):gsub("^[^\n:]+:%d+: ", ""))
+end
+
+local function read_kept()
+  if kept then return kept end
+  kept = {}
+  local ok, keys = pcall(priv.as_mod, STORE_MOD, rq.store.global.keys)
+  if not ok or type(keys) ~= "table" then return kept end
+  for _, k in ipairs(keys) do
+    if type(k) == "string" and k:sub(1, #ADD_PREFIX) == ADD_PREFIX then
+      local okv, v = pcall(priv.as_mod, STORE_MOD, rq.store.global.get, k)
+      if okv and math.type(v) == "integer" and not kept[v] then kept[v] = k:sub(#ADD_PREFIX + 1) end
+    end
+  end
+  return kept
+end
+
+local function the_game_numbers()
+  if not game_numbers then
+    local t0 = rq.time_ms()
+    game_numbers = c.game_numbers(ADD_MAX + 1)
+    local n = 0
+    for _ in pairs(game_numbers) do n = n + 1 end
+    rq.log(string.format("rq.music.add: the game's %d tracks up to 200 known in %d ms", n, rq.time_ms() - t0))
+  end
+  return game_numbers
+end
+
+local function free_number()
+  local game, keys = the_game_numbers(), read_kept()
+  local top = 0
+  for no in pairs(game) do
+    if no > top then top = no end
+  end
+  local function free(no) return not game[no] and not keys[no] and not added_no[no] end
+  for no = top + 1, ADD_MAX do
+    if free(no) then return no end
+  end
+  for no = 1, math.min(top, ADD_MAX) do
+    if free(no) then return no end
+  end
+  return nil
+end
+
+-- The number the key keeps, else a free one and true: keep_number gives it to the key once the
+-- file is taken, so a refused file keeps none.
+local function number_for(key)
+  local game, keys = the_game_numbers(), read_kept()
+  local ok, v = pcall(priv.as_mod, STORE_MOD, rq.store.global.get, ADD_PREFIX .. key)
+  if ok and math.type(v) == "integer" and v >= 1 and v <= ADD_MAX and not game[v]
+      and (keys[v] == nil or keys[v] == key) and added_no[v] == nil then
+    keys[v] = key
+    return v, false
+  end
+  return free_number(), true
+end
+
+local function keep_number(key, no)
+  local okw, err = pcall(priv.as_mod, STORE_MOD, rq.store.global.set, ADD_PREFIX .. key, no)
+  if not okw then rq.log("rq.music.add: cannot keep " .. key .. "'s number: " .. plain(err)) end
+  read_kept()[no] = key
+end
+
+local function base_name(path)
+  local file = path:match("([^/\\]+)$") or path
+  local stem = file:gsub("%.[^.]*$", "")
+  return stem ~= "" and stem or file
+end
+
+function music.add(path, opts)
+  if type(path) ~= "string" or path == "" then
+    error("rq.music.add: expected a path in the mod's folder", 2)
+  end
+  if opts ~= nil and type(opts) == "table" then
+    for k in pairs(opts) do
+      if not ADD_FIELDS[k] then
+        error("rq.music.add: no option " .. tostring(k) .. ": name, loop_start, loop_end and volume", 2)
+      end
+    end
+  end
+  opts = check_opts(opts, "rq.music.add")
+  local name = opts.name
+  if name ~= nil and (type(name) ~= "string" or name == "" or (utf8.len(name) or 999) > 64) then
+    error("rq.music.add: name is a text of 1 to 64 characters", 2)
+  end
+  local mod = mod_id()
+  if mod == "?" then error("rq.music.add: call it from a mod", 2) end
+  local okp, full = pcall(c.resolve, path)
+  if not okp then error("rq.music.add: " .. plain(full), 2) end
+  local key = mod .. ":" .. path
+  local a = added[key]
+  local no, fresh
+  if a then no = a.no else no, fresh = number_for(key) end
+  if not no then
+    error("rq.music.add: no free music number up to 200 (the game's tracks and each mod's keep theirs)", 2)
+  end
+  local ok, info = pcall(c.set, no, full, opts.loop_start, opts.loop_end, opts.volume or 100, mod, false, path, true)
+  if not ok then error("rq.music.add: " .. plain(info), 2) end
+  if fresh then keep_number(key, no) end
+  added[key] = { no = no, mod = mod, rel = path }
+  added_no[no] = key
+  added_names[no] = name or base_name(path)
+  if not name_hooked then install_names() end
+  return no
+end
+
+-- A number kept for a track no mod added this time: the game's call for it plays nothing (its
+-- SYS_PlayBGM stops the music for a number Music_IsExist does not know); logged once a number.
+local gone_off
+gone_off = rq.on_frame(function()
+  gone_off()
+  local gone, any = {}, false
+  for no, key in pairs(read_kept()) do
+    if not added_no[no] then
+      gone[no] = key
+      any = true
+    end
+  end
+  if any then
+    local told = {}
+    hook("SYS_PlayBGM", { before = function(h)
+      local no = h.args[1]
+      local key = gone[no]
+      if key and not added_no[no] and not told[no] then
+        told[no] = true
+        local mod, path = key:match("^([^:]+):(.*)$")
+        rq.log(string.format("music %d: %s's '%s' (rq.music.add), which no mod added this time; none plays",
+          no, mod or "?", path or key))
+      end
+    end })
+  end
+end)
 
 -- ---- rq.battle.start's music (2.36.0) ----
 

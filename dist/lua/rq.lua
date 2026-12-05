@@ -10188,6 +10188,144 @@ function cgmode.entries() end
 ---@return boolean replaying true while one plays.
 function cgmode.replaying() end
 
+---Trivia's entries of a mod's own: pages the player unlocks and reads, beside the game's.
+---
+---The game's Trivia (TRIVIA on the system bar) lists the entries the player has unlocked, 24 a page,
+---the unread first, marked NEW, then by their order. A click shows an entry's page on the left: its
+---picture (700 by 700, from the page's top left) with its text over it, and a lower part under the
+---picture's band. Its filters show the Important, Profiles or Information entries alone.
+---`rq.trivia.add` puts an entry of the mod's own there, at the numbers 94 to 1000 that the game's
+---arrays hold past its own 93.
+---
+---An entry is locked until the mod unlocks it (`rq.trivia.unlock`, which can tell the player and ask
+---whether to read it now, as the game does), and read once its page has shown. Both are in the save,
+---as the game's are. Each save keeps the number it gave each entry, by the mod's id and the entry's
+---id, so an entry keeps its place and its state. When the mod that made an entry is not installed,
+---the entry is hidden at the save's load, and its state kept beside the save until the mod is back.
+---
+---In the text, `$` is a line break, as in the game's entries. A new game of a mod's own
+---(`rq.game.own`) leaves the game's first two entries locked, which a new game unlocks.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.trivia.add({ id = "harbour", title = "The Harbour", kind = "information",
+---  text = "Ships from JAPAN dock here.$The fish market opens at dawn.",
+---  below = "Seen from the castle, the lights look like a second sky." })
+----- In the quest's scene, as the game does:
+---rq.trivia.unlock("harbour", { show = true })
+---```
+---@class rq.trivia
+local trivia = {}
+
+---An entry of `rq.trivia.add`.
+---
+---Since: 2.82.0
+---@class rq.TriviaEntry
+---@field id string The entry's id in the mod, 1 to 64 letters, digits, `_`, `-` or `.`. The same id again changes the entry.
+---@field title string Its title in the list, 1 to 40 characters.
+---@field text string|fun(ctx: rq.TriviaTextCtx): string Its page's text, `$` a line break, at most 8000 bytes; or a function, run as the mod each time the page shows, that gives it.
+---@field below? string Its lower part, drawn from 323 px down the page, under a picture's band; at most 8000 bytes.
+---@field cg? integer|string Its page's picture, 700 by 700: a CG number, or a picture file's path in the mod's folder (added as `rq.image.add` adds one). Default the game's plain page, CG 800.
+---@field kind? "important"|"profile"|"information" The filter that shows it. Default `"information"`.
+---@field sort? integer Its order in the list, 0 to 9999, smaller first, as the game's entries' 0 to 350. Default 400, after the game's.
+
+---What an entry's text function gets.
+---
+---Since: 2.82.0
+---@class rq.TriviaTextCtx
+---@field id string The entry's id.
+---@field no integer Its number in the loaded game.
+
+---An entry from `rq.trivia.entries`.
+---
+---Since: 2.82.0
+---@class rq.TriviaInfo
+---@field mod string The mod that made it.
+---@field id string Its id in the mod.
+---@field no? integer Its number now, 94 to 1000; nil when the 907 numbers are taken.
+---@field title string Its title.
+---@field kind "important"|"profile"|"information" Its filter.
+---@field sort integer Its order.
+---@field cg integer Its picture's CG number.
+---@field unlocked boolean It is unlocked in the loaded game.
+---@field read boolean Its page has shown.
+
+---Makes an entry of the mod's own in the game's Trivia, or changes one it made.
+---
+---See `rq.trivia` for where it shows, its number and what the save keeps. It can be called at the
+---top level of `init.lua`; entries last while the game runs. A changed entry shows its new title,
+---picture and order at once. Up to 907 entries in all.
+---
+---Raises an error for a field it does not know or of the wrong type, an id that is not 1 to 64
+---letters, digits, `_`, `-` or `.`, a title that is not 1 to 40 characters, a text or lower part
+---over 8000 bytes, a title, text or lower part holding the game's mark of the lower part
+---(`@@@@@@@@@`), a `cg` that is not a CG number above 0 or a picture file it can read, a `kind` it
+---does not know, a `sort` that is not a whole number from 0 to 9999, or a 908th entry. An error in a text function is logged once, and the page shows no text.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.trivia.add({ id = "mira", title = "Profile: Mira", kind = "profile", sort = 50,
+---  cg = "trivia/mira.png",
+---  text = function(ctx) return "Mira has sailed " .. (rq.store.get("voyages") or 0) .. " times." end })
+---```
+---@param def rq.TriviaEntry The entry.
+---@see rq.trivia.unlock
+---@see rq.trivia.entries
+function trivia.add(def) end
+
+---Unlocks one of the mod's entries in the loaded game.
+---
+---With `show`, it does what the game does when a scene teaches the player something: it says the
+---entry was added and asks whether to read it now, and on Yes shows its page, which reads it. That
+---needs what `rq.scene.play` needs: call it from a scene, a job or a callback the game runs (out of
+---a scene it plays one of its own for the question), and not from a hook inside one of the game's
+---own scenes, which a scene of RQ MOD's would end. It returns at once, asking nothing, when the
+---entry is unlocked already.
+---
+---Raises an error for an id the mod has no entry for, an option it does not know, or before the
+---game has made its Trivia (at the top level of `init.lua`).
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.quests.define({ id = "dock", name = "The Dock", run = function()
+---  rq.scene.play(dock_scene)
+---  rq.trivia.unlock("harbour", { show = true })
+---end })
+---```
+---@param id string The entry's id.
+---@param opts? {show?: boolean} `show`: tell the player and ask whether to read it now.
+---@return boolean unlocked false when it was unlocked already.
+function trivia.unlock(id, opts) end
+
+---Locks one of the mod's entries again in the loaded game, unread, as before it was unlocked.
+---
+---Raises an error as `rq.trivia.unlock` does.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.trivia.lock("harbour")
+---```
+---@param id string The entry's id.
+---@return boolean was true when it was unlocked.
+function trivia.lock(id) end
+
+---Returns the mods' entries, in the order they were first made, with their numbers and state in the
+---loaded game.
+---
+---Since: 2.82.0
+---
+---```lua
+---for _, e in ipairs(rq.trivia.entries()) do
+---  rq.log(("%s %s at %s: %s"):format(e.mod, e.id, tostring(e.no), e.unlocked and "open" or "locked"))
+---end
+---```
+---@return rq.TriviaInfo[] entries A copy of each.
+function trivia.entries() end
+
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
 ---The commands block until they end. Run them inside `rq.scene.play` (or `once`, `start`), from a
@@ -10666,14 +10804,19 @@ function scene.shake_face(mode, flag) end
 ---@param flag? boolean The game's `bFlag` argument. Default false.
 function scene.shake_portrait(mode, flag) end
 
----Plays a game music track (`音楽`).
+---Plays a music track (`音楽`): a game track by its number, or a sound file of the mod's own by its
+---path.
 ---
----In a scene (`rq.scene.play`), the track lasts until the scene ends; then the one that played
----before it comes back.
+---A path is added as `rq.music.add` adds one, its number kept for the file, and played by that
+---number. In a scene (`rq.scene.play`), the track lasts until the scene ends; then the one that
+---played before it comes back.
+---
+---Raises an error for a path `rq.music.add` refuses.
 ---
 ---Since: 0.18.0
 ---Changed: 2.62.2 In a scene, the track ends with the scene.
----@param no integer The music number.
+---Changed: 2.82.0 A path in the mod's folder.
+---@param no integer|string The music number, or a path in the mod's folder (`.wav`, `.ogg`, `.flac`, `.opus` or `.mp3`).
 ---@param effect? integer The fade type; -1 is the game's default. Default -1.
 ---@param time? integer The fade time; -1 is the game's default. Default -1.
 function scene.music(no, effect, time) end
@@ -15850,7 +15993,7 @@ local music = {}
 ---@field loop_start? number Where the loop goes back to after the end, in seconds. Default the file's `LOOPSTART` tag, else 0.
 ---@field loop_end? number Where the loop ends, in seconds. Default the file's `LOOPLENGTH` or `LOOPEND` tag, else the file's end.
 ---@field volume? integer The file's own volume, 0 to 200, on top of the game's music volume and fades. Default 100, as loud as the file is; above 100 raises a quiet file, and a loud one clips (0 to 100 before 2.27.0).
----@field name? string `replace` only: the track's name in the extras' music room and in `rq.music.info`.
+---@field name? string `replace` and `add` only: the track's name in the extras' music room and in `rq.music.info`.
 
 ---What `rq.music.info` tells about a track.
 ---
@@ -15858,7 +16001,8 @@ local music = {}
 ---@class rq.MusicInfo
 ---@field no integer The track number.
 ---@field name string The game's name for it (`音楽の名前`), or the mod's `name`; "" when it has none.
----@field exists boolean Whether the game has this track.
+---@field exists boolean Whether the game has this track, or a mod added it (`rq.music.add`).
+---@field added boolean Whether it is a mod's own track (`rq.music.add`); `file` and `mod` are then the mod's. Since 2.82.0.
 ---@field file? string The mod's file, as the mod gave it; nil when the game's plays.
 ---@field mod? string The id of the mod whose file it is.
 ---@field volume? integer The file's volume, 0 to 200.
@@ -15935,13 +16079,14 @@ local MusicPlayCtx = {}
 ---@param opts? rq.MusicOpts Loop points and volume; `name` is not used.
 function MusicPlayCtx:file(path, opts) end
 
----Plays another game track in place of this one.
+---Plays another track in place of this one: a game track, or a mod's own (`rq.music.add`).
 ---
 ---The game then counts that number as the one playing.
 ---
----Raises an error for a number the game has not.
+---Raises an error for a number the game has not and no mod added.
 ---
 ---Since: 2.4.0
+---Changed: 2.82.0 A mod's own track.
 ---@param no integer The game track to play.
 function MusicPlayCtx:track(no) end
 
@@ -15981,6 +16126,39 @@ function music.replace(no, path, opts) end
 ---@return boolean restored false when the mod had not replaced it.
 function music.restore(no) end
 
+---Adds a track of the mod's own, under a number the game has not, that plays as the game's own do.
+---
+---It plays wherever a music number is taken: `rq.music.play`, `rq.scene.music`, a scene file's
+---`music`, `rq.battle.start`'s and a town's `music`, and the game's own `音楽` and the numbers its
+---save holds. The extras' music room lists it after the game's tracks, with its name, once it has
+---played, as it lists a game track.
+---
+---The number is the first free one above the game's highest track, up to 200 (the music room lists 1
+---to 200), then a free one under it. It is kept for good by the mod's id and the path, in the game's
+---folder: the same file has the same number at every start, so the music room keeps it unlocked and a
+---save may hold it; a new file never takes the number of a track whose mod is not installed. When the
+---game asks for such a number, nothing plays and `rqmod.log` says whose track it was.
+---
+---The same path again gives the same number, with its new options. The file is checked as in
+---`rq.music.replace`, and a file that replaces the number (`rq.music.replace`) plays over it. It
+---works at the top level of `init.lua`.
+---
+---Raises an error for a path out of the mod folder, a missing file, a file that is not a sound with
+---1 or 2 channels, an option it does not know or of the wrong type or range, a name that is not a
+---text of 1 to 64 characters, or when no number is free up to 200.
+---
+---Since: 2.82.0
+---
+---```lua
+---local THEME = rq.music.add("music/theme.ogg", { name = "Harbour Theme", loop_start = 4.5 })
+---rq.music.play(THEME)
+---```
+---@param path string A path inside the mod's folder.
+---@param opts? rq.MusicOpts Loop points, volume, and the name, by default the file's name without its extension.
+---@return integer no The track's number.
+---@see rq.music.replace
+function music.add(path, opts) end
+
 ---Returns what is known of a track: its name, and the mod's file when one replaces it.
 ---
 ---A game track's length opens the track, so call it now and then, not every frame.
@@ -16000,9 +16178,10 @@ function music.current() end
 ---
 ---When it already plays, nothing changes, unless `restart` is set or another file should play now.
 ---
----Raises an error for a number the game has not.
+---Raises an error for a number the game has not and no mod added.
 ---
 ---Since: 2.4.0
+---Changed: 2.82.0 A mod's own track (`rq.music.add`).
 ---@param no integer The track number.
 ---@param opts? {restart?: boolean, once?: boolean} `restart`: from the start when it already plays. `once`: play it once, not in a loop.
 function music.play(no, opts) end
@@ -16129,6 +16308,7 @@ rq.quests = quests
 rq.world = world
 rq.town = town
 rq.cgmode = cgmode
+rq.trivia = trivia
 rq.scene = scene
 rq.image = image
 rq.item = item

@@ -182,6 +182,7 @@ void rq_private_push(struct lua_State *L);
 /* rq.music (modloader_music.c, lua/music.lua, loader 2.4.0). */
 struct channel;
 struct channel *rq_music_open(int id, int no);
+bool rq_music_added(int no);
 void rq_music_open_lua(struct lua_State *L, int rq_index);
 void rq_item_open_lua(struct lua_State *L, int rq_index);
 void rq_uikit_open(struct lua_State *L, int rq_index);

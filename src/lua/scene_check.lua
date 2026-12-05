@@ -150,6 +150,19 @@ function COMPLEX.sound(c, v, place)
   end
 end
 
+-- Music (2.82.0): a track number, 0 or more (0 stops the music), or a mod's sound file, which
+-- plays as rq.music.add's.
+function COMPLEX.music(c, v, place)
+  if is_int(v) then
+    if v < 0 then add(c, place, "expected a music number, 0 or more") end
+  elseif is_sound_path(v) then
+    picture_at(c, v, place)
+  else
+    add(c, place, "expected music: a track number, or a path in the mod's folder ending in .wav, "
+      .. ".ogg, .flac, .opus or .mp3 (no \"..\", no \":\")")
+  end
+end
+
 -- A face's beeps (2.78.0), as rq.scene.beeps takes them: a game face's number (its beeps), false
 -- (none), or { "sounds": one or two sounds, "wait": ms, or one for each }.
 local BEEPS_USAGE = 'expected beeps: a game face\'s number, false, or { "sounds": [903, 904], "wait": 70 }'
@@ -505,7 +518,7 @@ local STEP = {
   shake = { "on", { mode = "uint" } },
   shake_face = { "on", { mode = "uint" } },
   shake_portrait = { "on", { mode = "uint" } },
-  music = { "uint", { effect = "int", time = "int" } },
+  music = { "music", { effect = "int", time = "int" } },
   sound = { "sound" },
   jingle = { "sound", { wait = "bool" } },
   wait_click = { "on" },

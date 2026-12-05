@@ -2152,6 +2152,8 @@ extern const char rq_places_lua[];
 extern const unsigned rq_places_lua_len;
 extern const char rq_cgmode_lua[];
 extern const unsigned rq_cgmode_lua_len;
+extern const char rq_trivia_lua[];
+extern const unsigned rq_trivia_lua_len;
 extern const char rq_combat_more_lua[];
 extern const unsigned rq_combat_more_lua_len;
 extern const char rq_knownskills_lua[];
@@ -2270,6 +2272,9 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	lua_setfield(L, -2, "cgmode_forget");
 	lua_pop(L, 1);
 	run_embedded(L, rq_index, rq_cgmode_lua, rq_cgmode_lua_len, "=cgmode");
+	/* rq.trivia (lua/trivia.lua, loader 2.82.0): Trivia's entries of a mod's own. After owngame (a
+	 * game of its own hides the game's entries) and scene (unlock's question in a scene). */
+	run_embedded(L, rq_index, rq_trivia_lua, rq_trivia_lua_len, "=trivia");
 	/* rq.combat.on_cap and on_element, rq.battle.on_study and reveal_weakness
 	 * (lua/combat_more.lua, loader 2.46.0). After combat, whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_combat_more_lua, rq_combat_more_lua_len, "=combat_more");

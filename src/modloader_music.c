@@ -12,6 +12,10 @@
  * LOOPSTART / LOOPLENGTH / LOOPEND tags in the file (samples, as music packs write them), else
  * the whole file loops.
  *
+ * A mod's own track (rq.music.add, 2.82.0) is a file under a number the game has not: the
+ * game's Music_IsExist (bgm_exists) answers true for it, and it plays as a replacement does, under
+ * any replacement made on its number.
+ *
  * This file is the C half: the table, the file probe, and what the channel plays now. The
  * rest of rq.music is Lua (lua/music.lua): the API, on_play, the track names.
  */
@@ -54,6 +58,7 @@ struct music_file {
 };
 
 static struct music_file *g_rep[MUSIC_MAX];
+static struct music_file *g_add[MUSIC_MAX];  /* rq.music.add (2.82.0): the mods' own tracks */
 static struct music_file g_once;
 static int g_once_no = -1;
 
@@ -161,10 +166,10 @@ static int c_resolve(lua_State *L)
 	return 1;
 }
 
-/* c.set(no, path, loop_start_s|nil, loop_end_s|nil, volume, mod, once[, rel]): checks the file
- * (inside the calling mod's folder, a sound libsndfile reads, at most 2 channels) and stores
- * it as the track's replacement, or as the next prepare's file when once. Returns the file's
- * info, as c.get. */
+/* c.set(no, path, loop_start_s|nil, loop_end_s|nil, volume, mod, once[, rel[, added]]): checks the
+ * file (inside the calling mod's folder, a sound libsndfile reads, at most 2 channels) and stores
+ * it as the track's replacement, or as the next prepare's file when once, or with added (2.82.0)
+ * as a mod's own track under that number. Returns the file's info, as c.get. */
 static int c_set(lua_State *L)
 {
 	int no = whole_track(L, 1);
@@ -219,6 +224,15 @@ static int c_set(lua_State *L)
 		push_file(L, &g_once);
 		return 1;
 	}
+	if (lua_toboolean(L, 9)) {
+		if (!g_add[no])
+			g_add[no] = xmalloc(sizeof *g_add[no]);
+		*g_add[no] = m;
+		push_file(L, g_add[no]);
+		lua_pushboolean(L, 1);
+		lua_setfield(L, -2, "added");
+		return 1;
+	}
 	if (!g_rep[no])
 		g_rep[no] = xmalloc(sizeof *g_rep[no]);
 	*g_rep[no] = m;
@@ -244,24 +258,70 @@ static int c_clear_once(lua_State *L)
 	return 0;
 }
 
-/* c.get(no) → the replacement's info, or nil. */
+/* c.get(no) → the replacement's info, else the mod's own track's with added true, or nil. */
 static int c_get(lua_State *L)
 {
 	int no = whole_track(L, 1);
-	if (!g_rep[no])
+	if (g_rep[no]) {
+		push_file(L, g_rep[no]);
+		return 1;
+	}
+	if (!g_add[no])
 		return 0;
-	push_file(L, g_rep[no]);
+	push_file(L, g_add[no]);
+	lua_pushboolean(L, 1);
+	lua_setfield(L, -2, "added");
 	return 1;
 }
 
-/* c.exists(no) → whether the game has the track; nil before the game opened its archives
- * (a mod's init.lua runs before). */
+/* c.unadd(no) → whether a mod's own track was under the number (2.82.0). */
+static int c_unadd(lua_State *L)
+{
+	int no = whole_track(L, 1);
+	int had = g_add[no] != NULL;
+	free(g_add[no]);
+	g_add[no] = NULL;
+	lua_pushboolean(L, had);
+	return 1;
+}
+
+bool rq_music_added(int no)
+{
+	return no > 0 && no < MUSIC_MAX && g_add[no] != NULL;
+}
+
+/* c.exists(no) → whether the game has the track, or a mod added it; nil for the game's before the
+ * game opened its archives (a mod's init.lua runs before). */
 static int c_exists(lua_State *L)
 {
 	lua_Integer no = luaL_checkinteger(L, 1);
+	if (no > 0 && no < MUSIC_MAX && g_add[no]) {
+		lua_pushboolean(L, 1);
+		return 1;
+	}
 	if (!asset_type_ready(ASSET_BGM))
 		return 0;
 	lua_pushboolean(L, no > 0 && no < 100000 && asset_exists(ASSET_BGM, (int)no));
+	return 1;
+}
+
+/* c.game_numbers(n) → { [no] = true } for each number 1 to n - 1 the game's music archive holds,
+ * read from the archive itself when the game has not opened it yet (2.82.0, rq.music.add). */
+static int c_game_numbers(lua_State *L)
+{
+	int n = (int)luaL_checkinteger(L, 1);
+	if (n < 1 || n > MUSIC_MAX)
+		return luaL_error(L, "game_numbers: 1 to %d", MUSIC_MAX);
+	bool *has = xcalloc(n, sizeof *has);
+	asset_numbers_held(ASSET_BGM, has, n);
+	lua_newtable(L);
+	for (int no = 1; no < n; no++) {
+		if (has[no]) {
+			lua_pushboolean(L, 1);
+			lua_rawseti(L, -2, no);
+		}
+	}
+	free(has);
 	return 1;
 }
 
@@ -333,7 +393,7 @@ struct channel *rq_music_open(int id, int no)
 		m = &once;
 		g_once_no = -1;
 	} else if (no > 0 && no < MUSIC_MAX) {
-		m = g_rep[no];
+		m = g_rep[no] ? g_rep[no] : g_add[no];
 	}
 	if (!m) {
 		remember(id, no, NULL);
@@ -361,7 +421,9 @@ void rq_music_open_lua(lua_State *L, int rq_index)
 		{ "clear", c_clear },
 		{ "clear_once", c_clear_once },
 		{ "get", c_get },
+		{ "unadd", c_unadd },
 		{ "exists", c_exists },
+		{ "game_numbers", c_game_numbers },
 		{ "game_seconds", c_game_seconds },
 		{ "playing", c_playing },
 		{ NULL, NULL }
