@@ -16,6 +16,12 @@ local is_array, is_int, is_name, is_place = check.is_array, check.is_int, check.
 local unnull, quote = check.unnull, check.quote
 
 local TITLE = "rq: the game went to the title"
+
+-- A recollection of CG mode replays (rq.cgmode, 2.82.0): a file's once is neither asked nor marked.
+local function replaying()
+  local c = rq.cgmode
+  return c ~= nil and c.replaying ~= nil and c.replaying() == true
+end
 local MAX_QUIET = 10000 -- steps in one frame before a loop counts as endless
 
 local registry = {} -- mod id -> { name -> function } (rq.scene.functions)
@@ -538,7 +544,7 @@ File.__call = function(f, s)
   if not doc then
     error(f.path .. " does not play: " .. c[1] .. (#c > 1 and (" (and " .. (#c - 1) .. " more)") or ""), 2)
   end
-  if doc.once ~= nil then
+  if doc.once ~= nil and not replaying() then
     if scene.seen(doc.once) then return nil end
     scene.seen(doc.once, true)
   end
@@ -556,7 +562,7 @@ function scene.play(fn, ...)
     log_problems(f, c)
     return nil
   end
-  if doc.once ~= nil then
+  if doc.once ~= nil and not replaying() then
     if scene.seen(doc.once) then return nil end
     scene.seen(doc.once, true)
   end

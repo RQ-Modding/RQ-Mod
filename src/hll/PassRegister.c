@@ -24,6 +24,7 @@
 #include "system4/buffer.h"
 #include "system4/little_endian.h"
 #include "system4/string.h"
+#include "system4/utfsjis.h"
 #include "system4/file.h"
 #include "system4/zlib.h"
 
@@ -331,6 +332,18 @@ static bool PassRegister_ExistText(int handle, struct string *text)
 	if (handle < 0 || (size_t)handle >= nr_registers || !registers[handle].filename)
 		return false;
 	return find_text(handle, text->text) != NULL;
+}
+
+/* RQ MOD: a text taken out of a register, as UnregistText does, for rq.cgmode.lock (an entry of a
+ * mod's own in CG mode, kept as a text in CGMode.asd, locked again). The text is UTF-8. */
+bool rq_passregister_forget_text(int handle, const char *utf8)
+{
+	char *sjis = utf2sjis(utf8, 0);
+	struct string *s = make_string(sjis, strlen(sjis));
+	bool r = PassRegister_UnregistText(handle, s);
+	free_string(s);
+	free(sjis);
+	return r;
 }
 
 static void PassRegister_fini(void)

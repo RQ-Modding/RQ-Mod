@@ -78,6 +78,8 @@ int rq_lua_skill_get(struct lua_State *L);
 /* Mod-folder images served as game CGs (modloader_image.c). */
 /* rq.debug.stats' pictures (2.71.0): how many, the kept copies' bytes, drops, decodes. */
 void rq_image_stats(int *count, size_t *bytes, unsigned long *drops, unsigned long *decodes);
+/* hll/PassRegister.c: a text taken out of a register (rq.cgmode.lock, 2.82.0). */
+bool rq_passregister_forget_text(int handle, const char *utf8);
 bool rq_image_has(int id);
 struct cg *rq_image_load(int id);
 bool rq_image_metrics(int id, struct cg_metrics *out);
@@ -632,7 +634,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.81.0"
+#define RQ_VERSION "2.82.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"

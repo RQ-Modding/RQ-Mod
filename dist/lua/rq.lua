@@ -10028,6 +10028,166 @@ function town.current() end
 ---@return rq.TownInfo[] towns A copy of each.
 function town.towns() end
 
+---CG mode's entries of a mod's own: pictures and recollections the player unlocks, beside the game's.
+---
+---The game's CG mode (SYSTEM, CG MODE) shows its 219 entries 20 a page, each a thumbnail that shows
+---its picture when clicked, some with a REPLAY that plays their scene again. `rq.cgmode.add` puts an
+---entry of the mod's own there, after the game's, at the numbers 220 to 300 that the game's lists
+---hold past its own: in the order the entries were made, or at the number its `at` asks for. In a
+---game of a mod's own (`rq.game.own`) the game's entries are left out and the mods' start at 1, at
+---least one page shown. The count at the top, the pages and the scroll bar follow, and so does the
+---mini-map over the tiles: past 220 entries its columns are drawn closer, so the 75 columns of 300
+---entries fit its width.
+---
+---An entry is locked, its tile dark as the game's are, until the player unlocks it: when the game
+---shows its picture (`rq.scene.cg`, `rq.scene.set` or a scene file's `cg` step on that number, as the
+---game unlocks its own) or when the mod calls `rq.cgmode.unlock`. It stays unlocked in CG mode's own
+---file, as the game's pictures do, for every save of that copy of the game. Its seen mark (its dot on
+---the mini-map no longer new) and how many times it was viewed are kept by the entry beside the
+---game's own flags, not in a save. Nothing of the entries goes into a save: CG mode's lists are
+---written when it opens and emptied when it closes.
+---
+---An unlocked entry clicked shows its picture, then each of its extra pictures the game has shown or
+---`unlock` unlocked, a click between them, as the game's viewer shows a scene's variations. Its REPLAY
+---plays its `scene` as the mod: a function, as `rq.scene.play` plays one, or a scene file, whose
+---`{replay}` is true. While it plays, `rq.cgmode.replaying()` is true, `rq.scene.seen` reads and does
+---not write, and `rq.scene.once` and a scene file's `once` play without asking or marking, so the
+---save's flags stay as they were; the scene should change nothing else of the save (money, items,
+---quests), as a recollection only shows. The music before it comes back after it.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.cgmode.add({
+---  id = "harbour-night",
+---  cg = "pictures/harbour-night.png",
+---  extra = { "pictures/harbour-night-2.png" },
+---  scene = "scenes/harbour-night.json",
+---})
+----- Shown in the quest's scene, it unlocks the entry; or at once:
+---rq.cgmode.unlock("harbour-night")
+---```
+---@class rq.cgmode
+local cgmode = {}
+
+---An entry of `rq.cgmode.add`.
+---
+---Since: 2.82.0
+---@class rq.CgModeEntry
+---@field id string The entry's id in the mod, 1 to 64 letters, digits, `_`, `-` or `.`. The same id again changes the entry.
+---@field cg integer|string Its picture: a CG number, or a picture file's path in the mod's folder (added as `rq.image.add` adds one, its number the one a scene shows to unlock it; see `rq.cgmode.entries`).
+---@field extra? (integer|string)[] Up to 16 more pictures shown after it, each a CG number or a path, as `cg`.
+---@field thumb? integer|string Its thumbnail, 192 by 144: a CG number, or a path (fitted to cover it). Default: its picture, shrunk.
+---@field scene? (fun(s: rq.scene, ctx: rq.CgModeReplayCtx))|rq.SceneFile|string The recollection its REPLAY plays: a function, a scene file or its path. Without one the entry has no REPLAY.
+---@field at? integer The number it asks for in CG mode, 1 to 300. A number among the game's (1 to 219, unless in a game of a mod's own) or past 300 is refused by the list: the entry takes the next free number, logged. Default: the next free number, in the order the entries were made.
+
+---What a recollection's function gets after its scene.
+---
+---Since: 2.82.0
+---@class rq.CgModeReplayCtx
+---@field id string The entry's id.
+---@field replay true Always true: it plays as a recollection.
+
+---An entry from `rq.cgmode.entries`.
+---
+---Since: 2.82.0
+---@class rq.CgModeInfo
+---@field mod string The mod that made it.
+---@field id string Its id in the mod.
+---@field no? integer Its number in CG mode now (220 to 300, or from 1 in a game of a mod's own); nil when the 300 are taken.
+---@field cg integer Its picture's CG number.
+---@field extra integer[] Its extra pictures' CG numbers.
+---@field thumb integer Its thumbnail's CG number.
+---@field scene boolean It has a recollection.
+---@field unlocked boolean The player unlocked it.
+---@field seen boolean The player saw it in CG mode.
+---@field views integer How many times the player viewed its pictures or played its recollection in CG mode.
+
+---Makes an entry of the mod's own in the game's CG mode, or changes one it made.
+---
+---See `rq.cgmode` for where it shows, how the player unlocks it and what its REPLAY does. It can be
+---called at the top level of `init.lua`; entries last while the game runs. Up to 300 entries in all.
+---
+---Raises an error for a field it does not know or of the wrong type, an id that is not 1 to 64
+---letters, digits, `_`, `-` or `.`, no `cg`, a picture file it cannot read, more than 16 extra
+---pictures, an `at` that is not 1 to 300 or that another entry has (naming its mod), a `scene` that
+---is not a function, a scene file or a path, or a 301st entry. A scene file is read when its REPLAY
+---plays it, a file with problems ending the recollection, logged.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.cgmode.add({ id = "camp", cg = 12008 })          -- a game CG, unlocked where the game shows it
+---rq.cgmode.add({ id = "dock", cg = "cg/dock.png", at = 250,
+---  scene = function(s, ctx)
+---    s.cg(rq.image.add("mymod:dock", "cg/dock.png"))
+---    s.say(2000, "Again, the dock.")
+---  end })
+---```
+---@param def rq.CgModeEntry The entry.
+---@see rq.cgmode.unlock
+---@see rq.cgmode.entries
+function cgmode.add(def) end
+
+---Unlocks one of the mod's entries in CG mode, and its extra pictures, as a scene that showed them.
+---
+---It is kept in CG mode's own file, for every save of that copy of the game. Call it once the game
+---runs (in a scene, a callback or a job), not while `init.lua` loads.
+---
+---Raises an error for an id the mod has no entry for, or before CG mode's file is open.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.quests.define({ id = "dock", name = "The Dock", run = function()
+---  rq.scene.play(dock_scene)
+---  rq.cgmode.unlock("dock")
+---end })
+---```
+---@param id string The entry's id.
+function cgmode.unlock(id) end
+
+---Locks one of the mod's entries in CG mode again, as it was before the player unlocked it.
+---
+---Its mark in CG mode's file goes, and its extra pictures' marks, and the marks of those of its
+---pictures that are the mod's own pictures. A game CG the game has shown keeps its mark, which is the
+---game's: an entry on one stays unlocked. Its seen mark and views stay.
+---
+---Raises an error for an id the mod has no entry for.
+---
+---Since: 2.82.0
+---
+---```lua
+---rq.cgmode.lock("dock")
+---```
+---@param id string The entry's id.
+function cgmode.lock(id) end
+
+---Returns the mods' entries in CG mode, in the order they were first made, with their numbers now.
+---
+---Since: 2.82.0
+---
+---```lua
+---for _, e in ipairs(rq.cgmode.entries()) do
+---  rq.log(("%s %s at %s: %s"):format(e.mod, e.id, tostring(e.no), e.unlocked and "open" or "locked"))
+---end
+---```
+---@return rq.CgModeInfo[] entries A copy of each.
+function cgmode.entries() end
+
+---Whether a recollection of one of the mods' entries plays now, from CG mode's REPLAY.
+---
+---While it is true, `rq.scene.seen` reads and does not write, and `rq.scene.once` and a scene file's
+---`once` play without asking or marking: the save's flags stay as they were.
+---
+---Since: 2.82.0
+---
+---```lua
+---if not rq.cgmode.replaying() then rq.game.add_gold(500) end
+---```
+---@return boolean replaying true while one plays.
+function cgmode.replaying() end
+
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
 ---The commands block until they end. Run them inside `rq.scene.play` (or `once`, `start`), from a
@@ -12421,7 +12581,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.81.0"
+rq.version = "2.82.0"
 
 rq.units = units
 rq.items = items
@@ -15968,6 +16128,7 @@ rq.store = store
 rq.quests = quests
 rq.world = world
 rq.town = town
+rq.cgmode = cgmode
 rq.scene = scene
 rq.image = image
 rq.item = item

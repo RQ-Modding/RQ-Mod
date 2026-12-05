@@ -2150,6 +2150,8 @@ extern const char rq_cast_lua[];
 extern const unsigned rq_cast_lua_len;
 extern const char rq_places_lua[];
 extern const unsigned rq_places_lua_len;
+extern const char rq_cgmode_lua[];
+extern const unsigned rq_cgmode_lua_len;
 extern const char rq_combat_more_lua[];
 extern const unsigned rq_combat_more_lua_len;
 extern const char rq_knownskills_lua[];
@@ -2167,6 +2169,14 @@ void rq_private_push(lua_State *L)
 		g_private = luaL_ref(L, LUA_REGISTRYINDEX);
 	}
 	lua_rawgeti(L, LUA_REGISTRYINDEX, g_private);
+}
+
+/* priv.cgmode_forget(text): the text taken out of CGMode.asd (the game's PassRegister 0), for
+ * rq.cgmode.lock (lua/cgmode.lua, loader 2.82.0). */
+static int l_cgmode_forget(lua_State *L)
+{
+	lua_pushboolean(L, rq_passregister_forget_text(0, luaL_checkstring(L, 1)));
+	return 1;
 }
 
 static void run_embedded(lua_State *L, int rq_index, const char *code, unsigned len, const char *name)
@@ -2252,6 +2262,14 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * show_list (lua/places.lua, loader 2.81.0): places of a mod's own and the quest list by place.
 	 * After gamedata (rq.world), scene (its world_map, wrapped) and quests (a quest's place). */
 	run_embedded(L, rq_index, rq_places_lua, rq_places_lua_len, "=places");
+	/* rq.cgmode (lua/cgmode.lua, loader 2.82.0): CG mode's entries of a mod's own. After owngame (a
+	 * game of its own leaves the game's entries out) and scene (its recollections, rq.scene.seen and
+	 * once wrapped while one replays). */
+	rq_private_push(L);
+	lua_pushcfunction(L, l_cgmode_forget);
+	lua_setfield(L, -2, "cgmode_forget");
+	lua_pop(L, 1);
+	run_embedded(L, rq_index, rq_cgmode_lua, rq_cgmode_lua_len, "=cgmode");
 	/* rq.combat.on_cap and on_element, rq.battle.on_study and reveal_weakness
 	 * (lua/combat_more.lua, loader 2.46.0). After combat, whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_combat_more_lua, rq_combat_more_lua_len, "=combat_more");
