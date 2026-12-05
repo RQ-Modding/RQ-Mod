@@ -62,6 +62,7 @@ struct rq_glb *RE_mod_moves(const char *path)
 	return NULL;
 }
 #define rq_pending_clear(handle) ((void)(handle))
+#define rq_cam_clear(handle) ((void)(handle))
 #define rq_drop_stale(handle, self, name) ((void)0)
 #else
 // RQ MOD: a model a plugin keeps (model_cache) whose textures a mod changed is loaded again at its
@@ -217,6 +218,111 @@ void rq_reign_model_changed(const char *key)
 		}
 	}
 }
+
+// RQ MOD: a mod's hold on a plugin's camera (rq.camera, camera.lua, 2.83.0). While a plugin's
+// camera is held, the game's own SetCamera* calls on it write the pose kept here instead of the
+// camera drawn, which the mod sets; the hold's end puts the game's last pose back. The game's last
+// projection is kept too, so the mod can draw with a field of view of its own and give the game's
+// back. A released plugin's hold ends with it.
+struct rq_cam {
+	bool held;
+	bool proj;                  // the game has set a projection on the plugin
+	bool own_fov;               // the mod draws with a field of view of its own
+	float pose[6];              // the game's pose while held: x, y, z (as the game gives them), pitch, yaw, roll
+	float w, h, near, far, deg; // the game's last projection
+	float fov;                  // the field of view drawn while held
+};
+static struct rq_cam rq_cam[RE_MAX_PLUGINS];
+
+static void rq_cam_clear(int handle)
+{
+	memset(&rq_cam[handle], 0, sizeof rq_cam[handle]);
+}
+
+static void rq_cam_projection(struct RE_plugin *p, struct rq_cam *c, float deg)
+{
+	if (c->proj && c->h > 0.f)
+		RE_set_projection(p, c->w, c->h, c->near, c->far, deg);
+	c->fov = deg;
+}
+
+bool rq_reign_camera_hold(int plugin, bool on)
+{
+	struct RE_plugin *p = RE_get_plugin(plugin);
+	if (!p)
+		return false;
+	struct rq_cam *c = &rq_cam[plugin];
+	if (on == c->held)
+		return true;
+	if (on) {
+		c->pose[0] = p->camera.pos[0];
+		c->pose[1] = p->camera.pos[1];
+		c->pose[2] = -p->camera.pos[2];
+		c->pose[3] = p->camera.pitch;
+		c->pose[4] = p->camera.yaw;
+		c->pose[5] = p->camera.roll;
+		c->fov = c->deg;
+		c->own_fov = false;
+	} else {
+		p->camera.pos[0] = c->pose[0];
+		p->camera.pos[1] = c->pose[1];
+		p->camera.pos[2] = -c->pose[2];
+		p->camera.pitch = c->pose[3];
+		p->camera.yaw = c->pose[4];
+		p->camera.roll = c->pose[5];
+		if (c->own_fov)
+			rq_cam_projection(p, c, c->deg);
+		c->own_fov = false;
+	}
+	c->held = on;
+	return true;
+}
+
+bool rq_reign_camera_held(int plugin)
+{
+	return RE_get_plugin(plugin) && rq_cam[plugin].held;
+}
+
+bool rq_reign_camera_pose(int plugin, bool game, float out[7])
+{
+	struct RE_plugin *p = RE_get_plugin(plugin);
+	if (!p)
+		return false;
+	struct rq_cam *c = &rq_cam[plugin];
+	if (game && c->held) {
+		memcpy(out, c->pose, sizeof c->pose);
+	} else {
+		out[0] = p->camera.pos[0];
+		out[1] = p->camera.pos[1];
+		out[2] = -p->camera.pos[2];
+		out[3] = p->camera.pitch;
+		out[4] = p->camera.yaw;
+		out[5] = p->camera.roll;
+	}
+	out[6] = c->held && !game ? c->fov : c->deg;
+	return true;
+}
+
+// The camera drawn while held: pose as rq_reign_camera_pose gives it; a field of view of 0 or less
+// draws the game's.
+bool rq_reign_camera_set(int plugin, const float pose[7])
+{
+	struct RE_plugin *p = RE_get_plugin(plugin);
+	if (!p || !rq_cam[plugin].held)
+		return false;
+	struct rq_cam *c = &rq_cam[plugin];
+	p->camera.pos[0] = pose[0];
+	p->camera.pos[1] = pose[1];
+	p->camera.pos[2] = -pose[2];
+	p->camera.pitch = pose[3];
+	p->camera.yaw = pose[4];
+	p->camera.roll = pose[5];
+	float fov = pose[6] > 0.f ? pose[6] : c->deg;
+	c->own_fov = pose[6] > 0.f;
+	if (fov != c->fov)
+		rq_cam_projection(p, c, fov);
+	return true;
+}
 #endif
 
 int ReignEngine_create_plugin(enum RE_plugin_version version)
@@ -225,6 +331,7 @@ int ReignEngine_create_plugin(enum RE_plugin_version version)
 		if (!plugins[i]) {
 			plugins[i] = RE_plugin_new(version);
 			rq_pending_clear(i);
+			rq_cam_clear(i);
 			return plugins[i] ? i : -1;
 		}
 	}
@@ -300,6 +407,7 @@ bool ReignEngine_ReleasePlugin(int handle)
 	RE_plugin_free(plugins[handle]);
 	plugins[handle] = NULL;
 	rq_pending_clear(handle);
+	rq_cam_clear(handle);
 #ifdef RQ_MODLOADER
 	rq_effect_plugin_gone(handle);
 #endif
@@ -1298,6 +1406,15 @@ static bool ReignEngine_SetCameraPos(int plugin, float x, float y, float z)
 	struct RE_plugin *p = RE_get_plugin(plugin);
 	if (!p)
 		return false;
+#ifdef RQ_MODLOADER
+	// RQ MOD: a mod holds this camera (rq.camera): the game's pose is kept aside.
+	if (rq_cam[plugin].held) {
+		rq_cam[plugin].pose[0] = x;
+		rq_cam[plugin].pose[1] = y;
+		rq_cam[plugin].pose[2] = z;
+		return true;
+	}
+#endif
 	p->camera.pos[0] = x;
 	p->camera.pos[1] = y;
 	p->camera.pos[2] = -z;
@@ -1309,6 +1426,12 @@ static bool ReignEngine_SetCameraAngle(int plugin, float angle)
 	struct RE_plugin *p = RE_get_plugin(plugin);
 	if (!p)
 		return false;
+#ifdef RQ_MODLOADER
+	if (rq_cam[plugin].held) {
+		rq_cam[plugin].pose[4] = angle;
+		return true;
+	}
+#endif
 	p->camera.yaw = angle;
 	return true;
 }
@@ -1318,6 +1441,12 @@ static bool ReignEngine_SetCameraAngleP(int plugin, float angle_p)
 	struct RE_plugin *p = RE_get_plugin(plugin);
 	if (!p)
 		return false;
+#ifdef RQ_MODLOADER
+	if (rq_cam[plugin].held) {
+		rq_cam[plugin].pose[3] = angle_p;
+		return true;
+	}
+#endif
 	p->camera.pitch = angle_p;
 	return true;
 }
@@ -1327,6 +1456,12 @@ static bool ReignEngine_SetCameraAngleB(int plugin, float angle_b)
 	struct RE_plugin *p = RE_get_plugin(plugin);
 	if (!p)
 		return false;
+#ifdef RQ_MODLOADER
+	if (rq_cam[plugin].held) {
+		rq_cam[plugin].pose[5] = angle_b;
+		return true;
+	}
+#endif
 	p->camera.roll = angle_b;
 	return true;
 }
@@ -1648,6 +1783,23 @@ static bool ReignEngine_SetViewport(int plugin, int x, int y, int width, int hei
 
 bool ReignEngine_SetProjection(int plugin, float width, float height, float near, float far, float deg)
 {
+#ifdef RQ_MODLOADER
+	// RQ MOD: the game's projection kept for a mod's hold on the camera (rq.camera): while the mod
+	// draws with a field of view of its own, the game's new size and depth are drawn with it.
+	if (RE_get_plugin(plugin)) {
+		struct rq_cam *c = &rq_cam[plugin];
+		c->proj = true;
+		c->w = width;
+		c->h = height;
+		c->near = near;
+		c->far = far;
+		c->deg = deg;
+		if (c->held && c->own_fov)
+			deg = c->fov;
+		else
+			c->fov = deg;
+	}
+#endif
 	return RE_set_projection(RE_get_plugin(plugin), width, height, near, far, deg);
 }
 

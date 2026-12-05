@@ -8817,6 +8817,66 @@ function battle.play_effect(id, opts) end
 ---@return string[]|nil bones Its bones, in its model's order.
 function battle.bones(on) end
 
+---An enemy in `rq.BattleShownCtx`.
+---
+---Since: 2.83.0
+---@class rq.BattleShownEnemy
+---@field on integer Its place, 1 to 5, as `rq.battle.motion`, `rq.camera.move`'s `on` and `rq.battle.play_effect` take it.
+---@field iic? integer Its roster slot, as `rq.chara.get` takes it.
+---@field monster? integer Its monster's number, as `rq.monster.get` takes it.
+
+---What `rq.battle.on_shown` gets.
+---
+---Since: 2.83.0
+---@class rq.BattleShownCtx
+---@field enemies rq.BattleShownEnemy[] The enemies the view shows, by their places.
+
+---Calls `fn` once per fight, when its 3D view has shown and before its first turn.
+---
+---`rq.battle.on_start` runs before the fight's view is made; this runs after it shows with the enemies
+---standing in it, after the game's notice of an ambush. The fight waits for the callback, so a boss's
+---entrance plays here: `rq.camera.move` and `rq.battle.motion` with `wait`, and
+---`rq.battle.play_effect`, the player's input held meanwhile. An error is logged, and the fight goes on.
+---
+---Since: 2.83.0
+---
+---```lua
+---rq.battle.on_shown(function(ctx)
+---  local boss = ctx.enemies[1]
+---  if boss and boss.monster == rq.monster.no("mymod:king") then
+---    rq.camera.move({ to = { 1.2, 0.6, -1.4 }, look = { on = boss.on, up = 0.5 }, ms = 1200, wait = true })
+---    rq.battle.play_effect("mymod:roar", { on = boss.on })
+---    rq.battle.motion(boss.on, "big_attack", { wait = true })
+---    rq.camera.release({ ms = 800, wait = true })
+---  end
+---end)
+---```
+---@param fn fun(ctx: rq.BattleShownCtx) Gets the enemies shown.
+---@return fun() remove Removes this callback.
+function battle.on_shown(fn) end
+
+---Plays one of an enemy's motions as the fight plays them: its idle, attack, big attack or damage.
+---
+---For a boss's entrance, with `rq.battle.on_shown`, the camera and `rq.battle.play_effect`. An attack,
+---a big attack or a damage plays once, then the enemy goes back to its idle; the idle goes on. The
+---game's next motion for the enemy (its turn, a hit) takes the place of one that plays. A model with
+---no big attack plays its attack, as in its turn. Asked for the motion it plays, it goes on with it.
+---
+---Raises an error for a place that is not 1 to 5, a motion it does not know, an option it does not
+---know, or `wait` straight from `rq.on_frame`.
+---
+---Since: 2.83.0
+---
+---```lua
+---rq.battle.motion(2, "attack")
+---```
+---@param on integer The enemy's place, 1 to 5.
+---@param motion "idle"|"attack"|"big_attack"|"damage" The motion.
+---@param opts? {wait?: boolean} `wait`: return when it has played and the enemy is back in its idle.
+---@return true|nil played true when it plays (with `wait`, when it has).
+---@return string? why Why not: `"not in a fight"`, `"no monster at place 3"`, `"the monster at place 3 is not shown"`, `"the monster at place 3 is changing its motion"` (for the 100 ms the game blends one motion into the next, when it takes none) or `"the monster at place 3 has no motion damage"`.
+function battle.motion(on, motion, opts) end
+
 ---Decides every accuracy check, of allies and enemies, until `force_hit(nil)`.
 ---
 ---The rest of the check runs as usual, so a miss still shows in the log, and a hit can still do 0
@@ -10329,6 +10389,197 @@ function trivia.lock(id) end
 ---@return rq.TriviaInfo[] entries A copy of each.
 function trivia.entries() end
 
+---The 3D view's camera, held and moved by a mod, on a quest's map and in a fight.
+---
+---While a mod holds the camera, the game's own camera goes on out of sight (on the map it follows the
+---party) and the view draws the mod's pose. `rq.camera.move` eases the pose from where it is to
+---another, or through a path of them, in a time; `rq.camera.release` eases it back to the game's
+---camera as it is at each frame, then gives the camera back. A move holds the camera when it is not
+---held, and `rq.camera.hold` holds it where it is. One mod holds it at a time. A hold ends by itself
+---when its view goes: at the fight's end, or when the map is left.
+---
+---The view is the fight's while a fight runs, else the quest's map's. A point is `{ x, y, z }` in
+---metres as the game gives them, y up, or a place in the view: on the map `{ cell = { x, z } }`, the
+---cell's middle on its floor (each cell is 4 m wide, so cell x, z's middle is at x * 4 + 2, z * 4 + 2),
+---or `{ party = true }`, the party's figure at its feet; in a fight `{ on = N }`, the enemy at place N
+---at its feet; each with `up`, metres above it. Angles are in degrees: a yaw of 0 looks along +z and 90
+---along -x, a pitch above 0 looks up, and a roll tilts the picture. The field of view is in degrees
+---across.
+---
+---On the map the game's camera looks down at the party at 52 degrees, as far as the player zooms
+---(`rq.dungeon.camera` sets the zoom's range), 60 degrees across. In a fight it stands at
+---`{ 0, 0.7, -3.4 }` and looks along +z, 40 degrees across a view 1024 by 378 (about 15 high), at the
+---enemies, who stand near `{ 0, 0, 0 }`; the Burner is about 1 m high there.
+---
+---A move or a release with `wait` returns at its end. While it waits it runs the game's frames, as the
+---game's own waits do, so the game waits with it: the party does not walk and the fight's next turn
+---does not come, the player's input held as under a scene. It can wait in a scene, a job of `rq.spawn`
+---or a callback the game waits for (an object's function, `rq.battle.on_shown`); straight from
+---`rq.on_frame` it raises an error. Without `wait` the move goes on by itself while the game runs, and
+---the player can walk under it.
+---
+---Nothing is done while no mod holds the camera; while one does, a pose is set each frame.
+---
+---Since: 2.83.0
+---
+---```lua
+---rq.dungeon.on_object("mymod:lever", function(ctx)
+---  -- the camera flies to the gate the lever opens, shows it, and comes back
+---  rq.camera.move({ path = {
+---    { to = { party = true, up = 8 }, look = { cell = { 24, 14 } } },
+---    { to = { cell = { 22, 14 }, up = 4 }, look = { cell = { 24, 14 }, up = 1 } },
+---  }, ms = 2500, wait = true })
+---  rq.ui.notice("The gate is open.")
+---  rq.camera.release({ ms = 1500, wait = true })
+---end)
+---```
+---@class rq.camera
+local camera = {}
+
+---A point by a place in the view, for `rq.camera.move`: one of `cell`, `party` and `on`.
+---
+---Since: 2.83.0
+---@class rq.CameraPlace
+---@field cell? integer[] On a quest's map: a cell `{ x, z }`, each 0 to 49; the point is its middle, on its floor.
+---@field party? true On a quest's map: the party's figure, at its feet, where it is at the call.
+---@field on? integer In a fight: the enemy at place 1 to 5, at its feet.
+---@field up? number Metres above the place, -100 to 100. Default 0.
+
+---A point for `rq.camera.move`: `{ x, y, z }` in metres, each within 2000, or a place in the view.
+---
+---Since: 2.83.0
+---@alias rq.CameraPoint number[]|rq.CameraPlace
+
+---A pose of the camera, for `rq.camera.move` and its `path`.
+---
+---Give `look`, or `pitch` and `yaw`, or neither; a field left out keeps the pose before it (the
+---camera's own for the first).
+---
+---Since: 2.83.0
+---@class rq.CameraPose
+---@field to? rq.CameraPoint Where the camera stands.
+---@field look? rq.CameraPoint A point it looks at: its pitch and yaw follow, and on the way there it turns its eye from where it looked to that point.
+---@field pitch? number Degrees up, -89 to 89; below 0 looks down.
+---@field yaw? number Degrees, -720 to 720: 0 looks along +z, 90 along -x. A move turns by the shorter way.
+---@field roll? number Degrees of tilt, -180 to 180.
+---@field fov? number|false The field of view in degrees across, 5 to 150; `false` the game's again.
+
+---A move of `rq.camera.move`: a pose, or a `path` of poses, with its time.
+---
+---Since: 2.83.0
+---@class rq.CameraMove: rq.CameraPose
+---@field path? rq.CameraPose[] Poses to pass through in turn, 1 to 64, in the place of one pose. Each takes an equal share of the time, along a smooth curve through their points.
+---@field ms? integer The move's time in milliseconds, 0 to 600000. Default 1000; 0 is at once.
+---@field ease? "linear"|"in"|"out"|"in_out" How the move goes over its time: evenly, starting slowly, ending slowly, or both. Default `"in_out"`.
+---@field wait? boolean Return at the move's end (see `rq.camera` for where it can wait).
+
+---A release of `rq.camera.release`.
+---
+---Since: 2.83.0
+---@class rq.CameraRelease
+---@field ms? integer The way back's time in milliseconds, 0 to 600000. Default 500; 0 gives the camera back at once.
+---@field ease? "linear"|"in"|"out"|"in_out" As a move's. Default `"in_out"`.
+---@field wait? boolean Return when the camera is given back.
+
+---The game's own camera, in `rq.CameraInfo` while a mod holds the camera.
+---
+---Since: 2.83.0
+---@class rq.CameraGamePose
+---@field at number[] Where it would stand, `{ x, y, z }` in metres.
+---@field pitch number Degrees up.
+---@field yaw number Degrees.
+---@field roll number Degrees.
+---@field fov number Degrees across.
+
+---What `rq.camera.get` gives.
+---
+---Since: 2.83.0
+---@class rq.CameraInfo
+---@field view "map"|"fight" The view.
+---@field at number[] Where the camera stands, `{ x, y, z }` in metres.
+---@field pitch number Degrees up.
+---@field yaw number Degrees: 0 looks along +z, 90 along -x.
+---@field roll number Degrees of tilt.
+---@field fov number The field of view drawn, in degrees across.
+---@field forward number[] The way it looks, of length 1: `{ -sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch) }`.
+---@field held boolean A mod holds it.
+---@field holder? string The mod that holds it.
+---@field moving boolean A move or a release is under way.
+---@field game? rq.CameraGamePose While held: the game's own camera, where it would be.
+
+---Holds the camera of the view where it is, for the calling mod.
+---
+---The view keeps the pose it has until the mod moves the camera or gives it back. Held again in the
+---same view, it stays held, and a release under way stops; held in another view (a fight after the
+---map), the first view's camera is given back at once.
+---
+---Since: 2.83.0
+---
+---```lua
+---if rq.camera.hold() then rq.after(3000, function() rq.camera.release() end) end
+---```
+---@return true|nil held true when held.
+---@return string? why Why not: `"no 3D view: not on a quest's map or in a fight"`, `"the fight has no 3D view yet"` (before `rq.battle.on_shown`), or `"the camera is held by"` another mod.
+function camera.hold() end
+
+---Moves the camera from the pose it has to a pose, or through a path of poses, in `ms`.
+---
+---It holds the camera for the calling mod when it is not held. A move called while another goes on
+---starts from where the camera is then. Its points are found at the call: `{ party = true }` is where
+---the party stands then, not as it walks. With `look` the camera keeps looking at a point on the way;
+---a pose by its angles turns to them evenly. At its end the camera stays at the last pose until the
+---next move or the release.
+---
+---Raises an error for an option it does not know or out of its range, a point that is not one of the
+---forms of `rq.camera`, a pose with `look` and `pitch` or `yaw`, a pose with no field, a `path` beside
+---a pose's fields, or `wait` straight from `rq.on_frame`.
+---
+---Since: 2.83.0
+---
+---```lua
+---rq.spawn(function()
+---  local p = rq.dungeon.grid().player
+---  rq.camera.move({ to = { cell = { p.x + 2, p.z }, up = 2 }, look = { party = true, up = 1 }, ms = 1500, wait = true })
+---  rq.camera.move({ fov = 30, ms = 800, wait = true })  -- nearer
+---  rq.camera.release({ ms = 1000, wait = true })
+---end)
+---```
+---@param opts rq.CameraMove The move.
+---@return true|nil moved true when it moves (with `wait`, when it has moved).
+---@return string? why Why not: no view or another mod's hold, as `rq.camera.hold` says, a point it cannot find there (`"to: a point by an enemy's place is in a fight"`, `"path[2].look: no monster at place 4"`), or a `look` at the camera's own place.
+function camera.move(opts) end
+
+---Gives the camera back to the game, easing the view back to the game's camera in `ms`.
+---
+---The way back follows the game's camera as it goes on (the party may walk meanwhile, without
+---`wait`). A move called on the way stops it and holds the camera again.
+---
+---Raises an error for an option it does not know or out of its range, or `wait` straight from
+---`rq.on_frame`.
+---
+---Since: 2.83.0
+---
+---```lua
+---rq.camera.release({ ms = 1200, ease = "out", wait = true })
+---```
+---@param opts? rq.CameraRelease The way back.
+---@return boolean|nil released true when it gives it back (with `wait`, when it has); false when no mod holds the camera.
+---@return string? why `"the camera is held by"` another mod.
+function camera.release(opts) end
+
+---Reads the view's camera: the pose drawn, and while a mod holds it the game's own.
+---
+---Returns nil away from a quest's map and a fight.
+---
+---Since: 2.83.0
+---
+---```lua
+---local c = rq.camera.get()
+---if c then rq.log(("%s camera at %.1f %.1f %.1f, yaw %.0f"):format(c.view, c.at[1], c.at[2], c.at[3], c.yaw)) end
+---```
+---@return rq.CameraInfo|nil camera The camera, or nil.
+function camera.get() end
+
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
 ---The commands block until they end. Run them inside `rq.scene.play` (or `once`, `start`), from a
@@ -10488,7 +10739,8 @@ function scene.active() end
 ---(`say`, `think`, `narrate`, with a list of pages and a `voice`), pictures, music and sounds, the
 ---screen's effects, `world_map` (the game's map at a place, as a quest's start shows it,
 ---`rq.scene.world_map`), `credits` (`rq.scene.credits`), `fight` (`rq.scene.fight`), `item` (an item
----given and shown, `rq.item.give` and `rq.scene.item`), `choice`, `if`, `flag`, `unflag`, `call` (a
+---given and shown, `rq.item.give` and `rq.scene.item`), `camera` (`rq.camera`'s hold, move or
+---release, given back at the file's end), `choice`, `if`, `flag`, `unflag`, `call` (a
 ---function the mod names with `rq.scene.functions`), `label`, `goto`, `end` and `cmd`. `{name}` in a
 ---line takes a variable: one set by `into` (a choice's pick, a call's result, a fight's result, an
 ---item's instance) or given in `opts.vars`.
@@ -10525,6 +10777,7 @@ function scene.active() end
 ---Changed: 2.62.1 `rqmod-ctl playscene` takes a value in single quotes as a text.
 ---Changed: 2.79.0 The `credits` step.
 ---Changed: 2.82.0 The `fight` and `item` steps, and a line's `voice`.
+---Changed: 2.83.0 The `camera` step.
 ---
 ---```lua
 ----- scenes/delivery.json:
@@ -12772,7 +13025,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.82.0"
+rq.version = "2.83.0"
 
 rq.units = units
 rq.items = items
@@ -16365,6 +16618,7 @@ rq.world = world
 rq.town = town
 rq.cgmode = cgmode
 rq.trivia = trivia
+rq.camera = camera
 rq.scene = scene
 rq.image = image
 rq.item = item

@@ -1185,6 +1185,42 @@ static int l_plugin_lit(lua_State *L)
 	return 1;
 }
 
+/* camera_hold(plugin, on) -> false for no such plugin: a mod's hold on the plugin's camera begins
+ * or ends (rq.camera, camera.lua, 2.83.0). */
+static int l_camera_hold(lua_State *L)
+{
+	int plugin = (int)luaL_checkinteger(L, 1);
+	lua_pushboolean(L, rq_reign_camera_hold(plugin, lua_toboolean(L, 2)));
+	return 1;
+}
+
+/* camera_pose(plugin, game) -> x, y, z, pitch, yaw, roll, fov, held; nil for no such plugin: the
+ * game's pose (game true) or the one drawn. */
+static int l_camera_pose(lua_State *L)
+{
+	int plugin = (int)luaL_checkinteger(L, 1);
+	float pose[7];
+	if (!rq_reign_camera_pose(plugin, lua_toboolean(L, 2), pose)) {
+		lua_pushnil(L);
+		return 1;
+	}
+	for (int i = 0; i < 7; i++)
+		lua_pushnumber(L, pose[i]);
+	lua_pushboolean(L, rq_reign_camera_held(plugin));
+	return 8;
+}
+
+/* camera_set(plugin, x, y, z, pitch, yaw, roll, fov) -> false unless held: the pose drawn. */
+static int l_camera_set(lua_State *L)
+{
+	int plugin = (int)luaL_checkinteger(L, 1);
+	float pose[7];
+	for (int i = 0; i < 7; i++)
+		pose[i] = (float)luaL_checknumber(L, 2 + i);
+	lua_pushboolean(L, rq_reign_camera_set(plugin, pose));
+	return 1;
+}
+
 /* model_file_unstage(): the staged file is let go (a call that raises after reading it). */
 static int l_model_file_unstage(lua_State *L)
 {
@@ -1428,6 +1464,12 @@ void rq_model_private(lua_State *L, int priv)
 	lua_setfield(L, priv, "model_file_unstage");
 	lua_pushcfunction(L, l_plugin_lit);
 	lua_setfield(L, priv, "plugin_lit");
+	lua_pushcfunction(L, l_camera_hold);
+	lua_setfield(L, priv, "camera_hold");
+	lua_pushcfunction(L, l_camera_pose);
+	lua_setfield(L, priv, "camera_pose");
+	lua_pushcfunction(L, l_camera_set);
+	lua_setfield(L, priv, "camera_set");
 	lua_pushcfunction(L, l_flash_ready);
 	lua_setfield(L, priv, "flash_ready");
 }

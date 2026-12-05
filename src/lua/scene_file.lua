@@ -458,6 +458,30 @@ function DO.item(st, step, place)
   end
   if step.into then st.vars[step.into] = ii end
 end
+-- The camera (2.83.0): rq.camera's hold, release or move, as the mod. A move and a release wait
+-- for their end unless "wait" is false. With no 3D view (away from a quest's map and a fight) the
+-- step is passed by, logged. A file that held the camera gives it back at its end (run).
+function DO.camera(st, step, place)
+  local v = step.camera
+  local wait = unnull(step.wait) ~= false
+  local ok, r, why
+  if v == "hold" then
+    ok, r, why = pcall(rq.camera.hold)
+  elseif v == "release" then
+    ok, r, why = pcall(rq.camera.release, { ms = unnull(step.ms), wait = wait })
+  else
+    local opts = {}
+    for k, x in pairs(v) do opts[k] = x end
+    opts.wait = wait
+    ok, r, why = pcall(rq.camera.move, opts)
+  end
+  if not ok then fail(st, place, (tostring(r):gsub("^rq%.camera%.%a+: ", ""))) end
+  if r == nil then
+    rq.log(st.f.path .. ": " .. place .. ": the camera did not move: " .. tostring(why))
+  elseif v ~= "release" then
+    st.camera = true
+  end
+end
 function DO.flag(st, step) scene.seen(step.flag, true) end
 function DO.unflag(st, step) scene.seen(step.unflag, false) end
 function DO.label() end
@@ -611,6 +635,12 @@ local function run(f, doc, c, s)
   local r = table.pack(pcall(loop, st))
   for i = #running, 1, -1 do
     if running[i] == st then table.remove(running, i) end
+  end
+  -- A file that held the camera (its step camera) gives it back at its end, if the mod holds it.
+  local held = st.camera and rq.camera and rq.camera.get()
+  if held and held.holder == f.mod then
+    local ok, err = pcall(rq.camera.release, { wait = true })
+    if not ok then rq.log(f.path .. ": the camera not given back: " .. tostring(err)) end
   end
   if not r[1] then
     if tostring(r[2]):find(TITLE, 1, true) then error(r[2], 0) end

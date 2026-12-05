@@ -2154,6 +2154,8 @@ extern const char rq_cgmode_lua[];
 extern const unsigned rq_cgmode_lua_len;
 extern const char rq_trivia_lua[];
 extern const unsigned rq_trivia_lua_len;
+extern const char rq_camera_lua[];
+extern const unsigned rq_camera_lua_len;
 extern const char rq_combat_more_lua[];
 extern const unsigned rq_combat_more_lua_len;
 extern const char rq_knownskills_lua[];
@@ -2275,6 +2277,10 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	/* rq.trivia (lua/trivia.lua, loader 2.82.0): Trivia's entries of a mod's own. After owngame (a
 	 * game of its own hides the game's entries) and scene (unlock's question in a scene). */
 	run_embedded(L, rq_index, rq_trivia_lua, rq_trivia_lua_len, "=trivia");
+	/* rq.camera, rq.battle.motion and on_shown (lua/camera.lua, loader 2.83.0): the 3D view's camera
+	 * held and moved by a mod (hll/ReignEngine.c keeps the game's pose aside), on a quest's map and in
+	 * a fight. After dungeon and battle; priv.scene_depth is read at its calls. */
+	run_embedded(L, rq_index, rq_camera_lua, rq_camera_lua_len, "=camera");
 	/* rq.combat.on_cap and on_element, rq.battle.on_study and reveal_weakness
 	 * (lua/combat_more.lua, loader 2.46.0). After combat, whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_combat_more_lua, rq_combat_more_lua_len, "=combat_more");

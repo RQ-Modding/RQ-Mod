@@ -402,6 +402,130 @@ function COMPLEX.fight(c, v, place)
   end
 end
 
+-- The camera (2.83.0), as rq.camera takes it: "hold", "release", or a move: a pose (to, look,
+-- pitch, yaw, roll, fov) or a path of poses, with its ms and ease.
+local CAMERA_MOVE = { to = true, look = true, pitch = true, yaw = true, roll = true, fov = true, path = true,
+  ms = true, ease = true }
+local CAMERA_POSE = { to = true, look = true, pitch = true, yaw = true, roll = true, fov = true }
+local CAMERA_EASE = { linear = true, ["in"] = true, out = true, in_out = true }
+local CAMERA_USAGE = 'expected "hold", "release" or a move, such as { "to": [40, 6, 30], "look": { "party": true }, "ms": 2000 }'
+local CAMERA_POINT = 'expected a point: [x, y, z] in metres, or { "cell": [x, z] }, { "party": true } or { "on": 1 to 5 }, each with "up" in metres'
+
+local function camera_point(c, v, place)
+  if is_array(v) then
+    if #v ~= 3 then
+      add(c, place, "a point [x, y, z] is three numbers")
+      return
+    end
+    for k = 1, 3 do
+      if type(v[k]) ~= "number" or v[k] < -2000 or v[k] > 2000 then
+        add(c, place .. "[" .. (k - 1) .. "]", "expected metres, -2000 to 2000")
+      end
+    end
+    return
+  end
+  if not is_object(v) then
+    add(c, place, CAMERA_POINT)
+    return
+  end
+  local kinds = 0
+  for _, k in ipairs(keys_of(v)) do
+    if k == "cell" or k == "party" or k == "on" then
+      kinds = kinds + 1
+    elseif k ~= "up" then
+      add(c, place, "a point has no field " .. quote(k) .. ": cell, party, on and up")
+    end
+  end
+  if kinds ~= 1 then
+    add(c, place, CAMERA_POINT)
+    return
+  end
+  if v.up ~= nil and (type(v.up) ~= "number" or v.up < -100 or v.up > 100) then
+    add(c, place .. ".up", "expected metres, -100 to 100")
+  end
+  if v.cell ~= nil then
+    local cell = v.cell
+    if not is_array(cell) or #cell ~= 2 or not is_int(cell[1]) or not is_int(cell[2]) or cell[1] < 0
+      or cell[1] > 49 or cell[2] < 0 or cell[2] > 49 then
+      add(c, place .. ".cell", "expected a cell [x, z], each 0 to 49")
+    end
+  elseif v.party ~= nil then
+    if v.party ~= true then add(c, place .. ".party", "expected true") end
+  elseif not is_int(v.on) or v.on < 1 or v.on > 5 then
+    add(c, place .. ".on", "expected an enemy's place, 1 to 5")
+  end
+end
+
+local function camera_angle(c, v, place, lo, hi)
+  if v ~= nil and (type(v) ~= "number" or v < lo or v > hi) then
+    add(c, place, ("expected degrees, %d to %d"):format(lo, hi))
+  end
+end
+
+local function camera_pose(c, v, place)
+  if v.to ~= nil then camera_point(c, v.to, place .. ".to") end
+  if v.look ~= nil then camera_point(c, v.look, place .. ".look") end
+  if v.look ~= nil and (v.pitch ~= nil or v.yaw ~= nil) then
+    add(c, place, 'a pose takes "look", or "pitch" and "yaw", not both')
+  end
+  camera_angle(c, v.pitch, place .. ".pitch", -89, 89)
+  camera_angle(c, v.yaw, place .. ".yaw", -720, 720)
+  camera_angle(c, v.roll, place .. ".roll", -180, 180)
+  local f = v.fov
+  if f ~= nil and f ~= false and (type(f) ~= "number" or f < 5 or f > 150) then
+    add(c, place .. ".fov", "expected degrees across, 5 to 150, or false for the game's")
+  end
+  if v.to == nil and v.look == nil and v.pitch == nil and v.yaw == nil and v.roll == nil and f == nil then
+    add(c, place, 'a pose needs "to", "look", "pitch", "yaw", "roll" or "fov"')
+  end
+end
+
+function COMPLEX.camera(c, v, place)
+  if v == "hold" or v == "release" then return end
+  if not is_object(v) then
+    add(c, place, CAMERA_USAGE)
+    return
+  end
+  for _, k in ipairs(keys_of(v)) do
+    if not CAMERA_MOVE[k] then
+      add(c, place, "a move has no field " .. quote(k) .. ": to, look, pitch, yaw, roll, fov, path, ms and ease")
+    end
+  end
+  if v.path ~= nil then
+    for k in pairs(CAMERA_POSE) do
+      if v[k] ~= nil then
+        add(c, place, 'a move takes "path" or a pose, not both (' .. quote(k) .. " is in the path's poses)")
+        break
+      end
+    end
+    if not is_array(v.path) or #v.path < 1 or #v.path > 64 then
+      add(c, place .. ".path", "expected a list of 1 to 64 poses")
+    else
+      for k = 1, #v.path do
+        local p, at = v.path[k], place .. ".path[" .. (k - 1) .. "]"
+        if not is_object(p) then
+          add(c, at, 'expected a pose, such as { "to": [40, 6, 30], "yaw": 90 }')
+        else
+          for _, key in ipairs(keys_of(p)) do
+            if not CAMERA_POSE[key] then
+              add(c, at, "a pose has no field " .. quote(key) .. ": to, look, pitch, yaw, roll and fov")
+            end
+          end
+          camera_pose(c, p, at)
+        end
+      end
+    end
+  else
+    camera_pose(c, v, place)
+  end
+  if v.ms ~= nil and (not is_int(v.ms) or v.ms < 0 or v.ms > 600000) then
+    add(c, place .. ".ms", "expected milliseconds, a whole number from 0 to 600000")
+  end
+  if v.ease ~= nil and not CAMERA_EASE[v.ease] then
+    add(c, place .. ".ease", 'expected "linear", "in", "out" or "in_out"')
+  end
+end
+
 local LAYERS = { wallpaper = true, background = true, portrait = true, mini = true, cg = true }
 function COMPLEX.layers(c, v, place)
   if not is_object(v) or next(v) == nil then
@@ -634,6 +758,7 @@ local STEP = {
   wait_click = { "on" },
   world_map = { "place" },
   credits = { "credits", { into = "name" } },
+  camera = { "camera", { wait = "bool", ms = "uint" } },
   fight = { "fight", { into = "name" } },
   item = { "item", { place = "storage", fanfare = "fanfare", into = "name" } },
   choice ={ "choice", { into = "name", x = "int", y = "int" } },
@@ -682,6 +807,13 @@ local function check_step(c, st, place, trail)
   end
   if spec.need and st[spec.need] == nil then
     add(c, place, quote(kind) .. " needs " .. quote(spec.need))
+  end
+  if kind == "camera" and st.ms ~= nil then
+    if st.camera ~= "release" then
+      add(c, place, '"ms" goes with "release": a move gives its time inside, as its "ms"')
+    elseif is_int(st.ms) and st.ms > 600000 then
+      add(c, place .. ".ms", "expected milliseconds, a whole number from 0 to 600000")
+    end
   end
   if kind == "label" and is_name(st.label) then
     local old = c.labels[st.label]
