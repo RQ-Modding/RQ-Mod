@@ -5803,10 +5803,13 @@ static int fill_battle(struct page *sel)
 	return 1;
 }
 
+/* A quest's map is `dungeon` while its panel's base shows (2.85.1), with or without a button of the
+ * panel listed: the game shows them with the base, but a mod's HUD may hide every one of them and
+ * draw its own (registered with rq.agent.control). */
 static int fill_dungeon(struct page *map)
 {
 	struct page *arr, *player;
-	int i, n0 = g_nctrls;
+	int i;
 	if (!map || !sprite_shown(fpage(map, "m_spBase")))
 		return 0;
 	g_dstate.ok = 1;
@@ -5832,8 +5835,6 @@ static int fill_dungeon(struct page *map)
 			emit_named_btn(btn, i, name, label, "dungeon", "", 0);
 		}
 	}
-	if (g_nctrls == n0)
-		return 0;
 	snprintf(g_screen, sizeof g_screen, "dungeon");
 	hover_from_rects();
 	return 1;

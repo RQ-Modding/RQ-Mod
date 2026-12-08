@@ -1553,6 +1553,11 @@ local ui = {}
 ---`finish` (the Finish button, bottom right) and `close`, in section `appraisal`. Its questions (an
 ---item not identified is lost) are `select`. The items' own buttons are not listed.
 ---
+---A quest's map is the screen `dungeon` while the map's panel shows: its buttons (`area-show` or
+---`area-hide`, `abandon`, `storage`, `party`, `walk-fast` or `walk-slow`) are listed while they show,
+---and a HUD that hides them and draws its own lists those with `rq.agent.control`; the map keeps its
+---name without any of them.
+---
 ---The Quest Storage window over a quest's map is the screen `quest-storage`: `close`, or `yes` and
 ---`no` for Give Up, and its tiles `item-1` to `item-15` in the window's order, with the item
 ---instance as the value (see `rq.ui.quest_storage`).
@@ -1595,6 +1600,8 @@ local ui = {}
 ---Changed: 2.47.0 The Quest Storage window's tiles, `item-1` to `item-15` (they were not listed).
 ---Changed: 2.56.0 `busy`: a quest's event (`"event"`) or the wait after a fight (`"fight-end"`).
 ---Changed: 2.59.1 `status.noLimit` is the ∞ the game draws (it was always false, Rance's too).
+---Changed: 2.85.1 A quest's map is `dungeon` also when a mod hides every button of its panel (it was
+---then guessed as an unknown screen, `other` or a wrong name).
 ---
 ---```lua
 ---local s = rq.ui.get()
@@ -13174,7 +13181,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.85.0"
+rq.version = "2.85.1"
 
 rq.units = units
 rq.items = items

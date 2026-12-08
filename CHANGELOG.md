@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.85.1
+
+A quest's map keeps its name for agents when a mod draws its own panel.
+- **`rq.ui.get` and `rqmod-ctl ui` name a quest's map `dungeon` while the map's panel shows**, also when a mod hides every button of the panel (AREA DISPLAY, ABANDON, QUEST STORAGE, PARTY and FAST MOVE) and draws its own, which it lists with `rq.agent.control`. Before, the map was `dungeon` only while one of those buttons showed: a HUD that hid them all left the map guessed as an unknown screen (`other`, or a wrong name), with its `dungeon` table but none of the agents' calls that wait for the map. The game shows its buttons with its panel, so the game's own map is the same.
+- Costs: none; one comparison fewer each time the screen is read.
+- Tested by the Test Lab's `map-buttons` (on a quest's map, the panel's seven buttons hidden by the game's own call: the screen still `dungeon` with its table, none of the seven listed, the Lab's map tabs still; shown again, the seven back), with `smoke` and Modern UI's scenarios.
+
 ## 2.85.0
 
 The game says what is newer: a newer RQ MOD and newer versions of the mods in the mods folder, from what RQ Manager found the last time it looked. The game itself never goes on the network.
