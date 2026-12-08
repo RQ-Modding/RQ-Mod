@@ -412,6 +412,9 @@ local ST_CELLS = {
   { 436, 62, 68, 27, "mods" },
 }
 local ST_SPOTS = { title = { 1, 2 }, left = { 3, 4 } }
+-- The page a fight's result opens on a level up (mode 20, "battle-result") has no left strip: the
+-- window starts at x 43, so the first left cell lies outside it and only the second's place is in.
+local ST_LEFT_RESULT = { 4 }
 local ST_MODS = 5
 local ST_MODS_ID = ST_BASE + ST_MODS
 local ST_BACK = 11501
@@ -674,6 +677,7 @@ local function st_place_body(chara, mode)
   local old = st.by_id
   st.by_id = {}
   local title, left_used = {}, 0
+  local left_cells = mode == "battle-result" and ST_LEFT_RESULT or ST_SPOTS.left
   for _, e in ipairs(entries) do
     if e.group == "status" then
       e.was_button = e.button
@@ -688,9 +692,9 @@ local function st_place_body(chara, mode)
           local icon = st_icon(e, chara, mode)
           if icon then
             left_used = left_used + 1
-            local cell = ST_SPOTS.left[left_used]
+            local cell = left_cells[left_used]
             if not cell then
-              no_room(e, "cell in the left spot (up to 2)")
+              no_room(e, ("cell in the left spot (up to %d)"):format(#left_cells))
               e.next_state = "aside"
             else
               e.button, e.cell, e.placed, e.icon_now = ST_BASE + cell, cell, true, icon
@@ -1101,6 +1105,9 @@ end
 --                              first tab, Up and Down move between the tabs, Right goes back
 -- Inactive (status 1) is the face darkened; pressed is the icon moved 1 right and 1 down, as on the
 -- status page.
+-- Hidden (2.88.0, rq.gamebutton.hide): while a mod draws the tabs its own way, they are made as
+-- before but hidden (setButtonShow false, again after T_MapParts@setShow and @resume, which show
+-- the whole group), and are no agent controls: their ids, exec, the arrows and on_click stay.
 local MP_GRID = { "g_sMapParts", "m_sButton" }
 local MP_WIN = { "g_sMapParts" }
 local MP_BASE = 700100
@@ -1120,7 +1127,12 @@ local mp = {
   input_at = -1000, -- rq.time_ms() of the map's last checkInput
   listed = false,  -- the tabs are agent controls now
   tip_was = nil,   -- the panel's comment id before showComment
+  hiders = {},     -- mod id -> true: the mods that hide the tabs (2.88.0)
 }
+
+local function mp_hidden()
+  return next(mp.hiders) ~= nil
+end
 
 local function mp_faces(icon)
   local f = mp.faces[icon]
@@ -1190,7 +1202,7 @@ local function mp_add(e, cell)
   if z and z > 0 then m(MP_GRID, "T_ButtonGroup@setButtonZ", id, z) end
   m(MP_GRID, "T_ButtonGroup@setButtonPos", id, MP_X, MP_Y + MP_STEP * (cell - 1))
   m(MP_GRID, "T_ButtonGroup@setButtonSoundClick", id, 0)
-  m(MP_GRID, "T_ButtonGroup@setButtonShow", id, call("マップ部品_表示中") == true)
+  m(MP_GRID, "T_ButtonGroup@setButtonShow", id, not mp_hidden() and call("マップ部品_表示中") == true)
   m(MP_GRID, "T_ButtonGroup@setButtonActive", id, e.active)
   e.button, e.cell = id, cell
   mp.by_id[id] = e
@@ -1266,11 +1278,18 @@ local function mp_install()
     mp.made, mp.by_id, mp.sig = true, {}, nil
     mp_place()
   end })
+  -- The panel shows its whole group, the tabs too: hidden again while a mod hides them (2.88.0).
+  local function keep_hidden()
+    if not mp.made or not mp_hidden() then return end
+    for id in pairs(mp.by_id) do m(MP_GRID, "T_ButtonGroup@setButtonShow", id, false) end
+  end
+  hook("T_MapParts@setShow", { after = keep_hidden })
+  hook("T_MapParts@resume", { after = keep_hidden })
   hook("T_Map@checkInput", { before = function() mp.input_at = rq.time_ms() end })
   rq.on_frame(function()
     if not mp.made then return end
     local now = rq.time_ms()
-    local live = now - mp.input_at < 300
+    local live = now - mp.input_at < 300 and not mp_hidden()
     if live ~= mp.listed then
       mp.listed = live
       for id, e in pairs(mp.by_id) do mp_control(e, live and id or nil) end
@@ -1318,7 +1337,7 @@ local function mp_install()
     local id = h.args[1]
     if mp.by_id[id] then
       h.result = id
-    elseif id == MP_AREA_ON or id == MP_AREA_OFF then
+    elseif (id == MP_AREA_ON or id == MP_AREA_OFF) and not mp_hidden() then
       local first = mp_keys()[1]
       if first then h.result = first end
     end
@@ -1915,6 +1934,28 @@ function gamebutton.add(spec)
   return handle
 end
 
+-- Hides a group's buttons on the game's screen while the calling mod shows them its own way
+-- (2.88.0): only "map". Each mod's ask; hidden while any mod asks.
+function gamebutton.hide(group, hidden)
+  if group ~= "map" then
+    error("rq.gamebutton.hide: only the \"map\" group's tabs can be hidden", 2)
+  end
+  if type(hidden) ~= "boolean" then error("rq.gamebutton.hide: hidden must be true or false", 2) end
+  local mod = rq.mod and rq.mod.id and rq.mod.id() or "?"
+  local was = mp_hidden()
+  mp.hiders[mod] = hidden or nil
+  local now = mp_hidden()
+  if now == was then return end
+  logf("%s %s the map's tabs", mod, now and "hides" or "shows")
+  if not mp.made then return end
+  local shown = not now and call("マップ部品_表示中") == true
+  for id, e in pairs(mp.by_id) do
+    m(MP_GRID, "T_ButtonGroup@setButtonShow", id, shown)
+    if now then mp_control(e, nil) end
+  end
+  if now then mp.listed = false end
+end
+
 -- The groups and their entries, for agents and the Lab.
 function gamebutton.groups()
   local list = {}
@@ -1949,10 +1990,12 @@ function gamebutton.groups()
   end
   local map = {}
   for _, e in ipairs(live("map")) do
+    local tip = ask(e, "tip")
     map[#map + 1] = { id = e.mod .. "." .. e.id, mod = e.mod, label = e.label,
       enabled = e.button and e.active == true or (not e.button and is_enabled(e)),
       shown = e.shown_now == true, placed = e.button ~= nil, button = e.button,
-      x = e.cell and MP_X, y = e.cell and (MP_Y + MP_STEP * (e.cell - 1)) }
+      x = e.cell and MP_X, y = e.cell and (MP_Y + MP_STEP * (e.cell - 1)),
+      icon = e.icon, tip = type(tip) == "string" and tip ~= "" and tip or nil }
   end
   -- town (2.81.0): the column, or a button of the kit at its foot drawn on the last update (the hub
   -- takes input and no page of the kit or travel map covers it).
@@ -1971,7 +2014,7 @@ function gamebutton.groups()
     { name = "system-menu", open = mode > 0, row = #list > 0, entries = list },
     { name = "skill-window", open = sw_open(), entries = skill },
     { name = "status", open = rq.statuspage.chara() ~= nil, entries = status, list = mods_list },
-    { name = "map", open = mp.made, entries = map },
+    { name = "map", open = mp.made, entries = map, hidden = mp_hidden() },
     { name = "town", open = tw.made, castle = tw.made and not tw.shut, entries = town },
   }
 end

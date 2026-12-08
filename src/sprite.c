@@ -216,6 +216,15 @@ static void render_across(struct sact_sprite *sp, struct texture *t, float x0, f
 	gfx_wide_through(false);
 }
 
+static void sprite_render(struct sprite *_sp);
+
+/* RQ MOD (2.88.0): a game sprite a mod names in rq.ui.set_wide's free, drawn through the whole wide
+ * frame where it is, as a mod's sprite (scene.c). */
+bool sprite_wide_free(struct sprite *sp)
+{
+	return sp && sp->render == sprite_render && rq_wide_free(((struct sact_sprite *)sp)->no);
+}
+
 static void sprite_render(struct sprite *_sp)
 {
 	struct sact_sprite *sp = (struct sact_sprite*)_sp;

@@ -56,6 +56,8 @@ void scene_render(void);
 bool scene_render_hd(void *key);
 /* Draws the sprites under z, calls mid, then draws the rest (RQ MOD: the HUD under a game menu). */
 void scene_render_split(int z, void (*mid)(void));
+/* RQ MOD (2.88.0): a game sprite (SACT2's) a mod names in rq.ui.set_wide's free (sprite.c). */
+bool sprite_wide_free(struct sprite *sp);
 int scene_set_wp(int cg_no);
 int scene_set_wp_color(int r, int g, int b);
 int scene_set_wp_texture(struct texture *tex);

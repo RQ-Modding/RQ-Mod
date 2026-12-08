@@ -7548,7 +7548,7 @@ int rq_lua_ui_window(lua_State *L)
  * rq.ui.set_wide (2.87.0): each mod's ask for the wide frame, by rq_lua_caller_mod ("lua" for RQ
  * MOD's own Lua). The frame shows while any mod asks; the asks are combined for gfx: the smallest
  * max_aspect, the longest fade (the last one let go when none asks), the game's sprites every ask
- * names in stretch. gfx takes them at the end of the update.
+ * names in stretch, and (2.88.0) in free. gfx takes them at the end of the update.
  */
 #define WIDE_ASKS 32
 #define WIDE_STRETCH 64
@@ -7558,31 +7558,44 @@ struct wide_ask {
 	float max_aspect;
 	int stretch[WIDE_STRETCH];
 	int nstretch;
+	int free[WIDE_STRETCH];
+	int nfree;
 };
 static struct wide_ask g_wide[WIDE_ASKS];
 static int g_wide_n;
 static int g_wide_fade_off = 150;
 static int g_wide_all[WIDE_ASKS * WIDE_STRETCH];
 static int g_wide_nall;
+static int g_wide_free[WIDE_ASKS * WIDE_STRETCH];
+static int g_wide_nfree;
+
+/* Adds no to a joined list once. */
+static void wide_join(int *all, int *n, int no)
+{
+	int k;
+	for (k = 0; k < *n && all[k] != no; k++)
+		;
+	if (k == *n)
+		all[(*n)++] = no;
+}
 
 static void wide_combine(void)
 {
 	float aspect = 3.f;
 	int fade = g_wide_fade_off;
-	int i, j, k;
+	int i, j;
 	g_wide_nall = 0;
+	g_wide_nfree = 0;
 	for (i = 0; i < g_wide_n; i++) {
 		struct wide_ask *a = &g_wide[i];
 		if (i == 0 || a->fade > fade)
 			fade = a->fade;
 		if (a->max_aspect < aspect)
 			aspect = a->max_aspect;
-		for (j = 0; j < a->nstretch; j++) {
-			for (k = 0; k < g_wide_nall && g_wide_all[k] != a->stretch[j]; k++)
-				;
-			if (k == g_wide_nall)
-				g_wide_all[g_wide_nall++] = a->stretch[j];
-		}
+		for (j = 0; j < a->nstretch; j++)
+			wide_join(g_wide_all, &g_wide_nall, a->stretch[j]);
+		for (j = 0; j < a->nfree; j++)
+			wide_join(g_wide_free, &g_wide_nfree, a->free[j]);
 	}
 	gfx_wide_set(g_wide_n > 0, aspect, fade);
 }
@@ -7594,6 +7607,35 @@ bool rq_wide_stretched(int no)
 		if (g_wide_all[i] == no)
 			return true;
 	return false;
+}
+
+/* 2.88.0: a game sprite a mod names in free, drawn through the whole frame as a mod's sprite. */
+bool rq_wide_free(int no)
+{
+	int i;
+	for (i = 0; i < g_wide_nfree; i++)
+		if (g_wide_free[i] == no)
+			return true;
+	return false;
+}
+
+/* A list of up to WIDE_STRETCH sprite numbers at the top of the stack (stretch, free). */
+static int wide_numbers(lua_State *L, const char *key, int *out, int *n)
+{
+	int i, len;
+	if (!lua_istable(L, -1))
+		return luaL_error(L, "rq.ui.set_wide: %s is a list of sprite numbers", key);
+	len = (int)lua_rawlen(L, -1);
+	if (len > WIDE_STRETCH)
+		return luaL_error(L, "rq.ui.set_wide: %s names more than %d sprites", key, WIDE_STRETCH);
+	for (i = 1; i <= len; i++) {
+		lua_rawgeti(L, -1, i);
+		if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1 || lua_tointeger(L, -1) > INT32_MAX)
+			return luaL_error(L, "rq.ui.set_wide: %s[%d] is not a sprite's number", key, i);
+		out[(*n)++] = (int)lua_tointeger(L, -1);
+		lua_pop(L, 1);
+	}
+	return 0;
 }
 
 int rq_lua_ui_set_wide(lua_State *L)
@@ -7628,21 +7670,12 @@ int rq_lua_ui_set_wide(lua_State *L)
 		}
 		lua_pop(L, 1);
 		lua_getfield(L, 2, "stretch");
-		if (!lua_isnil(L, -1)) {
-			int n;
-			if (!lua_istable(L, -1))
-				return luaL_error(L, "rq.ui.set_wide: stretch is a list of sprite numbers");
-			n = (int)lua_rawlen(L, -1);
-			if (n > WIDE_STRETCH)
-				return luaL_error(L, "rq.ui.set_wide: stretch names more than %d sprites", WIDE_STRETCH);
-			for (i = 1; i <= n; i++) {
-				lua_rawgeti(L, -1, i);
-				if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1 || lua_tointeger(L, -1) > INT32_MAX)
-					return luaL_error(L, "rq.ui.set_wide: stretch[%d] is not a sprite's number", i);
-				ask.stretch[ask.nstretch++] = (int)lua_tointeger(L, -1);
-				lua_pop(L, 1);
-			}
-		}
+		if (!lua_isnil(L, -1))
+			wide_numbers(L, "stretch", ask.stretch, &ask.nstretch);
+		lua_pop(L, 1);
+		lua_getfield(L, 2, "free");
+		if (!lua_isnil(L, -1))
+			wide_numbers(L, "free", ask.free, &ask.nfree);
 		lua_pop(L, 1);
 	}
 	for (i = 0; i < g_wide_n && strcmp(g_wide[i].mod, ask.mod); i++)

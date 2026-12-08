@@ -443,6 +443,8 @@ void rq_sprite_frame_begin(void);
 bool rq_sprite_is_mod(struct sprite *sp);
 /* 2.87.0: a game sprite's number a mod names in rq.ui.set_wide's stretch. */
 bool rq_wide_stretched(int no);
+/* 2.88.0: a game sprite's number a mod names in rq.ui.set_wide's free. */
+bool rq_wide_free(int no);
 int rq_lua_ui_set_wide(struct lua_State *L);
 int rq_lua_ui_wide(struct lua_State *L);
 void rq_sprite_cg_changed(int no);
@@ -655,7 +657,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.87.0"
+#define RQ_VERSION "2.88.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -854,6 +856,7 @@ static inline int rq_sprite_tick(void) { return 0; }
 static inline void rq_sprite_frame_begin(void) { }
 static inline bool rq_sprite_is_mod(struct sprite *sp) { (void)sp; return false; }
 static inline bool rq_wide_stretched(int no) { (void)no; return false; }
+static inline bool rq_wide_free(int no) { (void)no; return false; }
 static inline void rq_hud_draw(void) {}
 static inline int rq_hud_block_mouse(void) { return 0; }
 static inline int rq_hud_block_keys(void) { return 0; }

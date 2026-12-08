@@ -1777,9 +1777,10 @@ function ui.set_window_name(name) end
 ---frame the bars become bands of the frame, `left` and `right` game units wide (`rq.ui.wide`), and
 ---these draw across them: a 3D view across the game's whole width (a quest's map, a fight's field),
 ---which sees past the sides of the game's view with nothing in the middle changed; the mods' sprites
----(`rq.sprite`); the HUD (`rq.hud`), at x below 0 and past 1024; and the game's sprites `stretch`
----names, widened to the frame when they lie across the game's whole width at x 0. The game's other
----sprites are cut at the picture's edges, as before. `rq.hud.screen` stays 1024 by 768: the left
+---(`rq.sprite`); the HUD (`rq.hud`), at x below 0 and past 1024; the game's sprites `stretch`
+---names, widened to the frame when they lie across the game's whole width at x 0; and the game's
+---sprites `free` names, drawn where they are as a mod's sprites are, so one a mod moves past the
+---picture's edge shows in a band. The game's other sprites are cut at the picture's edges, as before. `rq.hud.screen` stays 1024 by 768: the left
 ---band is at x from `-left` to 0, the right one from 1024 to `1024 + right`. The mouse reads x
 ---below 0 and past 1024 over the bands (`rq.input.mouse`), and a click on a quest map's floor in a
 ---band walks there. The game's own picture (`rq.ui.shot` without `window`, the save thumbnails) is
@@ -1795,7 +1796,7 @@ function ui.set_window_name(name) end
 ---
 ---Each mod has one ask: a call with true sets the calling mod's, false takes it away. The asks of
 ---several mods are joined: the smallest `max_aspect`, the longest `fade` and every sprite a
----`stretch` names. An ask is taken at the end of the update it is made in, so the next update's
+---`stretch` or a `free` names. An ask is taken at the end of the update it is made in, so the next update's
 ---frame shows it; until then `rq.ui.wide` still says the frame before. `rq.ui.window` says what the
 ---last frame showed.
 ---
@@ -1804,10 +1805,11 @@ function ui.set_window_name(name) end
 ---by the same share.
 ---
 ---Raises an error when `on` is not a boolean, `opts` not a table, `fade` not a whole number from 0
----to 2000, `max_aspect` not a number from 1.34 to 3, `stretch` not a list of up to 64 sprite
----numbers, or when a 33rd mod asks.
+---to 2000, `max_aspect` not a number from 1.34 to 3, `stretch` or `free` not a list of up to 64
+---sprite numbers, or when a 33rd mod asks.
 ---
 ---Since: 2.87.0
+---Changed: 2.88.0 `free`: the game's sprites drawn through the whole frame where they are.
 ---
 ---```lua
 ---rq.ui.set_wide(true, { fade = 250 })
@@ -1832,6 +1834,7 @@ function ui.set_wide(on, opts) end
 ---@field stretch? integer[] The game's sprites, by number as `rq.sprite.scene` and `rqmod-ctl scene` list them, drawn across the whole frame when they lie across the game's whole width at x 0, such as a colour laid over the 3D view. Up to 64. Default none.
 ---@field fade? integer How long the bands take to fade to black when the frame stops, in ms, 0 to 2000. On a call with false, the fade of that letting go. Default 150.
 ---@field max_aspect? number The widest the frame may be, as its width over its height, 1.34 to 3 (the game's picture is 1.33). Default 2.4.
+---@field free? integer[] The game's sprites, by number as `rq.sprite.scene` lists them, drawn through the whole frame where they are, as a mod's sprites are, rather than cut at the game's picture's edges: a game sprite a mod moves into a band (with `rq.ain`) shows there. It is drawn as before otherwise, its place and size its own, and the mouse and the game's buttons work as before. Up to 64. Default none. Since 2.88.0.
 
 ---Returns the wide frame this update draws: whether it shows and its bands, or why not.
 ---
@@ -11864,7 +11867,8 @@ function castle.rooms() end
 ---@field x? integer "skill-window", "status" and "map": its cell's left edge, in game pixels; "status", a row of the MODS list: the row's left edge (since 2.59.0); "town": 0 for the column, else its button's left edge (since 2.81.0). Since 2.17.0.
 ---@field y? integer "skill-window", "status" and "map": its cell's top edge, in game pixels; "status", a row of the MODS list: the row's top edge (since 2.59.0); "town": 0 for the column, else its button's top edge (since 2.81.0). Since 2.17.0.
 ---@field spot? "title"|"left" "status": where it goes, as added. Since 2.58.0.
----@field icon? integer "status": the CG it shows on the last draw, nil when it has no cell or row (or a row without an icon). Since 2.58.0.
+---@field icon? integer "status": the CG it shows on the last draw, nil when it has no cell or row (or a row without an icon). Since 2.58.0. "map": its icon's CG, as added or set (since 2.88.0).
+---@field tip? string "map": its tip now (`tip` asked, when it is a function), nil when it has none. Since 2.88.0.
 ---@field state? rq.GameButtonState "status": where it is on the last draw. Since 2.59.0.
 ---@field list? boolean "status": its `list`, as added. Since 2.59.0.
 ---@field row? integer "status": its row in the MODS list on the last draw, from 1 at the top; nil when it is not a row. Since 2.59.0.
@@ -11888,6 +11892,7 @@ function castle.rooms() end
 ---@field row? boolean "system-menu": the loader's row is in it (some entry exists).
 ---@field entries rq.GameButtonInfo[] The entries, in the order they were added.
 ---@field list? rq.GameButtonList "status": the MODS button and its list. Since 2.59.0.
+---@field hidden? boolean "map": a mod hides the tabs (`rq.gamebutton.hide`): made, but not drawn. Since 2.88.0.
 
 ---Buttons of mods in the game's own menus, made by the game itself.
 ---
@@ -11946,6 +11951,9 @@ function castle.rooms() end
 ---the character shown, as a mark. The left spot is the page's top left, at the left end of the LV row
 ---under the class icon: two cells, x 20 and 56, y 90, 32 × 26 each, in the order those entries were
 ---added, apart from the title row's two (a third shown left entry is not placed, and the log says so).
+---On the page a fight's result opens for a level up (mode `"battle-result"`), which has no column at
+---its left, only x 56 is inside the window: the first shown left entry goes there and the others are
+---not placed (since 2.88.0; before, the first was drawn outside the window).
 ---An icon has no `on_click`: no press, no sound, and the keys pass it by. Under the mouse it lights up
 ---as the title buttons do, and its tip shows with the label as its title; `enabled` false darkens
 ---it; `shown` false gives its cell to the next left entry. A mark that changes with the character
@@ -11967,7 +11975,9 @@ function castle.rooms() end
 ---and Enter presses it. `on_click` runs with the map still there; to show a window of your own, draw
 ---it from `rq.on_frame` (`rq.uikit.item_window` is the game's Quest Storage window). Agents see each
 ---tab as the control `<mod id>.<id>` with its `button`, while the map takes input (not while the
----Quest Storage screen shows over the panel, which stays drawn under it).
+---Quest Storage screen shows over the panel, which stays drawn under it). A mod that draws the map's
+---screen its own way can hide the tabs (`rq.gamebutton.hide`) and draw the entries itself from
+---`rq.gamebutton.groups()`, which gives each one's icon and tip.
 ---
 ---`"town"` (2.81.0): a place of the mod's own in the town, on the hub's first column, Rance Castle's.
 ---Before the story opens the castle, that column is its greyed picture. Then the first entry shown
@@ -12067,8 +12077,41 @@ function gamebutton.add(spec) end
 ---Since: 2.16.0
 ---Changed: 2.69.0 The `"system-menu"` group lists its entries again (from 2.59.0 it listed none and its `row` was false).
 ---Changed: 2.81.0 The group `"town"`, with its `castle`.
+---Changed: 2.88.0 `"map"`'s entries with their `icon` and `tip`, and the group's `hidden`.
 ---@return rq.GameButtonGroup[] groups One for each group.
 function gamebutton.groups() end
+
+---Hides a group's buttons on the game's screen, for a mod that shows them its own way.
+---
+---Only `"map"`: the tabs on a quest's map are still made as buttons of the map's panel, with their
+---ids (`button` in `rq.gamebutton.groups`), but not drawn, so they take no mouse; the left arrow
+---from AREA DISPLAY does not move onto them in the map's key mode, and the map still runs a tab's id
+---as its click when its loop is given one, calling the entry's `on_click` as before. They are not
+---agent controls while hidden.
+---`rq.gamebutton.groups()` gives the entries with their icon, tip, `shown` and `enabled`, for the
+---mod to draw them itself.
+---
+---Each mod has one ask: true hides the tabs, false takes the calling mod's ask away. They are hidden
+---while any mod asks, at once and for every map after.
+---
+---Raises an error for a group other than `"map"`, or `hidden` not a boolean.
+---
+---Since: 2.88.0
+---
+---```lua
+---rq.gamebutton.hide("map", true)
+---for _, g in ipairs(rq.gamebutton.groups()) do
+---  if g.name == "map" then
+---    for _, e in ipairs(g.entries) do
+---      if e.shown then rq.log(e.label, e.icon, e.tip or "") end
+---    end
+---  end
+---end
+---```
+---@param group "map" The group.
+---@param hidden boolean true to hide its buttons, false to let go of the calling mod's ask.
+---@see rq.gamebutton.groups
+function gamebutton.hide(group, hidden) end
 
 ---How the status page was opened, from `rq.statuspage.mode`.
 ---
@@ -13324,7 +13367,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.87.0"
+rq.version = "2.88.0"
 
 rq.units = units
 rq.items = items

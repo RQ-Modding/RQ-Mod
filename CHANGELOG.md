@@ -3,6 +3,16 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.88.0
+
+A HUD of a mod's own can take in the game's own pieces in the wide frame, and the map's tabs of other mods.
+- **`rq.ui.set_wide`'s `free`**: the game's sprites, by number, drawn through the whole wide frame where they are, as a mod's sprites are, rather than cut at the game's picture's edges. A game sprite a mod moves past the picture's edge (with `rq.ain`) shows in the band; the sprite is drawn as before otherwise. Up to 64 an ask, joined across mods as `stretch` is; refused when not a list of sprite numbers.
+- **`rq.gamebutton.hide("map", hidden)`**: the tabs mods add on a quest's map (the group `"map"`) are still made as buttons of the map's panel, with their ids, but not drawn and not agent controls, while any mod asks, for a mod that draws the map's screen its own way. The left arrow from AREA DISPLAY no longer moves onto them while they are hidden (the keys' cursor rested on a tab nobody saw), and the map still runs a tab's id as its click when its loop is given one, so the entry's `on_click` runs as before. The panel showing its whole group again (a dialog closed, a fight's end) keeps them hidden.
+- `rq.gamebutton.groups()`: the `"map"` entries' `icon` and `tip` (asked when it is a function), and the group's `hidden`, so such a mod can draw them.
+- `rq.gamebutton`'s `"status"` icons in the left spot (`spot = "left"`): on the page a fight's result opens for a level up (mode `"battle-result"`), which has no column at its left, the first one shown now stands in the second cell's place (x 56), inside the window. Since 2.58.0 it was drawn in the first cell's place, x 20, outside the window's left edge over the result screen. A second one has no room there and is not placed (the log says so).
+- Costs: nothing while no mod names a sprite in `free` (an empty list read once per game sprite in the wide frame's drawing); with sprites named, a look through them for each game sprite drawn in the wide frame. `hide` costs a hook after the panel's `setShow` and `resume`, which returns at once while nothing is hidden.
+- Tested by the Test Lab's `wide-mode` (the refusals; the footer's picture moved to x -150 drawn in the left band with `free` and cut without, read on the shots: 93% of its pixels lit against none) and `map-buttons` (the icon and tips, the tabs hidden: made, not drawn, no control, a tab's id given to the map's loop running its `on_click`, still hidden after the panel shows its group and after a tab is made again, the left arrow from AREA DISPLAY onto none of them, then shown again and the left arrow onto the first), `rocky-chunk` (Rocky Chunk Indicator's mark on Rance's level-up page after a fight, its control at x 56) and `statuspage`.
+
 ## 2.87.0
 
 The wide frame: on a window wider than the game's 4 by 3, a mod can have the frame drawn across the window's whole width, the 3D and its own HUD in the bands beside the game's picture.

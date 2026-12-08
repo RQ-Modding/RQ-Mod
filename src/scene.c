@@ -90,7 +90,8 @@ void scene_render_split(int z, void (*mid)(void))
 	// RQ MOD (2.87.0): in the wide frame's pass the game's sprites and its wallpaper are drawn
 	// through its 4:3 middle, cut at its edges as before; RQ MOD's own sprites and the HUD (mid, and
 	// what the frame draws after the scene) through the whole frame. A game sprite drawn wider (the
-	// 3D view, a sprite a mod names) asks for the whole frame itself (sprite.c).
+	// 3D view, a sprite a mod names) asks for the whole frame itself (sprite.c). A game sprite a
+	// mod names in free (2.88.0) is drawn through the whole frame where it is, as a mod's.
 	bool wide = gfx_wide_pass(NULL, NULL);
 	rq_prof_begin(RQ_PROF_SCENE);
 	// RQ MOD (2.67.0): a scene drawn outside the 3D's two passes is shown as before.
@@ -110,7 +111,7 @@ void scene_render_split(int z, void (*mid)(void))
 			mid_done = true;
 		}
 		if (wide)
-			gfx_wide_through(rq_sprite_is_mod(sp));
+			gfx_wide_through(rq_sprite_is_mod(sp) || sprite_wide_free(sp));
 		if (sp->render)
 			sp->render(sp);
 		else
