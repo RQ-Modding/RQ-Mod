@@ -124,6 +124,13 @@ static int g_block_some;
 static int g_capture_mouse;
 static int g_capture_last; /* captured on the last whole update (rq_hud_captured, 2.11.0) */
 static int g_capture_seen;
+/* Who captured it (rq.hud.captured, 2.86.0): each mod that called rq.hud.capture_mouse on this
+ * update, once, and those of the last whole update; "rqmod" for RQ MOD's own Lua outside a mod. */
+#define CAPTURE_BY_MAX 8
+static char g_capture_by[CAPTURE_BY_MAX][96];
+static int g_capture_by_n;
+static char g_capture_by_last[CAPTURE_BY_MAX][96];
+static int g_capture_by_last_n;
 static int g_text_on;
 static int g_text_max;
 static char g_text[256];
@@ -1026,6 +1033,8 @@ void rq_hud_after_reset(void)
 	g_capture_mouse = 0;
 	g_capture_last = 0;
 	g_capture_seen = 0;
+	g_capture_by_n = 0;
+	g_capture_by_last_n = 0;
 }
 
 int rq_hud_syscall(int code)
@@ -1958,9 +1967,19 @@ int rq_lua_hud_block(lua_State *L)
 	return 0;
 }
 
+/* The capturing or asking mod's name: rq_lua_caller_mod's "lua" (no mod on the stack) is RQ MOD's
+ * own Lua. */
+static const char *capture_name(lua_State *L)
+{
+	const char *id = rq_lua_caller_mod(L);
+	return (!id || !id[0] || !strcmp(id, "lua")) ? "rqmod" : id;
+}
+
 int rq_lua_hud_capture_mouse(lua_State *L)
 {
-	(void)L;
+	const char *by;
+	int i;
+
 	/* The game's choice menu over a page needs the mouse (2.7.0). */
 	if (rq_hud_choosing())
 		return 0;
@@ -1968,7 +1987,37 @@ int rq_lua_hud_capture_mouse(lua_State *L)
 	g_capture_seen = 1;
 	g_block_mouse = 1;
 	mouse_clear_wheel();
+	by = capture_name(L);
+	for (i = 0; i < g_capture_by_n; i++)
+		if (!strcmp(g_capture_by[i], by))
+			return 0;
+	if (g_capture_by_n < CAPTURE_BY_MAX)
+		snprintf(g_capture_by[g_capture_by_n++], sizeof g_capture_by[0], "%s", by);
 	return 0;
+}
+
+/* rq.hud.captured() (2.86.0): whether a mod other than the caller called rq.hud.capture_mouse on
+ * the last whole update, and the first such mod. */
+int rq_lua_hud_captured(lua_State *L)
+{
+	const char *me;
+	int i;
+
+	/* No page on the last update, the case at each call of a HUD at rest: no look up the stack. */
+	if (g_capture_by_last_n == 0) {
+		lua_pushboolean(L, 0);
+		return 1;
+	}
+	me = capture_name(L);
+	for (i = 0; i < g_capture_by_last_n; i++) {
+		if (strcmp(g_capture_by_last[i], me) != 0) {
+			lua_pushboolean(L, 1);
+			lua_pushstring(L, g_capture_by_last[i]);
+			return 2;
+		}
+	}
+	lua_pushboolean(L, 0);
+	return 1;
 }
 
 /* Engine banner, bottom-left of the main menu. Mods cannot remove it. The project's stage follows
@@ -2040,6 +2089,9 @@ int rq_hud_tick(void)
 	}
 	g_capture_last = g_capture_seen;
 	g_capture_seen = 0;
+	memcpy(g_capture_by_last, g_capture_by, sizeof g_capture_by[0] * (size_t)g_capture_by_n);
+	g_capture_by_last_n = g_capture_by_n;
+	g_capture_by_n = 0;
 	g_capture_mouse = g_capture_mouse &&
 		(key_is_down_raw(VK_LBUTTON) || key_is_down_raw(VK_RBUTTON));
 	clear_cmds();

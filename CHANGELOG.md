@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.86.0
+
+A HUD of a mod's own can step aside under another mod's page.
+- **`rq.hud.captured()`** returns whether a mod other than the calling one held the mouse on the last whole update with `rq.hud.capture_mouse`, as `rq.uikit.page`, `rq.uikit.item_window` and the kit's other pages do on each update they show, and that mod's id (`"rqmod"` for RQ MOD's own Lua outside a mod). A page hides the mouse and the keys from the game but leaves `rq.input` as it is, so a mod's own HUD saw them under another mod's page: on a quest's map, where the map's loop goes on under a page, a HUD stayed shown around it and a click on it beside the page acted under the page. With this call it can fade out and take nothing while another mod's page shows, as under one of the game's dialogs. The calling mod's own pages do not count. True from the update after a page's first call, false from the update after its last; while the game's choice menu shows, a page does not hold the mouse.
+- Costs: one look at the calling mod and a comparison for each mod that held the mouse, at each `rq.hud.capture_mouse` (a page's one call an update); `rq.hud.captured()` 0.13 µs a call with no page, which returns at once, and 0.135 µs with the caller's own page, which looks up the stack for the caller.
+- Tested by the Test Lab's `modern-ui-fades` (a page of the Lab's over a quest's map: false with no page and for the Lab's own page, the Lab's id for Modern UI, whose pieces fade out in 181 to 211 ms under it, take no hover or click, and come back after Esc closes it), with Modern UI's other scenarios and `smoke`.
+
 ## 2.85.1
 
 A quest's map keeps its name for agents when a mod draws its own panel.

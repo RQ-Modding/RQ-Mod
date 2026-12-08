@@ -515,6 +515,7 @@ int rq_lua_hud_hit(struct lua_State *L);
 int rq_lua_hud_clicked(struct lua_State *L);
 int rq_lua_hud_block(struct lua_State *L);
 int rq_lua_hud_capture_mouse(struct lua_State *L);
+int rq_lua_hud_captured(struct lua_State *L);
 int rq_lua_ui_choosing(struct lua_State *L);
 int rq_lua_hud_set_under_z(struct lua_State *L);
 /* The main menu's version banner: x, y, w, h while the title waits for a choice, else nil (2.59.2). */
@@ -641,7 +642,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.85.1"
+#define RQ_VERSION "2.86.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
