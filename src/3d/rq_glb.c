@@ -2961,6 +2961,11 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 	float (*world)[16] = xmalloc((d->nodes_count + 1) * sizeof *world);
 	float (*gpos)[3] = xmalloc((b->nbones + 1) * sizeof *gpos);
 	float (*grot)[4] = xmalloc((b->nbones + 1) * sizeof *grot);
+	/* each bone's size from its place at bind (at rest for an animations file's node), and its size
+	 * from its parent at each frame, bone after bone; kept only when one is not 1 (2.89.0) */
+	float *gsize = xmalloc((b->nbones + 1) * sizeof *gsize);
+	float *lsize = xmalloc(((size_t)b->nbones * frames + 1) * sizeof *lsize);
+	bool sized = false;
 	bool *told = xcalloc(b->nbones + 1, sizeof *told);
 	for (int f = 0; f < frames; f++) {
 		float t = (float)(t_first + f / FPS);
@@ -2988,6 +2993,7 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 		for (int k = 0; k < b->nbones; k++) {
 			const struct bone_src *bs = &b->bones[k];
 			float size = 1, axes[3];
+			gsize[k] = 1;
 			if (!bs->node) {
 				/* an animations file's bone held at rest: from its parent, below */
 				gpos[k][0] = gpos[k][1] = gpos[k][2] = 0;
@@ -3007,21 +3013,40 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 						place[c * 4 + r] /= bs->own[c];
 				}
 			}
-			if (!split_similar(place, gpos[k], grot[k], &size, axes) || fabsf(size - bs->size) > SIZE_TOLERANCE * bs->size)
+			bool even = split_similar(place, gpos[k], grot[k], &size, axes);
+			if (!even || (b->mode == MODE_NODES && fabsf(size - bs->size) > SIZE_TOLERANCE * bs->size))
 				ok = false;
 			if (!ok && !told[k]) {
 				told[k] = true;
-				problem(b, true, "animations that change a bone's size", "animation \"%s\" at %.2f s: %s %s changes its "
-				        "size (%.3g, %.3g, %.3g against %.3g): the game's bones only move and turn", name, t,
-				        b->mode == MODE_NODES ? "node" : "bone", node_label(b, bs->node, lb, sizeof lb),
-				        axes[0], axes[1], axes[2], bs->size);
+				if (b->mode == MODE_NODES)
+					problem(b, true, "animations that change a bone's size", "animation \"%s\" at %.2f s: node %s "
+					        "changes its size (%.3g, %.3g, %.3g against %.3g): a model without a skin only moves and "
+					        "turns its parts", name, t, node_label(b, bs->node, lb, sizeof lb), axes[0], axes[1],
+					        axes[2], bs->size);
+				else
+					problem(b, true, "animations that size a bone unevenly", "animation \"%s\" at %.2f s: bone %s is "
+					        "sized unevenly (%.3g, %.3g, %.3g against %.3g): a bone may grow or shrink, the same "
+					        "on its three axes (in Blender, scale it with S alone, not S and an axis)", name, t,
+					        node_label(b, bs->node, lb, sizeof lb), axes[0], axes[1], axes[2], bs->size);
+			}
+			/* a skin's bone grows or shrinks evenly (2.89.0): its size from its bind's */
+			if (even && b->mode != MODE_NODES) {
+				gsize[k] = size / bs->size;
+				if (gsize[k] < 0.01f || gsize[k] > 100.0f) {
+					if (!told[k])
+						problem(b, true, "animations that size a bone too far", "animation \"%s\" at %.2f s: bone %s "
+						        "is %.3g times its size: a bone may be a hundredth to a hundred times its size", name,
+						        t, node_label(b, bs->node, lb, sizeof lb), gsize[k]);
+					told[k] = true;
+					gsize[k] = 1;
+				}
 			}
 			if (b->mode == MODE_MOVES) {
 				/* the node's place times the move from its rest to the game's bind */
 				float dp[3];
 				q_rotate(grot[k], bs->dpos, dp);
 				for (int c = 0; c < 3; c++)
-					gpos[k][c] += dp[c];
+					gpos[k][c] += dp[c] * gsize[k];
 				q_mul(grot[k], bs->drot, grot[k]);
 				q_normalize(grot[k]);
 			}
@@ -3040,7 +3065,8 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 			float dp[3];
 			q_rotate(grot[p], bs->dpos, dp);
 			for (int c = 0; c < 3; c++)
-				gpos[k][c] = gpos[p][c] + dp[c];
+				gpos[k][c] = gpos[p][c] + dp[c] * gsize[p];
+			gsize[k] = gsize[p];
 			q_mul(grot[p], bs->drot, grot[k]);
 			q_normalize(grot[k]);
 		}
@@ -3051,13 +3077,18 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 			if (p < 0) {
 				memcpy(fr->pos, gpos[k], 3 * sizeof(float));
 				memcpy(rot, grot[k], sizeof rot);
+				lsize[(size_t)k * frames + f] = gsize[k];
 			} else {
 				float inv[4] = { -grot[p][0], -grot[p][1], -grot[p][2], grot[p][3] };
-				float dpos[3] = { gpos[k][0] - gpos[p][0], gpos[k][1] - gpos[p][1], gpos[k][2] - gpos[p][2] };
+				float dpos[3] = { (gpos[k][0] - gpos[p][0]) / gsize[p], (gpos[k][1] - gpos[p][1]) / gsize[p],
+				                  (gpos[k][2] - gpos[p][2]) / gsize[p] };
 				q_rotate(inv, dpos, fr->pos);
 				q_mul(inv, grot[k], rot);
 				q_normalize(rot);
+				lsize[(size_t)k * frames + f] = gsize[k] / gsize[p];
 			}
+			if (fabsf(lsize[(size_t)k * frames + f] - 1) > 1e-4f)
+				sized = true;
 			if (f > 0) {
 				const float *prev = mot->motions[k]->frames[f - 1].rotq;
 				if (prev[0] * rot[0] + prev[1] * rot[1] + prev[2] * rot[2] + prev[3] * rot[3] < 0) {
@@ -3090,6 +3121,11 @@ static void read_animation(struct build *b, const cgltf_animation *an, int index
 	free(trs_r);
 	free(trs_s);
 	free(world);
+	if (sized && !b->nerrors)
+		mot->rq_sizes = lsize;
+	else
+		free(lsize);
+	free(gsize);
 	free(gpos);
 	free(grot);
 	free(told);
@@ -4136,6 +4172,8 @@ struct mot *rq_glb_mot(const struct rq_glb *glb, int i)
 		m->nr_texture_indices = s->nr_texture_indices;
 		m->texture_indices = dup_array(s->texture_indices, s->nr_texture_indices, sizeof *s->texture_indices);
 	}
+	if (s->rq_sizes)
+		m->rq_sizes = dup_array(s->rq_sizes, (size_t)s->nr_bones * s->nr_frames, sizeof *s->rq_sizes);
 	return m;
 }
 
@@ -4176,6 +4214,18 @@ int rq_glb_join(struct rq_glb *glb, const char *name, int first, int then)
 		if (b && b->nr_texture_indices)
 			memcpy(m->texture_indices + na, b->texture_indices,
 			       (b->nr_texture_indices < nb ? b->nr_texture_indices : nb) * sizeof *m->texture_indices);
+	}
+	/* the bones' sizes of each part, 1 for a part that keeps them */
+	if ((a && a->rq_sizes) || (b && b->rq_sizes)) {
+		uint32_t n = na + nb;
+		m->rq_sizes = xmalloc((size_t)s->nr_bones * n * sizeof *m->rq_sizes);
+		for (uint32_t k = 0; k < s->nr_bones; k++) {
+			for (uint32_t f = 0; f < n; f++) {
+				const struct mot *part = f < na ? a : b;
+				uint32_t pf = f < na ? f : f - na;
+				m->rq_sizes[k * n + f] = part->rq_sizes ? part->rq_sizes[k * part->nr_frames + pf] : 1.0f;
+			}
+		}
 	}
 	glb->anims = xrealloc(glb->anims, (glb->nanims + 1) * sizeof *glb->anims);
 	glb->anims[glb->nanims].name = xstrdup(name);

@@ -497,6 +497,7 @@ void mot_free(struct mot *mot)
 	if (mot->texture_indices) {
 		free(mot->texture_indices);
 	}
+	free(mot->rq_sizes);
 	mpr_free(mot->mpr);
 	free(mot);
 }

@@ -1031,10 +1031,13 @@ local MODEL_FIELDS = { id = true, base = true, scale = true, x = true, y = true,
   file = true, animations = true, motions = true, hit = true, effects = true }
 
 -- 2.73.0: the moments of a fight a file's animations play, the game's motion for each, and the name
--- the game gives that motion's file (the default animation's name).
-local MOMENTS = { "idle", "attack", "big_attack", "damage" }
-local MOMENT_MOTION = { idle = 0, attack = 1, big_attack = 2, damage = 4 }
-local MOMENT_NAME = { idle = "taiki", attack = "kougeki", big_attack = "daikougeki", damage = "damage" }
+-- the game gives that motion's file (the default animation's name). 2.89.0: walk, the walk a figure
+-- made from this model plays on a quest's map (rq.dungeon.figure's model), kept as motion 5, which
+-- no fight plays.
+local MOMENTS = { "idle", "attack", "big_attack", "damage", "walk" }
+local MOMENT_MOTION = { idle = 0, attack = 1, big_attack = 2, damage = 4, walk = 5 }
+local MOMENT_NAME = { idle = "taiki", attack = "kougeki", big_attack = "daikougeki", damage = "damage",
+  walk = "aruki" }
 local hit_of = {} -- a mod's model number -> { attack, big_attack } in percent (2.73.0)
 
 local function check_hit(who, v)
@@ -1159,8 +1162,9 @@ function monster.model(def)
     if not got then error(ferr, 2) end
     local pick, perr = pick_motions(who, anims, got, motions, MOVES_KIND)
     if pick and not next(pick) then
-      pick, perr = nil, string.format('%s: %s: no animation plays a moment of a fight: name one "taiki", "kougeki", '
-        .. '"daikougeki" or "damage" (or ending in "_" and one of them), or give motions (the file has: %s)', who, anims,
+      pick, perr = nil, string.format('%s: %s: no animation plays a moment of a fight or the walk: name one "taiki", '
+        .. '"kougeki", "daikougeki", "damage" or "aruki" (or ending in "_" and one of them), or give motions (the file '
+        .. 'has: %s)', who, anims,
         #got.animations > 0 and table.concat(got.animations, ", ") or "none")
     end
     if not pick then
@@ -1207,6 +1211,7 @@ end
 -- A figure may also be a game model or a mod's model (2.80.0): an entry copied whole from it
 -- (priv.model_derive_figure), its motion 1 the model's walk, or its idle when it has none (only the
 -- game's figures 200, 215 and 216 walk), copied again in C when that mod's model is made again.
+-- 2.89.0: a mod's model with a walk (motions.walk, motion 5) walks with it.
 local FIGURE = 200
 local FIGURE_FIELDS = { id = true, file = true, model = true, motions = true, scale = true }
 local FIGURE_KIND = { moments = { "idle", "walk" }, motion = { idle = 0, walk = 1 },

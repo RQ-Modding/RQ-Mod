@@ -581,6 +581,15 @@ static void mot_reorder(struct model *model, struct mot *mot)
 	}
 	memcpy(mot->motions, reordered, mot->nr_bones * sizeof(struct mot_bone *));
 	free(reordered);
+	// RQ MOD: a mod's animation's bone sizes in the same order
+	if (mot->rq_sizes) {
+		size_t n = mot->nr_frames;
+		float *sizes = xmalloc(mot->nr_bones * n * sizeof(float));
+		for (uint32_t i = 0; i < mot->nr_bones; i++)
+			memcpy(sizes + model->bones_by_pol_index[i]->index * n, mot->rq_sizes + i * n, n * sizeof(float));
+		free(mot->rq_sizes);
+		mot->rq_sizes = sizes;
+	}
 }
 
 struct model *model_load(struct archive *aar, const char *path)

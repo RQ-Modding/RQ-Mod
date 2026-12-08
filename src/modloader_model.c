@@ -877,10 +877,11 @@ static void drop_model(int i)
 }
 
 /* model_file_commit(slot, base, scale, x, y, z, motions, who[, figure]) -> the entry's index, or
- * nil. The staged file becomes the model: motions maps the motions 0, 1, 2 and 4 to its animations
- * (1 on). slot -1 adds an entry, else changes that one, as model_derive. The log names the
- * animation each moment plays: a monster's four, or with figure (rq.dungeon.figure, 2.73.0) the
- * figure's idle (motion 0) and walk (1). */
+ * nil. The staged file becomes the model: motions maps the motions 0, 1, 2 and 4, and 5 the walk a
+ * figure from this model plays (2.89.0), to its animations (1 on). slot -1 adds an entry, else
+ * changes that one, as model_derive. The log names the animation each moment plays: a monster's
+ * four and its walk when it has one, or with figure (rq.dungeon.figure, 2.73.0) the figure's idle
+ * (motion 0) and walk (1). */
 static int l_model_file_commit(lua_State *L)
 {
 	int slot = (int)luaL_checkinteger(L, 1);
@@ -889,15 +890,15 @@ static int l_model_file_commit(lua_State *L)
 	float x = (float)luaL_checknumber(L, 4), y = (float)luaL_checknumber(L, 5), z = (float)luaL_checknumber(L, 6);
 	const char *who = luaL_checkstring(L, 8);
 	bool figure = lua_toboolean(L, 9);
-	const char *motion[5] = { NULL };
-	int frames[5] = { 0 };
-	int index[5] = { -1, -1, -1, -1, -1 };
+	const char *motion[RQ_MOTIONS] = { NULL };
+	int frames[RQ_MOTIONS] = { 0 };
+	int index[RQ_MOTIONS] = { -1, -1, -1, -1, -1, -1 };
 	int at, i;
 
 	luaL_checktype(L, 7, LUA_TTABLE);
 	if (!g_staged.glb)
 		return 0;
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		lua_rawgeti(L, 7, s);
 		if (lua_isinteger(L, -1)) {
 			lua_Integer a = lua_tointeger(L, -1);
@@ -913,13 +914,13 @@ static int l_model_file_commit(lua_State *L)
 	if (at < 0)
 		return 0;
 	{
-		static const char *const moment[5] = { "idle", "attack", "big attack", NULL, "damage" };
-		static const char *const fig_moment[5] = { "idle", "walk", NULL, NULL, NULL };
+		static const char *const moment[RQ_MOTIONS] = { "idle", "attack", "big attack", NULL, "damage", "walk" };
+		static const char *const fig_moment[RQ_MOTIONS] = { "idle", "walk", NULL, NULL, NULL, NULL };
 		const char *const *names = figure ? fig_moment : moment;
-		char plays[5][160];
-		for (int s = 0; s < 5; s++) {
+		char plays[RQ_MOTIONS][160];
+		for (int s = 0; s < RQ_MOTIONS; s++) {
 			plays[s][0] = 0;
-			if (!names[s])
+			if (!names[s] || (s == RQ_MOTION_WALK && index[s] < 0))
 				continue;
 			if (index[s] < 0)
 				snprintf(plays[s], sizeof plays[s], "%s: the attack's", names[s]);
@@ -931,8 +932,9 @@ static int l_model_file_commit(lua_State *L)
 			rq_log("model: %s: %s is model %u on %u: %s, %s", who, g_staged.file, MODEL0 + (unsigned)at,
 			       MODEL0 + (unsigned)base, plays[0], plays[1]);
 		else
-			rq_log("model: %s: %s is model %u on %u: %s, %s, %s, %s", who, g_staged.file, MODEL0 + (unsigned)at,
-			       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4]);
+			rq_log("model: %s: %s is model %u on %u: %s, %s, %s, %s%s%s", who, g_staged.file, MODEL0 + (unsigned)at,
+			       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4],
+			       plays[RQ_MOTION_WALK][0] ? ", " : "", plays[RQ_MOTION_WALK]);
 	}
 	if ((i = find_model(MODEL0 + (unsigned)at)) >= 0)
 		drop_model(i);
@@ -1352,29 +1354,29 @@ static void drop_moves(int i)
 }
 
 /* model_moves_commit(slot, base, scale, x, y, z, textures, motions, who) -> the entry's index, or
- * nil. The staged animations file gives the entry its moves: motions maps the motions 0, 1, 2 and 4
- * to its animations (1 on), the base's own playing the rest. slot -1 adds an entry, else changes
- * that one, as model_derive; textures: it has textures of its own too. The log names what each
- * moment plays. */
+ * nil. The staged animations file gives the entry its moves: motions maps the motions 0, 1, 2 and 4,
+ * and 5 the walk a figure from this model plays (2.89.0), to its animations (1 on), the base's own
+ * playing the rest. slot -1 adds an entry, else changes that one, as model_derive; textures: it has
+ * textures of its own too. The log names what each moment plays, the walk only when it has one. */
 static int l_model_moves_commit(lua_State *L)
 {
-	static const char *const moment[5] = { "idle", "attack", "big attack", NULL, "damage" };
+	static const char *const moment[RQ_MOTIONS] = { "idle", "attack", "big attack", NULL, "damage", "walk" };
 	int slot = (int)luaL_checkinteger(L, 1);
 	int base = (int)luaL_checkinteger(L, 2);
 	float scale = (float)luaL_checknumber(L, 3);
 	float x = (float)luaL_checknumber(L, 4), y = (float)luaL_checknumber(L, 5), z = (float)luaL_checknumber(L, 6);
 	bool textures = lua_toboolean(L, 7);
 	const char *who = luaL_checkstring(L, 9);
-	const char *motion[5] = { NULL };
-	int frames[5] = { 0 }, index[5] = { -1, -1, -1, -1, -1 };
-	char plays[5][160];
+	const char *motion[RQ_MOTIONS] = { NULL };
+	int frames[RQ_MOTIONS] = { 0 }, index[RQ_MOTIONS] = { -1, -1, -1, -1, -1, -1 };
+	char plays[RQ_MOTIONS][160];
 	unsigned no;
 	int at, i;
 
 	luaL_checktype(L, 8, LUA_TTABLE);
 	if (!g_moves_staged.glb)
 		return 0;
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		lua_rawgeti(L, 8, s);
 		if (lua_isinteger(L, -1)) {
 			lua_Integer a = lua_tointeger(L, -1);
@@ -1390,9 +1392,9 @@ static int l_model_moves_commit(lua_State *L)
 	if (at < 0)
 		return 0;
 	no = MODEL0 + (unsigned)at;
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		plays[s][0] = '\0';
-		if (!moment[s])
+		if (!moment[s] || (s == RQ_MOTION_WALK && index[s] < 0))
 			continue;
 		if (index[s] < 0)
 			snprintf(plays[s], sizeof plays[s], "%s: the game model's", moment[s]);
@@ -1400,8 +1402,9 @@ static int l_model_moves_commit(lua_State *L)
 			snprintf(plays[s], sizeof plays[s], "%s: \"%s\" (%d frames)", moment[s],
 			         rq_glb_animation_name(g_moves_staged.glb, index[s]), frames[s]);
 	}
-	rq_log("model: %s: %s moves model %u on %u: %s, %s, %s, %s", who, g_moves_staged.file, no,
-	       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4]);
+	rq_log("model: %s: %s moves model %u on %u: %s, %s, %s, %s%s%s", who, g_moves_staged.file, no,
+	       MODEL0 + (unsigned)base, plays[0], plays[1], plays[2], plays[4],
+	       plays[RQ_MOTION_WALK][0] ? ", " : "", plays[RQ_MOTION_WALK]);
 	if ((i = find_moves(no)) >= 0)
 		drop_moves(i);
 	g_moves = xrealloc(g_moves, (size_t)(g_nmoves + 1) * sizeof *g_moves);

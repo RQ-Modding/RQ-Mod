@@ -75,11 +75,12 @@ struct rq_derived {
 	float scale, x, y, z;
 	bool textures; /* textures of its own (2.64.0): its folder is marked, so it loads apart */
 	/* A model of the mod's own file (2.73.0): its folder's last part, and the file's animation for
-	 * the motions 0 (idle), 1 (attack), 2 (big attack) and 4 (damage) by its name in Shift-JIS, with
-	 * its frame count; NULL for a copy of the base's model, or a motion the file does not play. */
+	 * the motions 0 (idle), 1 (attack), 2 (big attack), 4 (damage) and 5 (a figure's walk, 2.89.0)
+	 * by its name in Shift-JIS, with its frame count; NULL for a copy of the base's model, or a
+	 * motion the file does not play. */
 	char *stem;
-	char *motion[5];
-	int frames[5];
+	char *motion[RQ_MOTIONS];
+	int frames[RQ_MOTIONS];
 	/* A game model with an animations file (2.73.0): marked as for textures of its own, motion[k]
 	 * the file's animation for the motions it plays, the base's for the rest. */
 	bool moves;
@@ -348,10 +349,11 @@ static void copy_monster(struct monster *dst, const struct monster *src)
  * stay, a big attack the base lacks taking its attack's, as the game plays the base. */
 static void rq_file_motions(struct monster *m, const struct rq_derived *d, const struct monster *base)
 {
-	static const char *const names[5] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ" };
-	struct motion *mo = xcalloc(5, sizeof *mo);
+	static const char *const names[RQ_MOTIONS] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ", "歩き" };
+	int nr = d->motion[RQ_MOTION_WALK] ? RQ_MOTIONS : 5;
+	struct motion *mo = xcalloc(nr, sizeof *mo);
 
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < nr; s++) {
 		int from = s;
 		if (!d->motion[s] || !names[s])
 			continue;
@@ -375,7 +377,7 @@ static void rq_file_motions(struct monster *m, const struct rq_derived *d, const
 	}
 	free(m->motions);
 	m->motions = mo;
-	m->nr_motions = 5;
+	m->nr_motions = nr;
 }
 
 /* A game model with an animations file (2.73.0) plays the file's animation whole for each moment the
@@ -384,18 +386,19 @@ static void rq_file_motions(struct monster *m, const struct rq_derived *d, const
  * attack's; the base's own motions play the rest. */
 static void rq_moves_motions(struct monster *m, const struct rq_derived *d, const struct monster *base)
 {
-	static const char *const names[5] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ" };
+	static const char *const names[RQ_MOTIONS] = { "待機", "攻撃", "特殊攻撃", NULL, "ダメージ", "歩き" };
 	unsigned need = m->nr_motions;
 
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		if (d->motion[s] && names[s] && (unsigned)s + 1 > need)
 			need = (unsigned)s + 1;
 	}
 	if (need > m->nr_motions) {
 		m->motions = xrealloc_array(m->motions, m->nr_motions, need, sizeof *m->motions);
+		memset(m->motions + m->nr_motions, 0, (need - m->nr_motions) * sizeof *m->motions);
 		m->nr_motions = need;
 	}
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		struct motion *mo = &m->motions[s];
 		int from = s;
 		if (!d->motion[s] || !names[s])
@@ -421,7 +424,8 @@ static void rq_moves_motions(struct monster *m, const struct rq_derived *d, cons
 
 /* The player on a quest's map plays its entry's motion 0 while it stands and motion 1 while it walks
  * (C_Player's SetMotion and SetNextMotion, by place). Only the game's figures 200, 215 and 216 name
- * a motion 1 歩き; any other model walks with its idle (2.80.0). */
+ * a motion 1 歩き; a mod's model with a walk (2.89.0) has it as motion RQ_MOTION_WALK; any other
+ * model walks with its idle (2.80.0). */
 static void rq_figure_walk(struct monster *m)
 {
 	static char *walk;
@@ -432,6 +436,18 @@ static void rq_figure_walk(struct monster *m)
 		return;
 	if (!m->nr_motions)
 		return;
+	if (m->nr_motions > RQ_MOTION_WALK && m->motions[RQ_MOTION_WALK].name
+	    && !strcmp(m->motions[RQ_MOTION_WALK].name, walk) && m->motions[RQ_MOTION_WALK].data_name) {
+		struct motion *mo = &m->motions[1];
+		free(mo->name);
+		free(mo->data_name);
+		free(mo->effect_name);
+		*mo = m->motions[RQ_MOTION_WALK];
+		mo->name = strdup(walk);
+		mo->data_name = strdup(m->motions[RQ_MOTION_WALK].data_name);
+		mo->effect_name = NULL;
+		return;
+	}
 	if (m->nr_motions < 2) {
 		m->motions = xrealloc_array(m->motions, m->nr_motions, 2, sizeof *m->motions);
 		m->nr_motions = 2;
@@ -574,7 +590,7 @@ static int rq_derive_slot(int slot)
 		return -1;
 	struct rq_derived *d = &rq_derived[slot];
 	free(d->stem);
-	for (int s = 0; s < 5; s++)
+	for (int s = 0; s < RQ_MOTIONS; s++)
 		free(d->motion[s]);
 	memset(d, 0, sizeof *d);
 	return slot;
@@ -592,7 +608,7 @@ int rq_model_derive(int slot, int base, float scale, float x, float y, float z, 
 }
 
 int rq_model_derive_file(int slot, int base, float scale, float x, float y, float z, const char *stem,
-                         const char *const motion[5], const int frames[5])
+                         const char *const motion[RQ_MOTIONS], const int frames[RQ_MOTIONS])
 {
 	if (!rq_models_ensure() || base < 0 || (unsigned)base >= rq_file_count || !stem || !stem[0])
 		return -1;
@@ -600,7 +616,7 @@ int rq_model_derive_file(int slot, int base, float scale, float x, float y, floa
 		return -1;
 	struct rq_derived *d = &rq_derived[slot];
 	*d = (struct rq_derived){ base, scale, x, y, z, false, strdup(stem), { NULL }, { 0 } };
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		d->motion[s] = motion[s] ? strdup(motion[s]) : NULL;
 		d->frames[s] = motion[s] ? frames[s] : 0;
 	}
@@ -609,7 +625,7 @@ int rq_model_derive_file(int slot, int base, float scale, float x, float y, floa
 }
 
 int rq_model_derive_moves(int slot, int base, float scale, float x, float y, float z, bool textures,
-                          const char *const motion[5], const int frames[5])
+                          const char *const motion[RQ_MOTIONS], const int frames[RQ_MOTIONS])
 {
 	if (!rq_models_ensure() || base < 0 || (unsigned)base >= rq_file_count)
 		return -1;
@@ -618,7 +634,7 @@ int rq_model_derive_moves(int slot, int base, float scale, float x, float y, flo
 	struct rq_derived *d = &rq_derived[slot];
 	*d = (struct rq_derived){ base, scale, x, y, z, textures, NULL, { NULL }, { 0 } };
 	d->moves = true;
-	for (int s = 0; s < 5; s++) {
+	for (int s = 0; s < RQ_MOTIONS; s++) {
 		d->motion[s] = motion[s] ? strdup(motion[s]) : NULL;
 		d->frames[s] = motion[s] ? frames[s] : 0;
 	}

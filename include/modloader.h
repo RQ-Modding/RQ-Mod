@@ -657,7 +657,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.88.0"
+#define RQ_VERSION "2.89.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -702,21 +702,26 @@ int rq_lua_random_fix(struct lua_State *L);
 int rq_models_count(int *file_count);
 bool rq_model_info(int i, char **name, char **poly, float *scale, float *x, float *y, float *z, int *motions);
 int rq_model_derive(int slot, int base, float scale, float x, float y, float z, bool textures);
+/* The motions a mod's model gives: 0 idle, 1 attack, 2 big attack, 4 damage, and since 2.89.0
+ * RQ_MOTION_WALK the walk a party's figure made from the model plays (the game's monsters have no
+ * motion 5, and the game never asks a monster for it). */
+#define RQ_MOTIONS 6
+#define RQ_MOTION_WALK 5
 /* 2.73.0: a mod's model from its own file: the base's entry with its folder "*g<number>\<stem>" and
- * the motions 0, 1, 2 and 4 the file's animations (motion[k], Shift-JIS, NULL for none), played
+ * the motions 0, 1, 2, 4 and 5 the file's animations (motion[k], Shift-JIS, NULL for none), played
  * whole (frames[k] each). Returns the entry's index as rq_model_derive does. */
 int rq_model_derive_file(int slot, int base, float scale, float x, float y, float z, const char *stem,
-                         const char *const motion[5], const int frames[5]);
+                         const char *const motion[RQ_MOTIONS], const int frames[RQ_MOTIONS]);
 /* 2.73.0: a game model with an animations file: the base's entry with its folder marked
  * "*<number>\<base's folder>" (as for textures of its own, which it may have too) and each of the
- * motions 0, 1, 2 and 4 the file plays (motion[k], Shift-JIS; NULL keeps the base's) played whole
+ * motions 0, 1, 2, 4 and 5 the file plays (motion[k], Shift-JIS; NULL keeps the base's) played whole
  * (frames[k] each). Returns the entry's index as rq_model_derive does. */
 int rq_model_derive_moves(int slot, int base, float scale, float x, float y, float z, bool textures,
-                          const char *const motion[5], const int frames[5]);
+                          const char *const motion[RQ_MOTIONS], const int frames[RQ_MOTIONS]);
 /* 2.80.0: the party's figure from another entry (from: any entry's place, a game model's or a mod's
- * model's), copied whole with its folder at the scale given, its motion 1 the walk, or its idle
- * when it has none; copied again whenever that mod's model is. Returns the entry's index as
- * rq_model_derive does. */
+ * model's), copied whole with its folder at the scale given, its motion 1 the walk (a mod's model's
+ * motion RQ_MOTION_WALK since 2.89.0), or its idle when it has none; copied again whenever that
+ * mod's model is. Returns the entry's index as rq_model_derive does. */
 int rq_model_derive_figure(int slot, int from, float scale);
 /* modloader_query.c (2.80.0): a class's name, 1 to 8, as rq.chara.get and rq.ui.get give it (the
  * game's, or a mod's from rq.chara.class); set takes NULL or "" for the game's again. */

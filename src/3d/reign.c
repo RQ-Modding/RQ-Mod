@@ -187,6 +187,23 @@ static void calc_motion_frame(struct motion *m, int bone, struct mot_frame *out)
 	interpolate_motion_frame(&frames[cur_frame], &frames[next_frame], t, out);
 }
 
+/* RQ MOD (2.89.0): a bone's size from its parent at the motion's frame: 1 for a motion that keeps
+ * every size, as the game's all do. */
+static float calc_motion_size(struct motion *m, int bone)
+{
+	const float *sizes = m->mot->rq_sizes;
+	if (!sizes)
+		return 1.0f;
+	uint32_t n = m->mot->nr_frames;
+	const float *s = sizes + (size_t)bone * n;
+	uint32_t cur_frame = m->current_frame;
+	uint32_t next_frame = ceilf(m->current_frame);
+	if (next_frame >= n)
+		return s[n - 1];
+	float t = m->current_frame - cur_frame;
+	return s[cur_frame] + (s[next_frame] - s[cur_frame]) * t;
+}
+
 static void update_bones(struct RE_instance *inst)
 {
 	if (!inst->motion)
@@ -200,14 +217,19 @@ static void update_bones(struct RE_instance *inst)
 	for (int i = 0; i < inst->model->nr_bones; i++) {
 		struct mot_frame mf;
 		calc_motion_frame(inst->motion, i, &mf);
+		float size = calc_motion_size(inst->motion, i);
 		if (inst->motion_blend && inst->next_motion) {
 			struct mot_frame next_mf;
 			calc_motion_frame(inst->next_motion, i, &next_mf);
 			interpolate_motion_frame(&mf, &next_mf, inst->motion_blend_rate, &mf);
+			size += (calc_motion_size(inst->next_motion, i) - size) * inst->motion_blend_rate;
 		}
 		mat4 bone_transform;
 		glm_translate_make(bone_transform, mf.pos);
 		glm_quat_rotate(bone_transform, mf.rotq, bone_transform);
+		// RQ MOD: a mod's bone sized, and what hangs from it with it, about its joint
+		if (size != 1.0f)
+			glm_scale_uni(bone_transform, size);
 
 		if (inst->model->bones[i].parent >= 0) {
 			assert(inst->model->bones[i].parent < i);

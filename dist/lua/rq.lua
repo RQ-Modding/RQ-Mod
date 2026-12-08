@@ -1087,7 +1087,7 @@ function dungeon.go(area, opts) end
 ---@class rq.FigureDef
 ---@field id string The figure's id, such as "mymod:hero". Not the id of a monster's model (`rq.monster.model`).
 ---@field file? string A 3D model of the mod's own: a glTF 2.0 file inside the mod's folder, such as "models/hero.glb" (a `.glb`, or a `.gltf` with the files it names beside it), as `rq.monster.model`'s `file` takes it.
----@field model? integer|string A model of the game's model table in the place of a file: a game model's number (`rq.monster.models`), such as the figures 100215 and 100216 that some story quests show or a monster's, or the id of a monster's model a mod made (`rq.monster.model`), with its textures, its file or its animations. It plays its own idle and walk, its idle as its walk when it has none (a monster has none). Since 2.80.0.
+---@field model? integer|string A model of the game's model table in the place of a file: a game model's number (`rq.monster.models`), such as the figures 100215 and 100216 that some story quests show or a monster's, or the id of a monster's model a mod made (`rq.monster.model`), with its textures, its file or its animations. It plays its own idle and walk, its idle as its walk when it has none (a monster has none, unless a mod's model gives one with `rq.ModelMotions`' `walk`, 2.89.0). Since 2.80.0.
 ---@field motions? rq.FigureMotions The file's animations it plays, by their names in the file. Not with `model`.
 ---@field scale? number Its size: the file's or the model's times this, above 0 and at most 50. Default: for a file 2, the game's figure's, so a model as tall as Rance's figure in Blender (1.78 m, as Rance Browser exports it) stands as tall as Rance; for a model its own size in the table (a monster's, made for a fight, may look small on the map).
 
@@ -1111,7 +1111,9 @@ function dungeon.go(area, opts) end
 ---number, such as the figures some story quests show or a monster's, or a monster's model a mod made
 ---with `rq.monster.model`, drawn with its textures, its file or its animations and shown again when
 ---that model is made again. It plays its idle while it stands and its walk while it walks, its idle
----when it has no walk, and has its own size unless `scale` gives another.
+---when it has no walk, and has its own size unless `scale` gives another. A mod's model walks with
+---its `motions`' `walk`: a game model with no walk, such as a character's fight model, given a walk
+---of the mod's own in an animations file.
 ---
 ---It shows from the next map that loads; on a map, as soon as the figure stands still (a step it is
 ---taking ends first), and a call again with another file shows the new file the same way. A
@@ -1135,6 +1137,7 @@ function dungeon.go(area, opts) end
 ---
 ---Since: 2.73.0
 ---Changed: 2.80.0 `model`.
+---Changed: 2.89.0 a mod's model's walk; a file's bones may grow or shrink.
 ---
 ---```lua
 ---rq.dungeon.figure({ id = "mymod:hero", file = "models/hero.glb" })
@@ -13053,6 +13056,7 @@ function monster.models() end
 ---@field attack? string Its attack. Default: "kougeki", or ending in "_kougeki". Needed.
 ---@field big_attack? string Its big attack. Default: "daikougeki", or ending in "_daikougeki". Without one the attack plays, as for the game's monsters.
 ---@field damage? string When it is hit. Default: "damage", or ending in "_damage". Needed.
+---@field walk? string The walk a figure made from this model plays on a quest's map (`rq.FigureDef`'s `model`), round and round; no fight plays it. Default: "aruki", or ending in "_aruki". Without one the figure walks with its idle. Since 2.89.0.
 
 ---Makes a model for a monster's `model` field: a game model at another size, place or look, a game
 ---model with animations of the mod's own, or a 3D model of the mod's own file.
@@ -13076,6 +13080,8 @@ function monster.models() end
 ---outline and lights, its pictures and animations the file's. Its size and place default to 1 and 0,
 ---as the base's fit the base's model; its shadow is the base's kind. The animations play the moments
 ---of a fight by their names (`motions`, `rq.ModelMotions`): an idle, an attack and a damage are needed.
+---Its bones move, turn and grow or shrink by one size on every axis (in Blender, S alone), each
+---bone's children with it; a bone sized along one axis is refused.
 ---The file's problems are worded for its maker: the error names the first ones, and `logs\rqmod.log`
 ---lists every one with the notes (what the game leaves out, such as shape keys) and the animation
 ---each moment plays. Rance Browser opens the same file, draws it beside a game monster and gives the
@@ -13091,10 +13097,16 @@ function monster.models() end
 ---its parent bone, and the file's meshes and pictures are left out, each a note in
 ---`logs\rqmod.log`. The file may rest its bones turned another way than the game's (Blender's bone
 ---directions); a joint at another place bends the base's mesh about the file's place (a note). Bones
----only move and turn: an animation that changes a bone's size is refused. The moments of a fight
----play the file's animations by their names (`motions`), the others the base's own motions; at least
----one moment must play the file's. Its size and place default to the base's, and `textures` may be
----given beside it. A call with another file changes the model at its next load.
+---move, turn and grow or shrink by one size on every axis, as in a file of the mod's own; a bone
+---sized along one axis is refused. The moments of a fight and the walk play the file's animations by
+---their names (`motions`), the others the base's own motions; at least one moment must play the
+---file's. Its size and place default to the base's, and `textures` may be given beside it. A call
+---with another file changes the model at its next load.
+---
+---`motions`' `walk` is no moment of a fight: it is the walk a figure made from this model plays on a
+---quest's map (`rq.dungeon.figure` and `rq.chara.figure` with `model`), so a game model with no walk,
+---such as a monster's or a character's fight model, can walk there with an animation of the mod's
+---own, made on the model as Rance Browser exports it.
 ---
 ---A mod's model, with textures, a file, animations or neither, plays its base's attack effects and waits for its
 ---hits as its base does: the game's tables of both know the game's model numbers only. With
@@ -13115,8 +13127,9 @@ function monster.models() end
 ---without it or naming an animation the file lacks, a needed moment with no animation, and a `hit`
 ---that is not a whole number from 0 to 100; for `animations` that are not a text, beside `file`,
 ---outside the mod's folder, missing or larger than 64 MB, or that the base's model cannot play (no
----animation, no node that is one of its bones, a bone that changes its size, with the file's
----problems), and animations of which none plays a moment of a fight; for `effects` that are not a
+---animation, no node that is one of its bones, a bone sized along one axis or more than 100 times,
+---with the file's problems), and animations of which none plays a moment of a fight or the walk; for
+---`effects` that are not a
 ---table, a moment other than `attack` and `big_attack`, an effect that is not a name or
 ---`{ name, screen = true }`, a name with a folder or an extension, past 80 bytes or naming no Flash
 ---file (neither the game's nor one added with `rq.image.add_flash`), and a `screen` that is not a
@@ -13128,6 +13141,7 @@ function monster.models() end
 ---Changed: 2.64.0 `textures`; the base's attack effects and hit timing.
 ---Changed: 2.73.0 `file`, `animations`, `motions` and `hit`.
 ---Changed: 2.76.0 `effects`.
+---Changed: 2.89.0 `motions`' `walk`; a bone's size in `file` and `animations`.
 ---
 ---```lua
 ---local ROACH_MODEL = 100122  -- rq.monster.get(rq.ids.monster.COCKROACH).model
@@ -13152,6 +13166,10 @@ function monster.models() end
 ---rq.image.add_flash("Data/Flash/Monster/mymod_bite.swf", "effects/bite.aff")
 ---rq.monster.model({ id = "mymod:slime", base = ROACH_MODEL, file = "models/slime.glb",
 ---  effects = { attack = "mymod_bite", big_attack = { "レッサードラゴン・大", screen = true } } })
+----- A game model with a walk of the mod's own, made on its export, as the party's figure on the map.
+---rq.monster.model({ id = "mymod:roach-walk", base = ROACH_MODEL, animations = "models/roach-walk.glb",
+---  motions = { walk = "walk" } })
+---rq.dungeon.figure({ id = "mymod:roach-figure", model = "mymod:roach-walk", scale = 2 })
 ---```
 ---@param def rq.ModelDef The base model and its size and place, its animations of the mod's own, or the mod's own file.
 ---@return integer model The model number.
@@ -13367,7 +13385,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.88.0"
+rq.version = "2.89.0"
 
 rq.units = units
 rq.items = items

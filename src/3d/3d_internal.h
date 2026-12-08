@@ -810,6 +810,11 @@ struct mot {
 	uint32_t nr_texture_indices;
 	uint32_t *texture_indices;  // texture index for each frame
 	struct mpr *mpr;            // optional
+	/* RQ MOD (2.89.0): an animation of a mod's file whose bones grow or shrink: each bone's size
+	 * from its parent at each frame, bone after bone (rq_sizes[bone * nr_frames + frame]), as
+	 * Blender's skinning sizes a bone and what hangs from it. NULL for the game's motions and for a
+	 * mod's animation that keeps every size, so those cost nothing. */
+	float *rq_sizes;
 	struct mot_bone *motions[];
 };
 
