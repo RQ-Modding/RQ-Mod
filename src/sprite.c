@@ -195,6 +195,27 @@ void sprite_init_chipmunk(void)
 	glUseProgram(0);
 }
 
+/* RQ MOD (2.87.0): t drawn whole over x0..x1 by y0..y1 in the wide frame's game units, through the
+ * whole frame (gfx_wide_through), the Chipmunk shader's area its whole picture; then through the
+ * game's 4:3 middle again. For the 3D view drawn wider and a sprite a mod widens (rq.ui.set_wide). */
+static void render_across(struct sact_sprite *sp, struct texture *t, float x0, float x1, float y0, float y1)
+{
+	struct gfx_vertex v[4] = {
+		{ x0, y0, 0, 1, 0,          0 },
+		{ x1, y0, 0, 1, (float)t->w, 0 },
+		{ x0, y1, 0, 1, 0,          (float)t->h },
+		{ x1, y1, 0, 1, (float)t->w, (float)t->h },
+	};
+	if (sp->rect.w <= 0 || sp->rect.h <= 0)
+		return;
+	gfx_wide_through(true);
+	area_sx = (float)t->w / sp->rect.w;
+	area_sy = (float)t->h / sp->rect.h;
+	gfx_render_quadrilateral_with(&sprite_shader.s, t, v, sp);
+	area_sx = area_sy = 1.f;
+	gfx_wide_through(false);
+}
+
 static void sprite_render(struct sprite *_sp)
 {
 	struct sact_sprite *sp = (struct sact_sprite*)_sp;
@@ -246,8 +267,25 @@ static void sprite_render(struct sprite *_sp)
 	mask_drawing = sp == mask_sprite;
 	/* HD mode: in the HD pass the 3D view's sprite shows its picture at the window's scale, drawn
 	 * over the sprite's own size. */
-	struct texture *hd3d = gfx_hd_in_pass() ? gfx_hd_3d_texture(sp) : NULL;
-	if (hd3d && sp->texture.w > 0 && sp->texture.h > 0) {
+	int wide_l = 0, wide_r = 0;
+	float band_l, band_r;
+	struct texture *hd3d = gfx_hd_in_pass() ? gfx_hd_3d_picture(sp, sp->rect.x, sp->texture.w,
+		sp->texture.h, &wide_l, &wide_r) : NULL;
+	bool plain_area = !sp->surface_area.x && !sp->surface_area.y && !sp->surface_area.w
+		&& !sp->surface_area.h;
+	if (hd3d && (wide_l || wide_r) && !plain_area)
+		hd3d = NULL;
+	if (hd3d && (wide_l || wide_r)) {
+		/* 2.87.0: the wide frame's 3D, drawn wider by its bands, through the whole frame. */
+		float k = (float)sp->texture.w / (hd3d->w - wide_l - wide_r);
+		render_across(sp, hd3d, r.x - wide_l * k, r.x + sp->texture.w + wide_r * k, (float)r.y,
+			(float)(r.y + sp->texture.h));
+	} else if (!hd3d && plain_area && sp->rect.x == 0 && sp->texture.w == config.view_width
+			&& gfx_wide_pass(&band_l, &band_r) && rq_wide_stretched(sp->no)) {
+		/* 2.87.0: a game sprite across the game's width that a mod names, widened to the frame. */
+		render_across(sp, &sp->texture, r.x - band_l, r.x + sp->texture.w + band_r, (float)r.y,
+			(float)(r.y + sp->texture.h));
+	} else if (hd3d && sp->texture.w > 0 && sp->texture.h > 0) {
 		struct texture big = *hd3d;
 		big.w = sp->texture.w;
 		big.h = sp->texture.h;

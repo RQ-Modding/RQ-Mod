@@ -1686,6 +1686,8 @@ static void open_rq(lua_State *L)
 	set_cfn(L, "window", rq_lua_ui_window);
 	set_cfn(L, "set_window_size", rq_lua_ui_set_window_size);
 	set_cfn(L, "set_window_name", rq_lua_ui_set_window_name);
+	set_cfn(L, "set_wide", rq_lua_ui_set_wide);
+	set_cfn(L, "wide", rq_lua_ui_wide);
 	set_cfn(L, "choosing", rq_lua_ui_choosing);
 	lua_setfield(L, -2, "ui");
 

@@ -2732,6 +2732,13 @@ char *rq_sprite_scene_json(void)
 
 /* ---- each update ---- */
 
+/* The wide frame (2.87.0): the mods' sprites are drawn through the whole frame, the game's through
+ * its 4:3 middle (scene.c). */
+bool rq_sprite_is_mod(struct sprite *sp)
+{
+	return sp && sp->render == spr_render;
+}
+
 /* Before the scene is drawn: CGs that changed, and sprites kept to a screen. */
 void rq_sprite_frame_begin(void)
 {

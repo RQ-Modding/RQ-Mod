@@ -736,7 +736,16 @@ function ui.page(o, fn)
     return parchment_page(o, fn, pa, st, x, y, w, h)
   end
   local d = p.dim
-  hud.rect(x, y, w, h, d.r, d.g, d.b, d.a)
+  -- In the wide frame (2.87.0) a page across the game's width dims the bands beside it too.
+  local vx, vw = x, w
+  if x <= 0 and x + w >= 1024 then
+    local wd = rq.ui.wide()
+    if wd.shown then
+      vx = floor(x - wd.left)
+      vw = w + (x - vx) + floor(wd.right + 1)
+    end
+  end
+  hud.rect(vx, y, vw, h, d.r, d.g, d.b, d.a)
   box_line(x, y, w, h, p.outer)
   box_line(x + 1, y + 1, w - 2, h - 2, p.line)
   box_line(x + 2, y + 2, w - 4, h - 4, p.line)

@@ -1232,8 +1232,13 @@ local input = {}
 ---are true only on the update the left button went down or came up, as a slider needs to start and
 ---end a drag.
 ---
+---Over the bars beside the game's picture x reads below 0 or from 1024 on, and y below 0 or from 768
+---on, counted down to the pixel: a point a fraction left of the picture reads -1. In the wide frame
+---(`rq.ui.set_wide`) those are its bands.
+---
 ---Since: 0.2.0
 ---Changed: 1.6.0 Added the `pressed` and `released` results.
+---Changed: 2.87.0 A point left of or above the picture by less than a game pixel reads -1 (it read 0).
 ---
 ---```lua
 ---local x, y, left, right, pressed = rq.input.mouse()
@@ -1633,9 +1638,10 @@ function ui.aim(id) end
 ---By default the shot is the game's picture, 1024 by 768, whatever the window's size. With
 ---`window = true` it is the window as shown, at its own pixels: the picture enlarged by the chosen
 ---filter, or with the setting "Drawn at the Window's Size" the 3D or the whole frame drawn at the
----window's size (`rq.ui.window`), without the bars around it in full screen. `game` saves the game's
----picture of the same frame beside it, to compare the two. While the game is paused from the pipe the
----window shot is the frame on screen.
+---window's size (`rq.ui.window`), without the bars around it in full screen. While the wide frame
+---shows (`rq.ui.set_wide`), or its bands fade, the window shot is the whole frame with its bands,
+---wider than the game's picture. `game` saves the game's picture of the same frame beside it, to
+---compare the two. While the game is paused from the pipe the window shot is the frame on screen.
 ---
 ---Raises an error before the game runs, when a path leaves the mod's folder, for `game` without
 ---`window`, or while another shot is still waiting.
@@ -1643,6 +1649,7 @@ function ui.aim(id) end
 ---Since: 0.21.0
 ---Changed: 2.67.0 `opts.window`.
 ---Changed: 2.72.0 `opts.game`; the window as HD mode draws it.
+---Changed: 2.87.0 With `window`, the whole wide frame and its bands while it shows.
 ---
 ---```lua
 ---rq.ui.shot("shots/camp.png")
@@ -1679,9 +1686,14 @@ function ui.shot(path, opts) end
 ---  thumbnails, `rq.ui.shot`). `hd_shown` says whether the last frame showed the HD frame; it does
 ---  not while the window is no larger than the game's picture or right after its size changed.
 ---
+---While a mod asks for the wide frame (`rq.ui.set_wide`), `wide` says whether the last frame showed
+---it, `left` and `right` how wide its bands were and `frame` where the whole frame is, in game units
+---(the game's picture still 0 to 1024 across inside it); `wide_why` says why it did not show.
+---
 ---Since: 2.67.0
 ---Changed: 2.72.0 The setting's three values; `hd`, `hd_shown`, `hd_w` and `hd_h`.
 ---Changed: 2.79.0 `name`.
+---Changed: 2.87.0 `wide`, `wide_asked`, `wide_why`, `left`, `right` and `frame`.
 ---
 ---```lua
 ---local w = rq.ui.window()
@@ -1710,9 +1722,15 @@ function ui.window() end
 ---@field sharp_3d_h? integer Its height.
 ---@field hd boolean The setting is at Everything: HD mode (and it works on this computer). Since 2.72.0.
 ---@field hd_shown boolean The last frame showed the HD frame, the whole frame drawn at the window's size. Since 2.72.0.
----@field hd_w? integer The HD frame's width then, in pixels (`view.w`); nil when not shown. Since 2.72.0.
+---@field hd_w? integer The HD frame's width then, in pixels (`view.w`, or the wide frame's whole width); nil when not shown. Since 2.72.0.
 ---@field hd_h? integer Its height (`view.h`). Since 2.72.0.
 ---@field name string The name the window's title shows before RQ MOD's version: a mod's (`rq.ui.set_window_name`), or the game's. Since 2.79.0.
+---@field wide boolean The last frame showed the wide frame (`rq.ui.set_wide`). Since 2.87.0.
+---@field wide_asked boolean A mod asks for the wide frame. Since 2.87.0.
+---@field wide_why? string Why the last frame did not show the wide frame, as `rq.ui.wide`'s `why` says it; nil when it showed. Since 2.87.0.
+---@field left number The wide frame's left band in the last frame, in game units (game pixels at the view's scale); 0 when it did not show. Since 2.87.0.
+---@field right number Its right band, in game units; 0 when it did not show. Since 2.87.0.
+---@field frame {x: number, y: number, w: number, h: number} The whole frame in game units: `x` is `-left`, `w` is 1024 plus both bands, `y` 0 and `h` 768; the game's picture alone when the wide frame did not show. Since 2.87.0.
 
 ---Sets the window's inside size, in points, out of full screen.
 ---
@@ -1751,6 +1769,94 @@ function ui.set_window_size(w, h) end
 ---@param name string|nil The name, or nil for the game's.
 ---@see rq.ui.window
 function ui.set_window_name(name) end
+
+---Asks for the wide frame, or lets go: on a window wider than 4 by 3, the frame drawn across the
+---window's whole width with the game's picture in its middle.
+---
+---The game draws a 1024 by 768 picture, shown between black bars in a wider window. In the wide
+---frame the bars become bands of the frame, `left` and `right` game units wide (`rq.ui.wide`), and
+---these draw across them: a 3D view across the game's whole width (a quest's map, a fight's field),
+---which sees past the sides of the game's view with nothing in the middle changed; the mods' sprites
+---(`rq.sprite`); the HUD (`rq.hud`), at x below 0 and past 1024; and the game's sprites `stretch`
+---names, widened to the frame when they lie across the game's whole width at x 0. The game's other
+---sprites are cut at the picture's edges, as before. `rq.hud.screen` stays 1024 by 768: the left
+---band is at x from `-left` to 0, the right one from 1024 to `1024 + right`. The mouse reads x
+---below 0 and past 1024 over the bands (`rq.input.mouse`), and a click on a quest map's floor in a
+---band walks there. The game's own picture (`rq.ui.shot` without `window`, the save thumbnails) is
+---as before.
+---
+---It shows while any mod asks, the setting "Drawn at the Window's Size" is at Everything, the
+---window is wider than 4 by 3, and no transition is drawn; at any window size, also one no larger
+---than the game's picture, where HD mode's second drawing of the frame is otherwise skipped. The
+---frame is at most `max_aspect` times as wide as it is high, centred, black beyond it. A transition
+---is drawn on the game's picture in the middle while the bands fade to black; when the frame stops
+---(a mod lets go, the window gets narrower, the setting changes) its bands fade to black over
+---`fade` ms.
+---
+---Each mod has one ask: a call with true sets the calling mod's, false takes it away. The asks of
+---several mods are joined: the smallest `max_aspect`, the longest `fade` and every sprite a
+---`stretch` names. An ask is taken at the end of the update it is made in, so the next update's
+---frame shows it; until then `rq.ui.wide` still says the frame before. `rq.ui.window` says what the
+---last frame showed.
+---
+---Costs nothing while no mod asks. While the frame shows, HD mode's second drawing of each frame
+---is at the frame's size, wider than the game's view by its bands, and the 3D view is drawn wider
+---by the same share.
+---
+---Raises an error when `on` is not a boolean, `opts` not a table, `fade` not a whole number from 0
+---to 2000, `max_aspect` not a number from 1.34 to 3, `stretch` not a list of up to 64 sprite
+---numbers, or when a 33rd mod asks.
+---
+---Since: 2.87.0
+---
+---```lua
+---rq.ui.set_wide(true, { fade = 250 })
+---rq.on_frame(function()
+---  local w = rq.ui.wide()
+---  if w.shown then
+---    -- A strip along the top of the left band.
+---    rq.hud.rect(-w.left, 0, w.left, 40, 0, 0, 0, 160)
+---  end
+---end)
+---```
+---@param on boolean true to ask for the wide frame, false to let go of the calling mod's ask.
+---@param opts? rq.UiWideOpts How the frame is drawn. Default: no sprite stretched, a fade of 150 ms, at most 2.4 times as wide as high.
+---@see rq.ui.wide
+---@see rq.ui.window
+function ui.set_wide(on, opts) end
+
+---Options of `rq.ui.set_wide`.
+---
+---Since: 2.87.0
+---@class rq.UiWideOpts
+---@field stretch? integer[] The game's sprites, by number as `rq.sprite.scene` and `rqmod-ctl scene` list them, drawn across the whole frame when they lie across the game's whole width at x 0, such as a colour laid over the 3D view. Up to 64. Default none.
+---@field fade? integer How long the bands take to fade to black when the frame stops, in ms, 0 to 2000. On a call with false, the fade of that letting go. Default 150.
+---@field max_aspect? number The widest the frame may be, as its width over its height, 1.34 to 3 (the game's picture is 1.33). Default 2.4.
+
+---Returns the wide frame this update draws: whether it shows and its bands, or why not.
+---
+---The frame this update draws, from the asks taken at the last update's end, the window and the
+---setting "Drawn at the Window's Size" now: a HUD drawn in this update uses it to place things in
+---the bands. `rq.ui.window` says what the last frame showed.
+---
+---Since: 2.87.0
+---
+---```lua
+---local w = rq.ui.wide()
+---if not w.shown then rq.log("no wide frame: " .. w.why) end
+---```
+---@return rq.UiWide wide The frame now.
+---@see rq.ui.set_wide
+function ui.wide() end
+
+---What `rq.ui.wide` returns.
+---
+---Since: 2.87.0
+---@class rq.UiWide
+---@field shown boolean The frame this update draws is the wide frame.
+---@field left number The left band's width in game units (game pixels at the view's scale): the band is from x `-left` to 0. 0 when not shown.
+---@field right number The right band's width in game units: from x 1024 to `1024 + right`. 0 when not shown.
+---@field why? string Why it is not shown: "not asked", "HD mode is off" (the setting at Disabled), "3D Only", "HD mode failed", "a transition" or "the window is not wider than 4:3". nil when shown.
 
 ---Returns how the last `rq.ui.shot` ended, once.
 ---
@@ -2039,6 +2145,9 @@ function ui.quest_storage_refresh() end
 local hud = {}
 
 ---Returns the size of the game screen.
+---
+---In the wide frame (`rq.ui.set_wide`) the screen is still the game's picture: the HUD draws in the
+---bands beside it at x below 0 and from `w` on (`rq.ui.wide`).
 ---
 ---Since: 0.2.0
 ---@return integer w Width in pixels, usually 1024.
@@ -3724,6 +3833,10 @@ function debug.action(action) end
 ---@field hd_text_mb number Their pixels, in MB: at most 64 (past that a new picture's text stays at 1x). Since 2.72.0.
 ---@field hd_pictures integer The pictures on screen that HD mode draws from a mod's file at twice their size (`rq.image`'s `scale = 2`). Since 2.72.0.
 ---@field hd_picture_mb number Their pixels at twice the size, in MB: at most 128 (past that a new one is drawn at 1x). Since 2.72.0.
+---@field wide boolean The last frame showed the wide frame (`rq.ui.set_wide`). Since 2.87.0.
+---@field wide_frames integer Frames drawn as the wide frame since the game started. Since 2.87.0.
+---@field wide_fallbacks integer Frames shown without the wide frame while a mod asked for it, since the game started: a transition, a window not wider than 4 by 3, the setting not at Everything, right after the window's size changed. Since 2.87.0.
+---@field wide_why? string Why the last frame did not show the wide frame (`rq.ui.wide`'s `why`); nil when it showed. Since 2.87.0.
 
 ---Returns the game's frame and CPU times, and the GPU and monitor it draws for.
 ---
@@ -3739,6 +3852,7 @@ function debug.action(action) end
 ---Changed: 2.71.0 `pictures`, `picture_mb`, `picture_decodes` and `picture_drops`.
 ---Changed: 2.72.0 `hd`, `hd_ms`, `hd_frames`, `hd_fallbacks`, `hd_texts`, `hd_text_mb`, `hd_pictures` and `hd_picture_mb`.
 ---Changed: 2.73.0 `models` and `model_mb`.
+---Changed: 2.87.0 `wide`, `wide_frames`, `wide_fallbacks` and `wide_why`; F3's Rendering Stats shows the wide frame's size and bands, or why it is off, while a mod asks for it.
 ---
 ---```lua
 ---local a = rq.debug.stats()
@@ -13210,7 +13324,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.86.1"
+rq.version = "2.87.0"
 
 rq.units = units
 rq.items = items
@@ -15222,6 +15336,7 @@ function uikit.sort(list, index, opts) end
 ---Changed: 2.29.0 The same for a text field's. With a title, the box starts at the tab's bottom edge,
 ---8 pixels higher than before, so the tab touches what it titles.
 ---Changed: 2.32.0 `style = "parchment"`.
+---Changed: 2.87.0 In the wide frame (`rq.ui.set_wide`) a page across the game's whole width darkens the bands beside it too.
 ---
 ---```lua
 ---local open = false

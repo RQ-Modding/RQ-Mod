@@ -1365,18 +1365,20 @@ static void render_outlines(struct RE_plugin *plugin, mat4 view_transform)
 	glUseProgram(plugin->renderer->program);
 }
 
-// scale: the target's pixels over the sprite's (above 1 at the window's size, RQ MOD 2.67.0).
-static void render_back_cg(struct texture *dst, struct RE_back_cg *bcg, struct RE_renderer *r, float scale)
+// scale: the target's pixels over the sprite's (above 1 at the window's size, RQ MOD 2.67.0); off_x:
+// where the sprite's x 0 is in the target (the wide frame's left band, RQ MOD 2.87.0).
+static void render_back_cg(struct texture *dst, struct RE_back_cg *bcg, struct RE_renderer *r, float scale,
+		int off_x)
 {
 	if (!bcg->show || !bcg->texture.handle)
 		return;
 	int sw = bcg->texture.w;
 	int sh = bcg->texture.h;
 	if (scale == 1.f) {
-		gfx_copy_stretch_blend_amap_alpha(dst, bcg->x, bcg->y, sw * bcg->mag, sh * bcg->mag, &bcg->texture, 0, 0, sw, sh, bcg->blend_rate * 255);
+		gfx_copy_stretch_blend_amap_alpha(dst, bcg->x + off_x, bcg->y, sw * bcg->mag, sh * bcg->mag, &bcg->texture, 0, 0, sw, sh, bcg->blend_rate * 255);
 		return;
 	}
-	gfx_copy_stretch_blend_amap_alpha(dst, (int)lroundf(bcg->x * scale), (int)lroundf(bcg->y * scale),
+	gfx_copy_stretch_blend_amap_alpha(dst, off_x + (int)lroundf(bcg->x * scale), (int)lroundf(bcg->y * scale),
 		(int)lroundf(sw * bcg->mag * scale), (int)lroundf(sh * bcg->mag * scale),
 		&bcg->texture, 0, 0, sw, sh, bcg->blend_rate * 255);
 }
@@ -1403,15 +1405,16 @@ static bool hires_depth(struct RE_renderer *r, int w, int h)
 }
 
 // The picture drawn at the window's size, scaled down into the sprite's own (RQ MOD 2.67.0), so
-// what reads the sprite or the game's picture sees it as before.
-static void copy_down(struct RE_renderer *r, struct texture *src, struct texture *dst)
+// what reads the sprite or the game's picture sees it as before; of the wide frame's picture, its
+// middle, sx to sx + sw (RQ MOD 2.87.0).
+static void copy_down(struct RE_renderer *r, struct texture *src, int sx, int sw, struct texture *dst)
 {
 	if (!r->hires.read_fbo)
 		glGenFramebuffers(1, &r->hires.read_fbo);
 	GLuint fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, dst, 0, 0, dst->w, dst->h);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, r->hires.read_fbo);
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src->handle, 0);
-	glBlitFramebuffer(0, 0, src->w, src->h, 0, 0, dst->w, dst->h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+	glBlitFramebuffer(sx, 0, sx + sw, src->h, 0, 0, dst->w, dst->h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
 	gfx_reset_framebuffer(GL_READ_FRAMEBUFFER, fbo);
 	gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
@@ -1632,13 +1635,21 @@ void RE_render(struct sact_sprite *sp)
 	// into gfx's picture for it, then copied down into the sprite.
 	struct texture *target = texture;
 	float scale = gfx_sharp_3d_scale();
-	if (scale > 1.f && texture->w > 0 && texture->h > 0) {
-		struct texture *t = gfx_sharp_3d_target((int)lroundf(texture->w * scale),
+	// RQ MOD (2.87.0): in the wide frame (rq.ui.set_wide) a view across the game's width is drawn
+	// wider by the frame's bands, at any scale, its middle the view as before.
+	int wide_l = 0, wide_r = 0;
+	bool wide = texture->w > 0 && texture->h > 0
+		&& gfx_wide_3d_plan(plugin->viewport_x, texture->w, scale, &wide_l, &wide_r);
+	if ((scale > 1.f || wide) && texture->w > 0 && texture->h > 0) {
+		struct texture *t = gfx_sharp_3d_target((int)lroundf(texture->w * scale) + wide_l + wide_r,
 			(int)lroundf(texture->h * scale));
 		if (t && hires_depth(r, t->w, t->h))
 			target = t;
 	}
-	float back_scale = target == texture ? 1.f : (float)target->w / texture->w;
+	if (target == texture)
+		wide_l = wide_r = 0;
+	int mid_w = target->w - wide_l - wide_r;
+	float back_scale = target == texture ? 1.f : (float)mid_w / texture->w;
 
 	mat4 shadow_transform;
 	if (plugin->shadow_mode)
@@ -1662,7 +1673,7 @@ void RE_render(struct sact_sprite *sp)
 	// Draw background CGs.
 	glDisable(GL_DEPTH_TEST);
 	for (int i = 0; i < RE_NR_BACK_CGS; i++)
-		render_back_cg(target, &plugin->back_cg[i], r, back_scale);
+		render_back_cg(target, &plugin->back_cg[i], r, back_scale, wide_l);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
 
 	// With anti-aliasing the background CGs are copied into every sample of the multisampled
@@ -1683,6 +1694,17 @@ void RE_render(struct sact_sprite *sp)
 
 	mat4 view_transform;
 	RE_calc_view_matrix(&plugin->camera, NULL, view_transform);
+
+	// RQ MOD (2.87.0): the wide frame's view is the same projection with its x row fitted to the
+	// wider picture: x' = k x + c w, k the middle's share of the width and c the odd split's offset,
+	// so the middle's pixels are the view as before and the bands see past its sides. Put back after.
+	mat4 proj_kept = GLM_MAT4_IDENTITY_INIT;
+	if (wide_l || wide_r) {
+		glm_mat4_copy(plugin->proj_transform, proj_kept);
+		float k = (float)mid_w / target->w, c = (float)(wide_l - wide_r) / target->w;
+		for (int j = 0; j < 4; j++)
+			plugin->proj_transform[j][0] = k * plugin->proj_transform[j][0] + c * plugin->proj_transform[j][3];
+	}
 
 	// Tweak the projection transform so that the rendering result is vertically
 	// flipped. If we render the scene normally, the resulting image will be
@@ -1745,6 +1767,8 @@ void RE_render(struct sact_sprite *sp)
 	free(sorted_instances);
 
 	plugin->proj_transform[1][1] *= -1;
+	if (wide_l || wide_r)
+		glm_mat4_copy(proj_kept, plugin->proj_transform);
 	glFrontFace(GL_CCW);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
@@ -1771,7 +1795,7 @@ void RE_render(struct sact_sprite *sp)
 	}
 	gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
 	if (target != texture) {
-		copy_down(r, target, texture);
+		copy_down(r, target, wide_l, mid_w, texture);
 		gfx_sharp_3d_drawn(sp);
 	}
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

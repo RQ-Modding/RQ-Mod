@@ -14,6 +14,7 @@ struct ain;
 struct lua_State;
 struct cg;
 struct cg_metrics;
+struct sprite;
 
 #ifdef RQ_MODLOADER
 
@@ -438,6 +439,12 @@ void rq_sprite_hooks(struct lua_State *L, int rq_index);
 int rq_sprite_tick(void);
 /* Before each frame the scene draws (2.69.0). */
 void rq_sprite_frame_begin(void);
+/* 2.87.0: the sprite is one of the mods' (rq.sprite): drawn through the whole wide frame. */
+bool rq_sprite_is_mod(struct sprite *sp);
+/* 2.87.0: a game sprite's number a mod names in rq.ui.set_wide's stretch. */
+bool rq_wide_stretched(int no);
+int rq_lua_ui_set_wide(struct lua_State *L);
+int rq_lua_ui_wide(struct lua_State *L);
 void rq_sprite_cg_changed(int no);
 char *rq_sprite_scene_json(void);
 /* The base profile's save folder, the same for every profile (NULL before init). */
@@ -569,6 +576,12 @@ struct rq_debug_view {
 	double hd_ms;
 	int hd_texts;
 	double hd_text_mb;
+	/* 2.87.0: the wide frame: shown, asked, its size and bands, why not. */
+	int wide;
+	int wide_asked;
+	int wide_w, wide_h;
+	double wide_left, wide_right;
+	char wide_why[48];
 	char screen[24];
 	int nov;
 	char overlays[RQ_DEBUG_OV][24];
@@ -642,7 +655,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.86.1"
+#define RQ_VERSION "2.87.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2):
  * the tools that help make content are not done yet. "" when the stage ends. */
 #define RQ_STAGE "Public Beta"
@@ -839,6 +852,8 @@ static inline int rq_hud_syscall(int code) { (void)code; return 0; }
 static inline int rq_hud_tick(void) { return 0; }
 static inline int rq_sprite_tick(void) { return 0; }
 static inline void rq_sprite_frame_begin(void) { }
+static inline bool rq_sprite_is_mod(struct sprite *sp) { (void)sp; return false; }
+static inline bool rq_wide_stretched(int no) { (void)no; return false; }
 static inline void rq_hud_draw(void) {}
 static inline int rq_hud_block_mouse(void) { return 0; }
 static inline int rq_hud_block_keys(void) { return 0; }

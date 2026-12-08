@@ -7518,6 +7518,170 @@ int rq_lua_ui_window(lua_State *L)
 	gfx_window_name(name, sizeof name);
 	lua_pushstring(L, name);
 	lua_setfield(L, -2, "name");
+	/* 2.87.0: the wide frame, as the last frame showed it. */
+	lua_pushboolean(L, info.wide);
+	lua_setfield(L, -2, "wide");
+	lua_pushboolean(L, info.wide_asked);
+	lua_setfield(L, -2, "wide_asked");
+	if (info.wide_why) {
+		lua_pushstring(L, info.wide_why);
+		lua_setfield(L, -2, "wide_why");
+	}
+	lua_pushnumber(L, info.wide_left);
+	lua_setfield(L, -2, "left");
+	lua_pushnumber(L, info.wide_right);
+	lua_setfield(L, -2, "right");
+	lua_createtable(L, 0, 4);
+	lua_pushnumber(L, -info.wide_left);
+	lua_setfield(L, -2, "x");
+	lua_pushnumber(L, 0);
+	lua_setfield(L, -2, "y");
+	lua_pushnumber(L, 1024.0 + info.wide_left + info.wide_right);
+	lua_setfield(L, -2, "w");
+	lua_pushnumber(L, 768);
+	lua_setfield(L, -2, "h");
+	lua_setfield(L, -2, "frame");
+	return 1;
+}
+
+/*
+ * rq.ui.set_wide (2.87.0): each mod's ask for the wide frame, by rq_lua_caller_mod ("lua" for RQ
+ * MOD's own Lua). The frame shows while any mod asks; the asks are combined for gfx: the smallest
+ * max_aspect, the longest fade (the last one let go when none asks), the game's sprites every ask
+ * names in stretch. gfx takes them at the end of the update.
+ */
+#define WIDE_ASKS 32
+#define WIDE_STRETCH 64
+struct wide_ask {
+	char mod[64];
+	int fade;
+	float max_aspect;
+	int stretch[WIDE_STRETCH];
+	int nstretch;
+};
+static struct wide_ask g_wide[WIDE_ASKS];
+static int g_wide_n;
+static int g_wide_fade_off = 150;
+static int g_wide_all[WIDE_ASKS * WIDE_STRETCH];
+static int g_wide_nall;
+
+static void wide_combine(void)
+{
+	float aspect = 3.f;
+	int fade = g_wide_fade_off;
+	int i, j, k;
+	g_wide_nall = 0;
+	for (i = 0; i < g_wide_n; i++) {
+		struct wide_ask *a = &g_wide[i];
+		if (i == 0 || a->fade > fade)
+			fade = a->fade;
+		if (a->max_aspect < aspect)
+			aspect = a->max_aspect;
+		for (j = 0; j < a->nstretch; j++) {
+			for (k = 0; k < g_wide_nall && g_wide_all[k] != a->stretch[j]; k++)
+				;
+			if (k == g_wide_nall)
+				g_wide_all[g_wide_nall++] = a->stretch[j];
+		}
+	}
+	gfx_wide_set(g_wide_n > 0, aspect, fade);
+}
+
+bool rq_wide_stretched(int no)
+{
+	int i;
+	for (i = 0; i < g_wide_nall; i++)
+		if (g_wide_all[i] == no)
+			return true;
+	return false;
+}
+
+int rq_lua_ui_set_wide(lua_State *L)
+{
+	const char *mod = rq_lua_caller_mod(L);
+	struct wide_ask ask = { .fade = 150, .max_aspect = 2.4f };
+	int i, on, fade_given = 0;
+
+	if (lua_type(L, 1) != LUA_TBOOLEAN)
+		return luaL_error(L, "rq.ui.set_wide: on must be true or false");
+	on = lua_toboolean(L, 1);
+	if (!mod || !mod[0])
+		mod = "lua";
+	snprintf(ask.mod, sizeof ask.mod, "%s", mod);
+	if (!lua_isnoneornil(L, 2)) {
+		if (!lua_istable(L, 2))
+			return luaL_error(L, "rq.ui.set_wide: opts must be a table");
+		lua_getfield(L, 2, "fade");
+		if (!lua_isnil(L, -1)) {
+			if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 0 || lua_tointeger(L, -1) > 2000)
+				return luaL_error(L, "rq.ui.set_wide: fade is a whole number of ms from 0 to 2000");
+			ask.fade = (int)lua_tointeger(L, -1);
+			fade_given = 1;
+		}
+		lua_pop(L, 1);
+		lua_getfield(L, 2, "max_aspect");
+		if (!lua_isnil(L, -1)) {
+			lua_Number n = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1;
+			if (n < 1.34 || n > 3.0)
+				return luaL_error(L, "rq.ui.set_wide: max_aspect is a number from 1.34 to 3");
+			ask.max_aspect = (float)n;
+		}
+		lua_pop(L, 1);
+		lua_getfield(L, 2, "stretch");
+		if (!lua_isnil(L, -1)) {
+			int n;
+			if (!lua_istable(L, -1))
+				return luaL_error(L, "rq.ui.set_wide: stretch is a list of sprite numbers");
+			n = (int)lua_rawlen(L, -1);
+			if (n > WIDE_STRETCH)
+				return luaL_error(L, "rq.ui.set_wide: stretch names more than %d sprites", WIDE_STRETCH);
+			for (i = 1; i <= n; i++) {
+				lua_rawgeti(L, -1, i);
+				if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1 || lua_tointeger(L, -1) > INT32_MAX)
+					return luaL_error(L, "rq.ui.set_wide: stretch[%d] is not a sprite's number", i);
+				ask.stretch[ask.nstretch++] = (int)lua_tointeger(L, -1);
+				lua_pop(L, 1);
+			}
+		}
+		lua_pop(L, 1);
+	}
+	for (i = 0; i < g_wide_n && strcmp(g_wide[i].mod, ask.mod); i++)
+		;
+	if (on) {
+		if (i == g_wide_n) {
+			if (g_wide_n == WIDE_ASKS)
+				return luaL_error(L, "rq.ui.set_wide: more than %d mods ask", WIDE_ASKS);
+			g_wide_n++;
+		}
+		g_wide[i] = ask;
+	} else {
+		/* The fade of the call letting go, else of its last ask. */
+		g_wide_fade_off = !fade_given && i < g_wide_n ? g_wide[i].fade : ask.fade;
+		if (i < g_wide_n) {
+			g_wide[i] = g_wide[g_wide_n - 1];
+			g_wide_n--;
+		}
+	}
+	wide_combine();
+	return 0;
+}
+
+/* rq.ui.wide() (2.87.0): this update's frame, as the frame drawn after it will be. */
+int rq_lua_ui_wide(lua_State *L)
+{
+	float left, right;
+	const char *why = gfx_wide_plan(&left, &right);
+	lua_createtable(L, 0, 4);
+	lua_pushboolean(L, !why);
+	lua_setfield(L, -2, "shown");
+	lua_pushnumber(L, why ? 0.0 : left);
+	lua_setfield(L, -2, "left");
+	lua_pushnumber(L, why ? 0.0 : right);
+	lua_setfield(L, -2, "right");
+	if (why) {
+		lua_pushstring(L, why);
+		lua_setfield(L, -2, "why");
+	}
 	return 1;
 }
 

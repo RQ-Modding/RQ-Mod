@@ -145,7 +145,8 @@ void gfx_layer_finish(struct texture *x, Rectangle *rect);
 void gfx_layer_cancel(void);
 // The scene was drawn: a frame drawn outside the passes is shown as before.
 void gfx_layer_scene_drawn(void);
-// The window as shown, at its pixels, saved as a PNG before the next swap's picture goes.
+// The window as shown, at its pixels, saved as a PNG before the next swap's picture goes (2.87.0:
+// the whole wide frame while it shows or its bands fade).
 int gfx_save_window(const char *path);
 struct gfx_window_info {
 	int w, h;                            // the window's size in points
@@ -158,6 +159,10 @@ struct gfx_window_info {
 	bool hd;                             // HD mode's setting (with sharp_3d)
 	bool hd_shown;                       // the last frame showed the HD frame
 	int hd_w, hd_h;                      // the HD frame then
+	bool wide;                           // 2.87.0: the last frame showed the wide frame
+	bool wide_asked;                     // a mod asks for it
+	const char *wide_why;                // why it did not (NULL when it did)
+	float wide_left, wide_right;         // its bands then, in game units
 };
 void gfx_window_info(struct gfx_window_info *info);
 bool gfx_set_window_size(int w, int h);
@@ -173,7 +178,8 @@ bool gfx_set_window_size(int w, int h);
  */
 void gfx_set_hd(bool on);
 bool gfx_get_hd(void);
-// The setting on and the window larger than the game's picture: the HD pass is drawn.
+// The setting on and the window larger than the game's picture (2.87.0: or the wide frame drawn):
+// the HD pass is drawn.
 bool gfx_hd_active(void);
 // The setting on: text is drawn at 2x too (at any window size, so it is ready when the window grows).
 bool gfx_hd_text_on(void);
@@ -197,8 +203,10 @@ void gfx_text_hd_stats(unsigned *glyphs, double *mb, unsigned *resets);
 bool gfx_hd_begin(void *key);
 void gfx_hd_end(bool ok);
 bool gfx_hd_in_pass(void);
-// In the HD pass: the 3D view's picture at the window's scale for its sprite, or NULL.
-struct texture *gfx_hd_3d_texture(void *key);
+// In the HD pass: the 3D view's picture at the window's scale for its sprite (key, at x, w by h game
+// pixels), or NULL; 2.87.0: in the wide frame, the bands it was drawn with beside the sprite, in
+// its own pixels (else 0).
+struct texture *gfx_hd_3d_picture(void *key, int x, int w, int h, int *left_px, int *right_px);
 // In the HD pass: a rectangle of the game's pixels turned into the HD frame's (a scissor's); else
 // left as it is.
 void gfx_hd_rect(int *x, int *y, int *w, int *h);
@@ -221,6 +229,43 @@ void gfx_hd_mirror_end(bool mirrored);
 struct texture *gfx_hd_companion(struct texture *t);
 float gfx_hd_area_scale(void);
 void gfx_hd_set_area_scale(float s);
+
+/*
+ * RQ MOD (2.87.0): the wide frame (rq.ui.set_wide). While a mod asks, HD mode is at Everything and
+ * the window is wider than the game's 4:3, the HD pass draws a frame as wide as the window (up to
+ * the asks' aspect), shown one pixel to one, at any window size. The game's picture keeps its
+ * place and size in the middle; the bands beside it, left and right game pixels wide (x below 0
+ * and from the game's width on), show what draws through the whole frame: the 3D view drawn wider,
+ * RQ MOD's sprites, the HUD and the game's sprites a mod names. Every other game sprite is drawn
+ * through the middle and cut at its edges. The game's picture (main_surface) is as before. When the
+ * bands stop, the last ones fade to black.
+ */
+// The mods' asks combined: one or more asks, the frame's widest aspect (1.34 to 3), the fade in ms
+// (0 to 2000); taken at the end of the update.
+void gfx_wide_set(bool asked, float max_aspect, int fade_ms);
+// This update's frame: NULL when it is wide (its bands in game units), else why not.
+const char *gfx_wide_plan(float *left, float *right);
+// A 3D view of w game pixels at x, drawn at scale: whether this update draws it wide, and the bands
+// beside its middle in its picture's pixels (its middle the view as before).
+bool gfx_wide_3d_plan(int x, int w, float scale, int *left_px, int *right_px);
+// In the HD pass: whether its frame is wide, and its bands in game units (either may be NULL).
+bool gfx_wide_pass(float *left, float *right);
+// In the wide frame's pass: draw through the whole frame (x from -left to the game's width plus
+// right) or through the game's 4:3 middle, cut at its edges; nothing otherwise.
+void gfx_wide_through(bool whole);
+// The last swap: whether it showed the wide frame, and its bands in game units.
+bool gfx_wide_shown(float *left, float *right);
+struct gfx_wide_stats {
+	bool asked, shown;
+	float left, right;         // the last swap's bands, in game units
+	int frame_w, frame_h;      // its frame, in the window's pixels
+	const char *why;           // why the last swap was not wide (NULL when it was)
+	unsigned frames;           // wide frames drawn
+	unsigned fallbacks;        // swaps not wide while asked
+};
+void gfx_wide_stats(struct gfx_wide_stats *st);
+// The transform from the game's coordinates to the frame drawn now (the wide frame's in its pass).
+GLfloat *gfx_view_transform(void);
 
 void gfx_load_shader(struct shader *dst, const char *vertex_shader_path, const char *fragment_shader_path);
 GLuint gfx_load_shader_file(const char *path, GLenum type, const char *defines);

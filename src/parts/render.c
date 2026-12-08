@@ -68,7 +68,9 @@ static void set_draw_filter_blend_func(int draw_filter)
 
 static void parts_render_texture(struct texture *texture, mat4 mw_transform, Rectangle *rect, float blend_rate, vec3 add_color, vec3 multiply_color, int draw_filter, int alpha_clipper)
 {
-	mat4 wv_transform = WV_TRANSFORM(config.view_width, config.view_height);
+	// RQ MOD (2.87.0): gfx's transform, the game's (2 / its width across) but in the wide frame's
+	// pass, where a mod's Flash sprite draws through the whole frame.
+	GLfloat *wv_transform = gfx_view_transform();
 	// HD mode: in the HD pass a texture's text at its scale, its texel rectangle scaled with it.
 	struct texture *hd = gfx_hd_companion(texture);
 	float as = hd ? (float)hd->w / texture->w : 1.f;
@@ -78,7 +80,7 @@ static void parts_render_texture(struct texture *texture, mat4 mw_transform, Rec
 		.shape = GFX_RECTANGLE,
 		.texture = hd ? hd->handle : texture->handle,
 		.world_transform = mw_transform[0],
-		.view_transform = wv_transform[0],
+		.view_transform = wv_transform,
 		.data = texture,
 	};
 

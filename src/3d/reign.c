@@ -801,9 +801,19 @@ bool RE_instance_find_path(struct RE_instance *inst, vec3 start, vec3 goal)
 {
 	if (!inst || !inst->model->collider)
 		return false;
-	mat4 vp_transform;
+	mat4 vp_transform, proj;
 	RE_calc_view_matrix(&inst->plugin->camera, NULL, vp_transform);
-	glm_mat4_mul(inst->plugin->proj_transform, vp_transform, vp_transform);
+	glm_mat4_copy(inst->plugin->proj_transform, proj);
+	// RQ MOD (2.87.0): in the wide frame the bands beside the view are seen too, so the path may
+	// go through them: the projection the frame is drawn with (renderer.c), in game pixels.
+	struct RE_plugin *plugin = inst->plugin;
+	int l, r, w = plugin->viewport_width;
+	if (w > 0 && gfx_wide_3d_plan(plugin->viewport_x, w, 1.f, &l, &r)) {
+		float t = (float)(w + l + r), k = w / t, c = (l - r) / t;
+		for (int j = 0; j < 4; j++)
+			proj[j][0] = k * proj[j][0] + c * proj[j][3];
+	}
+	glm_mat4_mul(proj, vp_transform, vp_transform);
 	return collider_find_path(inst->model->collider, start, goal, vp_transform);
 }
 

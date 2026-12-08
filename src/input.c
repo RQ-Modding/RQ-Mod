@@ -14,6 +14,7 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <math.h>
 #include <stdbool.h>
 #include <time.h>
 #include <SDL.h>
@@ -337,8 +338,8 @@ void mouse_get_pos_raw(int *x, int *y)
 	SDL_PumpEvents();
 	SDL_GetMouseState(&wx, &wy);
 	window_scale(&sx, &sy);
-	*x = (int)((wx * sx - sdl.viewport.x) * sdl.w / sdl.viewport.w);
-	*y = (int)((wy * sy - sdl.viewport.y) * sdl.h / sdl.viewport.h);
+	*x = (int)floor((wx * sx - sdl.viewport.x) * sdl.w / sdl.viewport.w);
+	*y = (int)floor((wy * sy - sdl.viewport.y) * sdl.h / sdl.viewport.h);
 }
 
 void mouse_set_pos(int x, int y)
@@ -374,18 +375,22 @@ void mouse_pad_get(int *x, int *y)
 	}
 	SDL_GetMouseState(&wx, &wy);
 	window_scale(&sx, &sy);
-	*x = (int)((wx * sx - sdl.viewport.x) * sdl.w / sdl.viewport.w);
-	*y = (int)((wy * sy - sdl.viewport.y) * sdl.h / sdl.viewport.h);
+	*x = (int)floor((wx * sx - sdl.viewport.x) * sdl.w / sdl.viewport.w);
+	*y = (int)floor((wy * sy - sdl.viewport.y) * sdl.h / sdl.viewport.h);
 }
 
 void mouse_pad_set(int *x, int *y)
 {
-	if (*x < 0)
-		*x = 0;
+	/* RQ MOD (2.87.0): kept on the frame shown, the wide frame's bands too. */
+	float band_l = 0.f, band_r = 0.f;
+	gfx_wide_shown(&band_l, &band_r);
+	int x0 = -(int)floorf(band_l), x1 = sdl.w + (int)floorf(band_r);
+	if (*x < x0)
+		*x = x0;
 	if (*y < 0)
 		*y = 0;
-	if (sdl.w > 0 && *x >= sdl.w)
-		*x = sdl.w - 1;
+	if (sdl.w > 0 && *x >= x1)
+		*x = x1 - 1;
 	if (sdl.h > 0 && *y >= sdl.h)
 		*y = sdl.h - 1;
 	if (forced_mouse) {

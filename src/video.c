@@ -224,7 +224,55 @@ static struct {
 	unsigned pic_live, pic_made, pic_full;
 	uint64_t pic_px;
 	uint64_t logged_sum, last_log;
+	// 2.87.0: the pass enlarges (its scale above 1): bicubic and the text at 2x; else bilinear.
+	bool up;
+	// The viewport the pass draws through now (gfx_reset_framebuffer puts it back).
+	int vp[4];
+	// The bands of the frame hd.target holds, in the drawable's pixels (0: not a wide frame).
+	int tgt_lpx, tgt_rpx;
 } hd = { .on = true, .force_sample = -1, .area_scale = 1.f };
+
+/*
+ * RQ MOD (2.87.0): the wide frame (rq.ui.set_wide; see gfx_wide_* in gfx.h). While a mod asks, HD
+ * mode is at Everything and the drawable is wider than the game's 4:3, the HD pass draws into a
+ * frame as wide as the drawable (up to max_aspect, centred), shown one pixel to one. The game's
+ * picture keeps its place and size in the middle, so the mouse needs nothing; the bands beside it,
+ * left and right game units wide, show what draws through the whole frame (wide_through): the 3D
+ * view drawn wider, RQ MOD's own sprites, the HUD, and the game's sprites a mod names (stretch)
+ * widened to the frame. Every other game sprite is drawn through the middle and cut at its edges,
+ * as before. The game's picture (main_surface) and the 1x frame are as before. When the bands stop
+ * (the mod lets go, a transition, a smaller window), the last wide frame's bands fade to black
+ * over fade ms.
+ */
+static struct {
+	// The mods' asks combined (gfx_wide_set), taken at the update's end (gfx_update_done).
+	bool asked, next_asked;
+	float max_aspect, next_max_aspect;
+	int fade_ms, next_fade_ms;
+	bool redraw;              // the asks changed: a frame is wanted
+	// The pass: its frame wide, its bands in the drawable's pixels and in game units, and whether
+	// it draws through the whole frame now (else through the middle).
+	bool pass, whole;
+	int lpx, rpx;
+	float left, right;
+	// The last swap: the wide frame shown, its bands; the drawable's columns it drew (the frame,
+	// the bands fading, or the view) for gfx_save_window; why it was not wide while asked.
+	bool shown;
+	int shown_lpx, shown_rpx;
+	int shot_x, shot_w;
+	const char *why;
+	// The fade: the last wide frame (hd.target's texture, moved here), its bands drawn dimming.
+	struct texture fade;
+	bool fading;
+	uint64_t fade_start;
+	int fade_for, fade_lpx, fade_rpx, fade_vx, fade_vw, fade_vh;
+	// Counts and the log.
+	unsigned frames, fallbacks, logged;
+	int logged_w, logged_h;
+	const char *logged_why;
+} wide = { .max_aspect = 2.4f, .next_max_aspect = 2.4f, .fade_ms = 150, .next_fade_ms = 150 };
+// 2.87.0: the screen's shake (VIEW_SetOffsetPos) in game pixels, for a frame wider than the view.
+static int view_off_x, view_off_y;
 
 static GLchar *read_shader_file(const char *path)
 {
@@ -733,6 +781,14 @@ void gfx_update_done(bool drawn)
 		}
 	}
 	idle_last_update = SDL_GetPerformanceCounter();
+
+	// RQ MOD (2.87.0): the mods' asks for the wide frame, taken for the next update, so the 3D
+	// (drawn first) and the HD pass of one update see the same frame.
+	if (wide.asked != wide.next_asked || wide.max_aspect != wide.next_max_aspect)
+		wide.redraw = true;
+	wide.asked = wide.next_asked;
+	wide.max_aspect = wide.next_max_aspect;
+	wide.fade_ms = wide.next_fade_ms;
 }
 
 void gfx_set_wait_vsync(bool wait)
@@ -755,6 +811,19 @@ void gfx_set_clear_color(int r, int g, int b, int a)
 
 void gfx_clear(void)
 {
+	// RQ MOD (2.87.0): in the wide frame's pass the bands black, the game's picture its colour.
+	if (hd.in_pass && wide.pass) {
+		GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+		glClearColor(0.f, 0.f, 0.f, 1.f);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(wide.lpx, 0, hd.target.w - wide.lpx - wide.rpx, hd.target.h);
+		glClearColor(clear_color.r / 255.f, clear_color.g / 255.f, clear_color.b / 255.f, clear_color.a / 255.f);
+		glClear(GL_COLOR_BUFFER_BIT);
+		if (!scissor)
+			glDisable(GL_SCISSOR_TEST);
+		return;
+	}
 	glClearColor(clear_color.r / 255.f, clear_color.g / 255.f, clear_color.b / 255.f, clear_color.a / 255.f);
 	glClear(GL_COLOR_BUFFER_BIT);
 }
@@ -770,6 +839,8 @@ static mat4 fbo_transform = MAT4(
 
 void gfx_set_view_offset(int x, int y)
 {
+	view_off_x = x;
+	view_off_y = y;
 	glm_mat4_identity(mw_transform);
 	if (!x && !y)
 		return;
@@ -1173,6 +1244,12 @@ static void attach_main_surface(void)
 	glViewport(0, 0, sdl.w, sdl.h);
 	sharp.in_pass = false;
 	hd.in_pass = false;
+	// 2.87.0: the game's transform again after the wide frame's.
+	if (wide.pass) {
+		world_view_transform[0][0] = 2.0f / sdl.w;
+		world_view_transform[3][0] = -1.0f;
+		wide.pass = wide.whole = false;
+	}
 }
 
 bool gfx_layer_pass(int pass)
@@ -1259,11 +1336,200 @@ void gfx_layer_finish(struct texture *x, Rectangle *rect)
 
 static void hd_comp_drop(GLuint handle, unsigned *why);
 
-// On a window larger than the game's picture: nothing to gain at its size or below.
+/* The wide frame (2.87.0); see `wide` at the top and gfx_wide_* in gfx.h. */
+
+// This update's wide frame: NULL and its bands in the drawable's pixels, or why there is none.
+static const char *wide_plan(int *lpx, int *rpx)
+{
+	*lpx = *rpx = 0;
+	if (!wide.asked)
+		return "not asked";
+	if (!sharp.on)
+		return "HD mode is off";
+	if (!hd.on)
+		return "3D Only";
+	if (sharp.broken || hd.broken)
+		return "HD mode failed";
+	if (view != &main_surface)
+		return "a transition";
+	int vx = sdl.viewport.x, vw = sdl.viewport.w, vh = sdl.viewport.h;
+	int room_l = vx, room_r = drawable_w - vx - vw;
+	if (sdl.w <= 0 || sdl.h <= 0 || vw <= 0 || vh <= 0 || sdl.viewport.y != 0 || room_l < 1 || room_r < 1)
+		return "the window is not wider than 4:3";
+	// At most max_aspect wide (and a picture the GPU can make), centred on the view.
+	int most = (int)floorf(wide.max_aspect * vh);
+	if (most > max_texture_size)
+		most = max_texture_size;
+	int extra = most - vw;
+	int l = room_l, r = room_r;
+	if (l + r > extra) {
+		l = min(room_l, extra / 2);
+		r = min(room_r, extra - l);
+		l = min(room_l, extra - r);
+	}
+	if (l < 1 || r < 1)
+		return "the window is not wider than 4:3";
+	*lpx = l;
+	*rpx = r;
+	return NULL;
+}
+
+// Drawable pixels into game units, at the view's scale across.
+static float wide_units(int px)
+{
+	return sdl.viewport.w > 0 ? (float)px * sdl.w / sdl.viewport.w : 0.f;
+}
+
+// In the pass: through the whole frame (the wide transform, x from -left to sdl.w + right on the
+// whole target) or through the middle (the game's transform on the view's columns, which cut what
+// passes their edges).
+static void wide_through(bool whole)
+{
+	wide.whole = whole;
+	if (whole) {
+		float W = sdl.w + wide.left + wide.right;
+		world_view_transform[0][0] = 2.0f / W;
+		world_view_transform[3][0] = 2.0f * wide.left / W - 1.0f;
+		hd.vp[0] = 0;
+		hd.vp[2] = hd.target.w;
+	} else {
+		world_view_transform[0][0] = 2.0f / sdl.w;
+		world_view_transform[3][0] = -1.0f;
+		hd.vp[0] = wide.lpx;
+		hd.vp[2] = hd.target.w - wide.lpx - wide.rpx;
+	}
+	glViewport(hd.vp[0], hd.vp[1], hd.vp[2], hd.vp[3]);
+}
+
+void gfx_wide_through(bool whole)
+{
+	if (hd.in_pass && wide.pass && wide.whole != whole)
+		wide_through(whole);
+}
+
+bool gfx_wide_pass(float *left, float *right)
+{
+	bool on = hd.in_pass && wide.pass;
+	if (left)
+		*left = on ? wide.left : 0.f;
+	if (right)
+		*right = on ? wide.right : 0.f;
+	return on;
+}
+
+void gfx_wide_set(bool asked, float max_aspect, int fade_ms)
+{
+	wide.next_asked = asked;
+	wide.next_max_aspect = max_aspect < 1.34f ? 1.34f : max_aspect > 3.f ? 3.f : max_aspect;
+	wide.next_fade_ms = fade_ms < 0 ? 0 : fade_ms > 2000 ? 2000 : fade_ms;
+}
+
+const char *gfx_wide_plan(float *left, float *right)
+{
+	int l, r;
+	const char *why = wide_plan(&l, &r);
+	if (left)
+		*left = wide_units(l);
+	if (right)
+		*right = wide_units(r);
+	return why;
+}
+
+bool gfx_wide_3d_plan(int x, int w, float scale, int *left_px, int *right_px)
+{
+	int l, r;
+	*left_px = *right_px = 0;
+	// A view across the game's whole width, its picture drawn at scale (1 at the game's size).
+	if (x != 0 || w != sdl.w || scale <= 0.f || wide_plan(&l, &r))
+		return false;
+	*left_px = (int)lroundf(wide_units(l) * scale);
+	*right_px = (int)lroundf(wide_units(r) * scale);
+	return *left_px > 0 || *right_px > 0;
+}
+
+bool gfx_wide_shown(float *left, float *right)
+{
+	if (left)
+		*left = wide.shown ? wide_units(wide.shown_lpx) : 0.f;
+	if (right)
+		*right = wide.shown ? wide_units(wide.shown_rpx) : 0.f;
+	return wide.shown;
+}
+
+void gfx_wide_stats(struct gfx_wide_stats *st)
+{
+	memset(st, 0, sizeof *st);
+	st->asked = wide.asked;
+	st->shown = wide.shown;
+	st->left = wide.shown ? wide_units(wide.shown_lpx) : 0.f;
+	st->right = wide.shown ? wide_units(wide.shown_rpx) : 0.f;
+	if (wide.shown) {
+		st->frame_w = sdl.viewport.w + wide.shown_lpx + wide.shown_rpx;
+		st->frame_h = sdl.viewport.h;
+	}
+	st->why = wide.shown ? NULL : wide.why ? wide.why : "not asked";
+	st->frames = wide.frames;
+	st->fallbacks = wide.fallbacks;
+}
+
+GLfloat *gfx_view_transform(void)
+{
+	return world_view_transform[0];
+}
+
+// The fade ends: its picture let go.
+static void wide_fade_stop(void)
+{
+	if (wide.fade.handle)
+		glDeleteTextures(1, &wide.fade.handle);
+	wide.fade.handle = 0;
+	wide.fading = false;
+}
+
+// The last swap showed a wide frame that hd.target still holds and the next does not: its
+// texture becomes the fade's (no copy), and the next pass makes a new one.
+static void wide_keep_bands(void)
+{
+	if (!wide.shown)
+		return;
+	wide.shown = false;
+	if (!hd.target.handle || (!hd.tgt_lpx && !hd.tgt_rpx) || wide.fade_ms <= 0)
+		return;
+	wide_fade_stop();
+	wide.fade = hd.target;
+	wide.fade_lpx = hd.tgt_lpx;
+	wide.fade_rpx = hd.tgt_rpx;
+	wide.fade_vx = sdl.viewport.x;
+	wide.fade_vw = sdl.viewport.w;
+	wide.fade_vh = sdl.viewport.h;
+	wide.fade_for = wide.fade_ms;
+	wide.fade_start = SDL_GetTicks64();
+	wide.fading = true;
+	memset(&hd.target, 0, sizeof hd.target);
+	hd.tgt_lpx = hd.tgt_rpx = 0;
+	hd.armed = false;
+}
+
+// On a window larger than the game's picture: nothing to gain at its size or below; at any size
+// while the wide frame is drawn (2.87.0).
 static bool hd_wanted(void)
 {
-	return hd.on && sharp.on && !hd.broken && !sharp.broken && sdl.w > 0 && sdl.h > 0
-		&& (sdl.viewport.w > sdl.w || sdl.viewport.h > sdl.h);
+	if (!hd.on || !sharp.on || hd.broken || sharp.broken || sdl.w <= 0 || sdl.h <= 0)
+		return false;
+	if (sdl.viewport.w > sdl.w || sdl.viewport.h > sdl.h)
+		return true;
+	int l, r;
+	return wide.asked && !wide_plan(&l, &r);
+}
+
+// The HD frame's size this update, and its bands (0 when it is not wide).
+static void hd_frame_size(int *w, int *h, int *lpx, int *rpx)
+{
+	*lpx = *rpx = 0;
+	if (wide.asked)
+		wide_plan(lpx, rpx);
+	*w = sdl.viewport.w + *lpx + *rpx;
+	*h = sdl.viewport.h;
 }
 
 bool gfx_hd_active(void)
@@ -1475,7 +1741,9 @@ void gfx_hd_mirror_end(bool mirrored)
 
 struct texture *gfx_hd_companion(struct texture *t)
 {
-	return hd.in_pass && t ? hd_comp_get(t->handle) : NULL;
+	// 2.87.0: a pass that does not enlarge (the wide frame at the game's size or below) samples the
+	// picture itself.
+	return hd.in_pass && hd.up && t ? hd_comp_get(t->handle) : NULL;
 }
 
 float gfx_hd_area_scale(void)
@@ -1549,9 +1817,16 @@ bool gfx_hd_begin(void *key)
 {
 	if (!hd_wanted())
 		return false;
-	int w = sdl.viewport.w, h = sdl.viewport.h;
+	int w, h, lpx, rpx;
+	hd_frame_size(&w, &h, &lpx, &rpx);
 	if (w <= 0 || h <= 0 || w > max_texture_size || h > max_texture_size)
 		return false;
+	// 2.87.0: the last wide frame's bands kept for their fade before hd.target is drawn otherwise;
+	// a wide frame again ends the fade.
+	if (!lpx && !rpx)
+		wide_keep_bands();
+	else
+		wide_fade_stop();
 	if (!hd.target.handle || hd.target.w != w || hd.target.h != h) {
 		if (!make_texture(&hd.target, w, h, GL_RGB8, GL_UNSIGNED_BYTE)) {
 			hd_fail("no picture at the window's size");
@@ -1565,20 +1840,41 @@ bool gfx_hd_begin(void *key)
 			hd_fail("its picture cannot be drawn into");
 			return false;
 		}
-		rq_log("HD mode: the frame at %dx%d (scale %.3f)", w, h, (float)w / sdl.w);
+		if (lpx || rpx)
+			rq_log("HD mode: the wide frame at %dx%d (scale %.3f), the game's picture at %d to %d",
+				w, h, (float)h / sdl.h, lpx, lpx + sdl.viewport.w);
+		else
+			rq_log("HD mode: the frame at %dx%d (scale %.3f)", w, h, (float)w / sdl.w);
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, main_surface_fb);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hd.target.handle, 0);
+	hd.vp[0] = hd.vp[1] = 0;
+	hd.vp[2] = w;
+	hd.vp[3] = h;
 	glViewport(0, 0, w, h);
 	hd.in_pass = true;
 	hd.key = key;
 	hd.drew_3d = false;
+	// Text at 2x and bicubic only where the pass enlarges (the wide frame draws at any scale).
+	hd.up = sdl.viewport.w > sdl.w || sdl.viewport.h > sdl.h;
+	hd.tgt_lpx = lpx;
+	hd.tgt_rpx = rpx;
+	wide.pass = lpx || rpx;
+	if (wide.pass) {
+		wide.lpx = lpx;
+		wide.rpx = rpx;
+		wide.left = wide_units(lpx);
+		wide.right = wide_units(rpx);
+		// Drawn through the whole frame until the scene draws its sprites through the middle.
+		wide_through(true);
+	}
 	hd.pass_start = SDL_GetPerformanceCounter();
 	return true;
 }
 
 void gfx_hd_end(bool ok)
 {
+	bool was_wide = wide.pass;
 	attach_main_surface();
 	hd.armed = ok;
 	if (ok) {
@@ -1586,34 +1882,71 @@ void gfx_hd_end(bool ok)
 			/ (double)SDL_GetPerformanceFrequency();
 		hd.pass_ms = hd.frames ? hd.pass_ms * 0.9 + ms * 0.1 : ms;
 		hd.frames++;
+		if (was_wide)
+			wide.frames++;
 	}
 }
 
-struct texture *gfx_hd_3d_texture(void *key)
+struct texture *gfx_hd_3d_picture(void *key, int x, int w, int h, int *left_px, int *right_px)
 {
-	if (!hd.in_pass || !key || key != hd.key || !sharp.on || sharp.broken || !sharp.target.handle)
+	*left_px = *right_px = 0;
+	if (!hd.in_pass || !key || key != hd.key || !sharp.on || sharp.broken || !sharp.target.handle
+			|| w <= 0 || h <= 0)
+		return NULL;
+	// The picture RE_render drew this update: at the 3D's scale as before, or the wide frame's with
+	// its bands (gfx_wide_3d_plan); one that does not fit this pass is not drawn at the window's
+	// size (the sprite's own picture is).
+	float s = gfx_sharp_3d_scale();
+	int l = 0, r = 0;
+	if (wide.pass)
+		gfx_wide_3d_plan(x, w, s, &l, &r);
+	if (sharp.target.w != (int)lroundf(w * s) + l + r || sharp.target.h != (int)lroundf(h * s))
 		return NULL;
 	hd.drew_3d = true;
+	*left_px = l;
+	*right_px = r;
 	return &sharp.target;
 }
 
-// HD mode wants the scene drawn again: its frame is not the scene last drawn at the window's size.
+// HD mode wants the scene drawn again: its frame is not the scene last drawn at the window's size;
+// 2.87.0: or the wide frame's asks changed, or its bands are fading.
 bool gfx_hd_wants_frame(void)
 {
-	return hd_wanted() && (!hd.armed || hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h);
+	if (wide.fading || wide.redraw)
+		return true;
+	if (!hd_wanted())
+		return false;
+	int w, h, l, r;
+	hd_frame_size(&w, &h, &l, &r);
+	return !hd.armed || hd.target.w != w || hd.target.h != h || hd.tgt_lpx != l;
 }
 
-// The HD frame when it holds the scene last drawn, at the window's view size; else NULL.
+// The HD frame when it holds the scene last drawn, at this update's frame size; else NULL.
 struct texture *gfx_hd_frame(void)
 {
-	if (!hd_wanted() || !hd.armed || hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h)
+	if (!hd_wanted() || !hd.armed)
+		return NULL;
+	int w, h, l, r;
+	hd_frame_size(&w, &h, &l, &r);
+	if (hd.target.w != w || hd.target.h != h || hd.tgt_lpx != l)
 		return NULL;
 	return &hd.target;
 }
 
 bool gfx_hd_copy_frame(struct texture *dst)
 {
-	struct texture *f = gfx_hd_frame();
+	// 2.87.0: a transition from the wide frame starts from its middle, the view's size: the
+	// transition is drawn there, and the bands fade (wide_keep_bands).
+	struct texture *f = &hd.target;
+	int vw = sdl.viewport.w, vh = sdl.viewport.h;
+	bool wide_mid = hd_wanted() && hd.armed && (hd.tgt_lpx || hd.tgt_rpx) && f->h == vh
+		&& f->w == vw + hd.tgt_lpx + hd.tgt_rpx;
+	if (wide_mid) {
+		gfx_init_texture_blank(dst, vw, vh);
+		gfx_copy(dst, 0, 0, f, hd.tgt_lpx, 0, vw, vh);
+		return true;
+	}
+	f = gfx_hd_frame();
 	if (!f)
 		return false;
 	gfx_init_texture_blank(dst, f->w, f->h);
@@ -1630,9 +1963,11 @@ void gfx_hd_rect(int *x, int *y, int *w, int *h)
 {
 	if (!hd.in_pass || sdl.w <= 0 || sdl.h <= 0)
 		return;
-	float sx = (float)hd.target.w / sdl.w, sy = (float)hd.target.h / sdl.h;
-	int x0 = (int)floorf(*x * sx), y0 = (int)floorf(*y * sy);
-	int x1 = (int)ceilf((*x + *w) * sx), y1 = (int)ceilf((*y + *h) * sy);
+	// 2.87.0: in the wide frame the game's x 0 is at the left band's width.
+	int lpx = hd.tgt_lpx;
+	float sx = (float)(hd.target.w - hd.tgt_lpx - hd.tgt_rpx) / sdl.w, sy = (float)hd.target.h / sdl.h;
+	int x0 = lpx + (int)floorf(*x * sx), y0 = (int)floorf(*y * sy);
+	int x1 = lpx + (int)ceilf((*x + *w) * sx), y1 = (int)ceilf((*y + *h) * sy);
 	*x = x0;
 	*y = y0;
 	*w = x1 - x0;
@@ -1664,6 +1999,12 @@ void gfx_window_info(struct gfx_window_info *info)
 		info->hd_w = hd.target.w;
 		info->hd_h = hd.target.h;
 	}
+	// 2.87.0: the wide frame.
+	info->wide = wide.shown;
+	info->wide_asked = wide.asked;
+	info->wide_why = wide.shown ? NULL : wide.why ? wide.why : "not asked";
+	info->wide_left = wide.shown ? wide_units(wide.shown_lpx) : 0.f;
+	info->wide_right = wide.shown ? wide_units(wide.shown_rpx) : 0.f;
 }
 
 // The window's size in points, out of full screen; the view is fitted again at the size event.
@@ -1701,16 +2042,21 @@ void gfx_window_name(char *buf, size_t n)
 	}
 }
 
-// The viewport of the window's back buffer, as drawn, saved as a PNG (rows top first).
+// The viewport of the window's back buffer, as drawn, saved as a PNG (rows top first); 2.87.0: the
+// whole frame while the wide frame shows or its bands fade.
 int gfx_save_window(const char *path)
 {
-	int w = sdl.viewport.w, h = sdl.viewport.h;
+	int x = sdl.viewport.x, w = sdl.viewport.w, h = sdl.viewport.h;
+	if (wide.shot_w > 0 && wide.shot_x >= 0 && wide.shot_x + wide.shot_w <= drawable_w) {
+		x = wide.shot_x;
+		w = wide.shot_w;
+	}
 	if (w <= 0 || h <= 0)
 		return 0;
 	uint8_t *pixels = xmalloc((size_t)w * h * 4);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-	glReadPixels(sdl.viewport.x, sdl.viewport.y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	glReadPixels(x, sdl.viewport.y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, main_surface_fb);
 	// The window's alpha is not the picture's: opaque, as shown (the writer writes RGBA).
 	for (size_t i = 3; i < (size_t)w * h * 4; i += 4)
@@ -1844,33 +2190,121 @@ static const char *hd_not_shown_reason(void)
 	}
 	if (!hd.armed)
 		return hd.frames ? "the scene drawn outside the frame" : "no HD frame yet";
-	if (hd.target.w != sdl.viewport.w || hd.target.h != sdl.viewport.h)
+	int w, h, l, r;
+	hd_frame_size(&w, &h, &l, &r);
+	if (hd.target.w != w || hd.target.h != h || hd.tgt_lpx != l)
 		return "the window's size changed";
 	return NULL;
 }
 
 // HD mode: the HD frame (or a transition drawn at the window's size) one pixel to one in the
-// window's view.
+// window's view; 2.87.0: the wide frame over the view and its bands.
 static void present_hd(void)
 {
 	struct texture *t = view != &main_surface ? hd.view : &hd.target;
+	int lpx = t == &hd.target ? hd.tgt_lpx : 0;
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(sdl.viewport.x, sdl.viewport.y, sdl.viewport.w, sdl.viewport.h);
+	glViewport(sdl.viewport.x - lpx, sdl.viewport.y, lpx ? t->w : sdl.viewport.w, sdl.viewport.h);
 	gfx_clear();
 	glBindTexture(GL_TEXTURE_2D, t->handle);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	// The screen's shake moves the frame by its game pixels: over a wide frame, a smaller part of it.
+	mat4 shake = GLM_MAT4_IDENTITY_INIT;
+	if (lpx && (view_off_x || view_off_y)) {
+		float units = sdl.w + wide_units(hd.tgt_lpx) + wide_units(hd.tgt_rpx);
+		glm_translate(shake, (vec3){ view_off_x / units, (float)view_off_y / config.view_height, 0 });
+	}
 	struct gfx_render_job job = {
 		.shader = &default_shader,
 		.shape = GFX_RECTANGLE,
 		.texture = t->handle,
-		.world_transform = mw_transform[0],
+		.world_transform = lpx ? shake[0] : mw_transform[0],
 		.view_transform = present_wv[0],
 		.data = t
 	};
 	glDisable(GL_BLEND);
 	gfx_render(&job);
 	glEnable(GL_BLEND);
+}
+
+// 2.87.0: the last wide frame's bands, dimming to black over the fade, beside what the swap shows
+// (see `wide`). A window of another size since ends the fade.
+static void wide_draw_fade(void)
+{
+	if (!wide.fading)
+		return;
+	uint64_t since = SDL_GetTicks64() - wide.fade_start;
+	float a = wide.fade_for > 0 ? 1.f - (float)since / wide.fade_for : 0.f;
+	if (a <= 0.f || !wide.fade.handle || wide.fade_vx != sdl.viewport.x || wide.fade_vw != sdl.viewport.w
+			|| wide.fade_vh != sdl.viewport.h || wide.fade.h != sdl.viewport.h) {
+		wide_fade_stop();
+		return;
+	}
+	int x0 = sdl.viewport.x - wide.fade_lpx, y = sdl.viewport.y, h = sdl.viewport.h;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(x0, y, wide.fade.w, h);
+	glBindTexture(GL_TEXTURE_2D, wide.fade.handle);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	struct gfx_render_job job = {
+		.shader = &default_shader,
+		.shape = GFX_RECTANGLE,
+		.texture = wide.fade.handle,
+		.world_transform = identity_transform[0],
+		.view_transform = present_wv[0],
+		.data = &wide.fade
+	};
+	// Its colour times a, over nothing: the bands go to black.
+	GLint src_rgb, dst_rgb, src_a, dst_a;
+	glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+	glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+	glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a);
+	glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a);
+	glEnable(GL_BLEND);
+	glBlendColor(0.f, 0.f, 0.f, a);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ZERO);
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(x0, y, wide.fade_lpx, h);
+	gfx_render(&job);
+	glScissor(sdl.viewport.x + sdl.viewport.w, y, wide.fade_rpx, h);
+	gfx_render(&job);
+	glDisable(GL_SCISSOR_TEST);
+	glBlendFuncSeparate(src_rgb, dst_rgb, src_a, dst_a);
+}
+
+// 2.87.0: what the swap showed of the wide frame: the counts, why not while asked, the log on a
+// change (the first 200).
+static void wide_note_swap(bool shown)
+{
+	const char *why = NULL;
+	if (shown) {
+		wide.shown_lpx = hd.tgt_lpx;
+		wide.shown_rpx = hd.tgt_rpx;
+	} else if (wide.asked) {
+		int l, r;
+		why = wide_plan(&l, &r);
+		if (!why)
+			why = hd_not_shown_reason();
+		if (!why)
+			why = "the frame was not drawn";
+		wide.fallbacks++;
+	}
+	wide.shown = shown;
+	wide.why = why;
+	int w = shown ? hd.target.w : 0, h = shown ? hd.target.h : 0;
+	if ((shown || wide.asked || wide.logged_w) && (w != wide.logged_w || h != wide.logged_h
+			|| why != wide.logged_why) && wide.logged < 200) {
+		wide.logged++;
+		if (shown)
+			rq_log("Wide frame: %dx%d, bands of %.2f and %.2f game units", w, h,
+				wide_units(hd.tgt_lpx), wide_units(hd.tgt_rpx));
+		else
+			rq_log("Wide frame: not shown (%s)", why ? why : "not asked");
+	}
+	wide.logged_w = w;
+	wide.logged_h = h;
+	wide.logged_why = why;
 }
 
 // HD mode: a stretch of the 1x frame is logged when it ends, with its reason, swaps and length (the
@@ -1917,8 +2351,13 @@ void gfx_swap(void)
 		gfx_update_screen_scale();
 
 	// HD mode: its frame when it holds this update's scene, else the 1x frame (one test when off).
+	bool wide_now = false;
 	if (hd_wanted()) {
 		const char *not_hd = hd_not_shown_reason();
+		wide_now = !not_hd && view == &main_surface && (hd.tgt_lpx || hd.tgt_rpx);
+		// 2.87.0: the last wide frame's bands kept for their fade when this swap shows none.
+		if (!wide_now)
+			wide_keep_bands();
 		if (!not_hd)
 			present_hd();
 		else
@@ -1926,9 +2365,26 @@ void gfx_swap(void)
 		hd_note_swap(!not_hd, not_hd);
 		hd_comp_log();
 	} else {
+		wide_keep_bands();
 		present_1x();
 		hd.shown = hd.shown_3d = false;
 	}
+	// 2.87.0: the wide frame's fading bands; what the swap drew, for a shot of the window.
+	if (wide_now)
+		wide_fade_stop();
+	wide_draw_fade();
+	if (wide_now) {
+		wide.shot_x = sdl.viewport.x - hd.tgt_lpx;
+		wide.shot_w = hd.target.w;
+	} else if (wide.fading) {
+		wide.shot_x = sdl.viewport.x - wide.fade_lpx;
+		wide.shot_w = wide.fade.w;
+	} else {
+		wide.shot_x = sdl.viewport.x;
+		wide.shot_w = sdl.viewport.w;
+	}
+	wide_note_swap(wide_now);
+	wide.redraw = false;
 #ifdef RQ_MODLOADER
 	rq_ui_before_swap();
 #endif
@@ -1974,10 +2430,10 @@ void gfx_prepare_job(struct gfx_render_job *job)
 	glBindTexture(GL_TEXTURE_2D, job->texture);
 	glUniform1i(job->shader->texture, 0);
 	// HD mode: the pictures enlarged with bicubic in the HD pass only; everything else samples as
-	// before.
+	// before. 2.87.0: a wide frame at the game's size or below samples them bilinear by alpha.
 	if (job->shader->hd_sample1)
 		glUniform1i(job->shader->hd_sample1 - 1, hd.force_sample >= 0 ? hd.force_sample
-			: hd.in_pass ? 2 : 0);
+			: hd.in_pass ? (hd.up ? 2 : 1) : 0);
 
 	if (job->shader->prepare)
 		job->shader->prepare(job, job->data);
@@ -2367,9 +2823,10 @@ GLuint gfx_set_framebuffer(GLenum target, Texture *t, int x, int y, int w, int h
 void gfx_reset_framebuffer(GLenum target, possibly_unused GLuint fbo)
 {
 	glBindFramebuffer(target, main_surface_fb);
-	// HD mode: back to the HD frame at its size, in the middle of its pass.
+	// HD mode: back to the HD frame at its size, in the middle of its pass (2.87.0: through the
+	// part of the wide frame it draws through now).
 	if (hd.in_pass)
-		glViewport(0, 0, hd.target.w, hd.target.h);
+		glViewport(hd.vp[0], hd.vp[1], hd.vp[2], hd.vp[3]);
 	else
 		glViewport(0, 0, sdl.w, sdl.h);
 }

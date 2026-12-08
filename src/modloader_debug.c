@@ -476,6 +476,21 @@ int rq_lua_debug_stats(lua_State *L)
 		lua_pushnumber(L, hs.picture_mb);
 		lua_setfield(L, -2, "hd_picture_mb");
 	}
+	{
+		/* 2.87.0: the wide frame. */
+		struct gfx_wide_stats ws;
+		gfx_wide_stats(&ws);
+		lua_pushboolean(L, ws.shown);
+		lua_setfield(L, -2, "wide");
+		lua_pushinteger(L, (lua_Integer)ws.frames);
+		lua_setfield(L, -2, "wide_frames");
+		lua_pushinteger(L, (lua_Integer)ws.fallbacks);
+		lua_setfield(L, -2, "wide_fallbacks");
+		if (ws.why) {
+			lua_pushstring(L, ws.why);
+			lua_setfield(L, -2, "wide_why");
+		}
+	}
 	return 1;
 }
 
@@ -626,6 +641,17 @@ int rq_debug_snapshot(struct rq_debug_view *out)
 		out->hd_texts = (int)hs.companions;
 		out->hd_text_mb = hs.companion_mb;
 	}
+	{
+		struct gfx_wide_stats ws;
+		gfx_wide_stats(&ws);
+		out->wide = ws.shown;
+		out->wide_asked = ws.asked;
+		out->wide_w = ws.frame_w;
+		out->wide_h = ws.frame_h;
+		out->wide_left = ws.left;
+		out->wide_right = ws.right;
+		cut_copy(out->wide_why, sizeof out->wide_why, ws.why ? ws.why : "");
+	}
 	rq_ui_layers(out->screen, (int)sizeof out->screen, out->overlays,
 		RQ_DEBUG_OV, &out->nov);
 	if (menu && out->nov < RQ_DEBUG_OV) {
@@ -771,7 +797,7 @@ void rq_debug_draw(void)
 	if (!v.stats)
 		return;
 	{
-		char lines[14][128];
+		char lines[15][128];
 		int nl = 0;
 		int x = sw - 372;
 		int yy = 8;
@@ -794,6 +820,12 @@ void rq_debug_draw(void)
 		if (v.hd)
 			snprintf(lines[nl++], sizeof lines[0], "HD %.2f ms, text %d (%.1f MB)", v.hd_ms,
 				 v.hd_texts, v.hd_text_mb);
+		/* 2.87.0: the wide frame, when a mod asks for it. */
+		if (v.wide)
+			snprintf(lines[nl++], sizeof lines[0], "Wide %dx%d, bands %.1f and %.1f", v.wide_w,
+				 v.wide_h, v.wide_left, v.wide_right);
+		else if (v.wide_asked)
+			snprintf(lines[nl++], sizeof lines[0], "Wide off: %s", v.wide_why);
 		snprintf(lines[nl++], sizeof lines[0], "%s", v.screen[0] ? v.screen : "other");
 		if (x < 8)
 			x = 8;
