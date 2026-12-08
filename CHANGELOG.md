@@ -3,6 +3,13 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.86.1
+
+A change of ranks no longer heals the party.
+- **`rq.party.set` keeps the status and HP of each character that stays in the party**, whatever rank it moves to: a poisoned member stays poisoned and a downed one stays down with 0 HP. Before, every member left the party through the game's own removal, which cures a character it takes out and raises one at 0 HP to 1, and the listed characters came back in; so swapping two ranks on a quest's map cured the whole party and stood the downed back up. A character the list takes out of the party still leaves it by that removal, as the game takes one out.
+- Costs: none; at most five calls of the game's own fewer or the same per call.
+- Tested by the Test Lab's `modern-ui-drag` (on a quest's map, a poisoned member and a downed one at 0 HP swapped by `rq.party.set`: each status, HP and place as before; with 2.86.0 the first was cured and the second up at 1 HP), with `smoke` and the scenarios that set the party.
+
 ## 2.86.0
 
 A HUD of a mod's own can step aside under another mod's page.

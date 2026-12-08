@@ -100,6 +100,7 @@ int rq_lua_party_get(lua_State *L)
 
 int rq_lua_party_set(lua_State *L)
 {
+	struct page *pta;
 	int ranks[RANKS];
 	int i, k;
 
@@ -117,7 +118,29 @@ int rq_lua_party_set(lua_State *L)
 				return luaL_error(L, "rq.party.set: character %d is listed twice", ranks[i]);
 		}
 	}
-	call_ints("ＰＴＡ全解除", NULL, 0);
+	/* A character taken out of the party leaves it by the game's own removal (ＰＴＡ解除: place 3,
+	 * its status cured, 0 HP raised to 1); one that stays only leaves its rank, keeping its status
+	 * and HP, before the game's ＰＴＡ登録 gives every listed character its rank. Before 2.86.1
+	 * every member went through the removal (ＰＴＡ全解除), so changing ranks cured the party and
+	 * raised the downed. */
+	pta = party_array();
+	if (!pta) {
+		call_ints("ＰＴＡ全解除", NULL, 0);
+	} else {
+		for (i = 1; i <= RANKS && i < pta->nr_vars; i++) {
+			int iic = pta->values[i].i, stays = 0;
+			if (iic <= 0)
+				continue;
+			for (k = 0; k < RANKS; k++)
+				stays |= ranks[k] == iic;
+			if (stays) {
+				int args[2] = { i, 0 };
+				call_ints("味方パーティ_登録", args, 2);
+			} else {
+				call_ints("ＰＴＡ解除", &iic, 1);
+			}
+		}
+	}
 	for (i = 0; i < RANKS; i++) {
 		int args[2] = { ranks[i], i + 1 };
 		if (ranks[i] && call_ints("ＰＴＡ登録", args, 2) < 0)

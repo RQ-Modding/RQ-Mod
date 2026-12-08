@@ -13210,7 +13210,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.86.0"
+rq.version = "2.86.1"
 
 rq.units = units
 rq.items = items
@@ -13442,11 +13442,16 @@ function party.get() end
 
 ---Replaces the whole party.
 ---
+---A character that stays in the party keeps its status and HP, a downed one too, whatever rank it
+---moves to; a character the list takes out leaves the party as the game's own removal takes it
+---out: in place 3 (`rq.ids.party_state`), its status cured and an HP of 0 raised to 1.
+---
 ---Raises an error, and changes nothing, during a battle, for a character that is not recruited,
 ---for a character listed twice, or for more than five ranks. A screen that is already open, such
 ---as the Party tab, does not redraw until it is opened again.
 ---
 ---Since: 0.22.0
+---Changed: 2.86.1 A character that stays in the party keeps its status and HP (before, every member left and came back through the game's removal, so a change of ranks cured the party and raised the downed).
 ---
 ---```lua
 ---local ranks = rq.party.get()
