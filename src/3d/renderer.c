@@ -206,6 +206,11 @@ static void init_outline_renderer(struct outline_renderer *or)
 	glUniformBlockBinding(or->program, bone_transforms, BONE_TRANSFORMS_BINDING);
 	or->outline_color = glGetUniformLocation(or->program, "outline_color");
 	or->outline_thickness = glGetUniformLocation(or->program, "outline_thickness");
+	or->alpha_cut = glGetUniformLocation(or->program, "alpha_cut");
+	or->color_texture = glGetUniformLocation(or->program, "color_texture");
+	or->alpha_texture = glGetUniformLocation(or->program, "alpha_texture");
+	or->uv_scroll = glGetUniformLocation(or->program, "uv_scroll");
+	or->uv_tiling = glGetUniformLocation(or->program, "uv_tiling");
 }
 
 static void destroy_outline_renderer(struct outline_renderer *or)
@@ -1332,6 +1337,8 @@ static void render_outlines(struct RE_plugin *plugin, mat4 view_transform)
 		glUniform1f(or->outline_thickness, thickness);
 	}
 
+	glUniform1i(or->color_texture, COLOR_TEXTURE_UNIT);
+	glUniform1i(or->alpha_texture, ALPHA_TEXTURE_UNIT);
 	glCullFace(GL_FRONT);
 	for (int i = 0; i < plugin->nr_instances; i++) {
 		struct RE_instance *inst = plugin->instances[i];
@@ -1355,6 +1362,28 @@ static void render_outlines(struct RE_plugin *plugin, mat4 view_transform)
 			if (!seal_edge) {
 				glUniform3fv(or->outline_color, 1, mesh->outline_color);
 				glUniform1f(or->outline_thickness, mesh->outline_thickness);
+			}
+			// A mesh the colour pass cuts by alpha (hair cards, leaves) has its outline cut the
+			// same way: drawn whole, its back faces' black showed through the holes the alpha
+			// cuts, seen from behind. A blended mesh's outline stays whole, as before. The
+			// colour's alpha is read from its first picture (RQ MOD 2.89.1).
+			struct material *material = &model->materials[mesh->material];
+			int cut = 0;
+			if (!mesh->is_transparent && material->alpha_map) {
+				cut = 2;
+				glActiveTexture(GL_TEXTURE0 + ALPHA_TEXTURE_UNIT);
+				glBindTexture(GL_TEXTURE_2D, material->alpha_map);
+			} else if (!mesh->is_transparent && material->has_alpha && material->nr_color_maps > 0) {
+				cut = 1;
+				glActiveTexture(GL_TEXTURE0 + COLOR_TEXTURE_UNIT);
+				glBindTexture(GL_TEXTURE_2D, material->color_maps[0]);
+			}
+			glUniform1i(or->alpha_cut, cut);
+			if (cut) {
+				vec2 uv_scroll;
+				glm_vec2_scale(mesh->uv_scroll, plugin->renderer->last_frame_timestamp / 1000.f, uv_scroll);
+				glUniform2fv(or->uv_scroll, 1, uv_scroll);
+				glUniform2f(or->uv_tiling, material->uv_tiling[0], material->uv_tiling[1]);
 			}
 			glBindVertexArray(mesh->vao);
 			glDrawArrays(GL_TRIANGLES, 0, mesh->nr_vertices);

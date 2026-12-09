@@ -3,6 +3,14 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.89.1
+
+A 3D model's outline no longer shows black through the holes its pictures cut.
+- **The outline of a mesh cut by alpha is cut the same way.** Hair, a skirt's slit or leaves are often flat cards whose picture's alpha cuts them into strands; the colour is drawn only where the alpha keeps it, but the game's black outline was drawn over the whole card. Where a card's back faces the camera, its outline stands behind it and showed through the holes: a figure seen from behind had black between the strands of its hair (Alkanese's long hair as the party's figure), and Alkanese's own model in a fight had a black slab beside her skirt, over the leg its slit shows, and black corners at its hem. Now the outline is cut where the colour is (an alpha map's red under 0.1, or the colour's alpha under 0.75 for a picture with no alpha map). A blended, see-through mesh's outline is drawn whole, as before.
+- 47 of the game's 307 character and monster models have such a mesh. Seen from the front, as a fight shows them, only Alkanese's changes beyond a few pixels; from behind and from above, as a quest's map shows the party's figure, every one of them loses the black in its holes. No mod's call changes.
+- Costs: for a cut mesh, one picture read per pixel of its outline, which is drawn only at the model's edges; nothing for the others.
+- Tested by the Test Lab: Alkanese's figure from behind and from above on a quest's map, the black between her hair's strands gone, from the front the same but for the skirt's slit; and by drawing 15 of the game's models with cut meshes before and after in the browser's 3D view.
+
 ## 2.89.0
 
 A game model can walk on a quest's map as the party's figure, with a walk of the mod's own, and a mod's animations can grow or shrink a bone.

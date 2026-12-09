@@ -145,6 +145,12 @@ struct outline_renderer {
 	GLint has_bones;
 	GLint outline_color;
 	GLint outline_thickness;
+	// A mesh cut by alpha cuts its outline the same way (RQ MOD 2.89.1).
+	GLint alpha_cut;
+	GLint color_texture;
+	GLint alpha_texture;
+	GLint uv_scroll;
+	GLint uv_tiling;
 };
 
 struct RE_renderer {

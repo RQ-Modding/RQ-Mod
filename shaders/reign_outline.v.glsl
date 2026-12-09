@@ -26,11 +26,16 @@ layout(std140) uniform BoneTransforms {
 	mat3x4 bone_matrices[MAX_BONES];  // transposed
 };
 uniform float outline_thickness;
+uniform vec2 uv_scroll;
+uniform vec2 uv_tiling;
 
 in vec3 vertex_pos;
 in vec3 vertex_normal;
+in vec2 vertex_uv;
 in ivec4 vertex_bone_index;
 in vec4 vertex_bone_weight;
+
+out vec2 tex_coord;
 
 void main() {
 	mat4 local_bone_transform = local_transform;
@@ -54,4 +59,5 @@ void main() {
 	vec3 normal = normalize(normal_bone_transform * vertex_normal);
 
 	gl_Position = proj_transform * view_transform * (pos + vec4(normal, 0.0) * outline_thickness);
+	tex_coord = (vertex_uv + uv_scroll) * uv_tiling;
 }
