@@ -3,6 +3,10 @@
 
 #include <stdio.h>
 
+/* Text between Lua and the game goes through rq_utf2sjis and rq_sjis2utf (2.90.0), which hold the
+ * letters Shift JIS lacks (rq_letters.h). */
+#include "rq_letters.h"
+
 #define RQ_PATH_MAX 1024
 
 /* The loader's paths are UTF-8, as libsys4's and Lua's are (2.64.0: they were in the system's

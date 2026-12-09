@@ -195,7 +195,7 @@ static void emit1(struct buffer *out, enum opcode op, int32_t arg)
 
 static int find_fn(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -433,7 +433,7 @@ int rq_hud_text_texture(Texture *t, const char *utf8, float size, int r, int g, 
 	GLboolean scissor;
 	int w, h;
 
-	sjis = utf2sjis(utf8 ? utf8 : "", 0);
+	sjis = rq_utf2sjis(utf8 ? utf8 : "", 0);
 	if (!sjis)
 		return 0;
 	hud_make_ts(&ts, size, r, g, b);
@@ -741,11 +741,11 @@ static size_t u8_len(const char *s)
 /* Whether the game's font draws this one character: it comes back the same through Shift JIS. */
 static int text_drawable(const char *ch)
 {
-	char *sj = utf2sjis(ch, 0), *back;
+	char *sj = rq_utf2sjis(ch, 0), *back;
 	int ok;
 	if (!sj)
 		return 0;
-	back = sjis2utf(sj, 0);
+	back = rq_sjis2utf(sj, 0);
 	ok = back && !strcmp(back, ch);
 	free(back);
 	free(sj);
@@ -1379,7 +1379,7 @@ int rq_lua_hud_text_width(lua_State *L)
 	} else if (lua_isnumber(L, 2)) {
 		size = (float)lua_tonumber(L, 2);
 	}
-	sjis = utf2sjis(utf ? utf : "", 0);
+	sjis = rq_utf2sjis(utf ? utf : "", 0);
 	if (!sjis || !*sjis) {
 		free(sjis);
 		lua_pushinteger(L, 0);
@@ -1395,7 +1395,7 @@ int rq_lua_hud_text_width(lua_State *L)
 
 static void hud_push_utf_line(lua_State *L, int n, const char *sjis)
 {
-	char *utf = sjis2utf(sjis ? sjis : "", 0);
+	char *utf = rq_sjis2utf(sjis ? sjis : "", 0);
 	lua_pushinteger(L, n);
 	lua_pushstring(L, utf ? utf : "");
 	lua_settable(L, -3);
@@ -1415,7 +1415,7 @@ int rq_lua_hud_wrap(lua_State *L)
 	if (max_w < 8)
 		max_w = 8;
 	hud_make_ts(&ts, size, 255, 255, 255);
-	sjis = utf2sjis(utf ? utf : "", 0);
+	sjis = rq_utf2sjis(utf ? utf : "", 0);
 	if (!sjis || !*sjis) {
 		free(sjis);
 		return 1;
@@ -2276,7 +2276,7 @@ void rq_hud_draw(void)
 				hud_no_edge(&ts);
 			if (c->bold)
 				hud_bold(&ts);
-			sjis = utf2sjis(c->text, 0);
+			sjis = rq_utf2sjis(c->text, 0);
 			if (!sjis)
 				continue;
 			int x = c->x, y = c->y;

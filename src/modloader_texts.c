@@ -1307,7 +1307,7 @@ static struct string *replaced(const struct string *s, const char *from, int fle
 	return r;
 }
 
-#define CANNOT "holds a character the game's text cannot (Shift JIS)"
+#define CANNOT "holds a character the game's text cannot (Shift JIS and RQ MOD's added letters)"
 
 /* A text from Lua (checked a string by the caller) in the game's characters, or NULL when it
  * holds one they cannot. */
@@ -1315,8 +1315,8 @@ static char *to_sjis(lua_State *L, int idx, int *len)
 {
 	size_t n;
 	const char *utf = lua_tolstring(L, idx, &n);
-	char *sjis = utf2sjis(utf, n);
-	char *back = sjis ? sjis2utf(sjis, strlen(sjis)) : NULL;
+	char *sjis = rq_utf2sjis(utf, n);
+	char *back = sjis ? rq_sjis2utf(sjis, strlen(sjis)) : NULL;
 	bool same = back && strlen(back) == n && !memcmp(back, utf, n);
 	free(back);
 	if (!same) {
@@ -1334,7 +1334,7 @@ static const char *fn_name(int fn)
 
 static void push_utf(lua_State *L, const char *sjis, int len)
 {
-	char *utf = sjis2utf(sjis, (size_t)len);
+	char *utf = rq_sjis2utf(sjis, (size_t)len);
 	lua_pushstring(L, utf ? utf : "");
 	free(utf);
 }

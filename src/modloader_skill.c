@@ -133,7 +133,7 @@ static void emit1(struct buffer *out, enum opcode op, int32_t arg)
 
 static int find_fn(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -177,7 +177,7 @@ static char *call_get_utf(int fno, int id)
 	vm_call(fno, -1);
 	ret_slot = stack_pop().i;
 	sj = heap_get_string(ret_slot);
-	utf = sjis2utf(sj && sj->text ? sj->text : "", 0);
+	utf = rq_sjis2utf(sj && sj->text ? sj->text : "", 0);
 	heap_unref(ret_slot);
 	if (!utf)
 		return strdup("");
@@ -213,7 +213,7 @@ static void skill_describe(void)
 	lua_State *L = rq_lua();
 
 	base_sj = heap_get_string(base_slot);
-	base_utf = sjis2utf(base_sj && base_sj->text ? base_sj->text : "", 0);
+	base_utf = rq_sjis2utf(base_sj && base_sj->text ? base_sj->text : "", 0);
 	if (!base_utf)
 		base_utf = strdup("");
 
@@ -238,7 +238,7 @@ static void skill_describe(void)
 		}
 	}
 
-	out_sjis = utf2sjis(out_utf ? out_utf : "", 0);
+	out_sjis = rq_utf2sjis(out_utf ? out_utf : "", 0);
 	free(out_utf);
 	heap_unref(base_slot);
 
@@ -281,7 +281,7 @@ static void call_str(int fno, int id, const char *utf)
 
 	if (fno < 0)
 		return;
-	sj = utf2sjis(utf ? utf : "", 0);
+	sj = rq_utf2sjis(utf ? utf : "", 0);
 	if (!sj)
 		sj = strdup("");
 	s = make_string(sj, strlen(sj));
@@ -333,7 +333,7 @@ static struct page *spage(int id)
 	int slot;
 
 	if (gi_skill == -2) {
-		char *sj = utf2sjis("Ｓ", 0);
+		char *sj = rq_utf2sjis("Ｓ", 0);
 		gi_skill = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}
@@ -357,7 +357,7 @@ static int smemb(struct page *p, const char *jp)
 
 	if (!p || p->type != STRUCT_PAGE || !ain || p->index < 0 || p->index >= ain->nr_structures)
 		return -1;
-	sj = utf2sjis(jp, 0);
+	sj = rq_utf2sjis(jp, 0);
 	if (!sj)
 		return -1;
 	s = &ain->structures[p->index];

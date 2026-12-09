@@ -70,7 +70,7 @@ static void commit_wrap(struct ain *a, int fno, struct buffer *out)
 
 static int find_fn(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -442,7 +442,7 @@ static int f_qstate = -1, f_qclears = -1;
 
 static int find_gi_utf(const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int gi;
 	if (!sjis)
 		return -1;

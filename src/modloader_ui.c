@@ -36,6 +36,7 @@
 #include "asset_manager.h"
 #include "modloader.h"
 #include "parts/parts_internal.h"
+#include "rq_letters.h"
 
 __declspec(dllimport) void __stdcall Sleep(unsigned long ms);
 __declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
@@ -418,7 +419,7 @@ void rq_ui_note_sprite_text(int sp_no, const char *sjis)
 	int len, add;
 	if (sp_no < 0 || !sjis || !*sjis)
 		return;
-	u = sjis2utf(sjis, strlen(sjis));
+	u = rq_sjis2utf(sjis, strlen(sjis));
 	if (!u)
 		return;
 	n = note_slot(sp_no, 1);
@@ -525,7 +526,7 @@ static int sjis_clean(char *dst, int n, const char *sjis)
 			dst[0] = 0;
 		return 0;
 	}
-	u = sjis2utf(sjis, strlen(sjis));
+	u = rq_sjis2utf(sjis, strlen(sjis));
 	if (!u) {
 		dst[0] = 0;
 		return 0;
@@ -796,7 +797,7 @@ static void collect_stack(void)
 		char *u;
 		if (!sj)
 			break;
-		u = sjis2utf(sj, 0);
+		u = rq_sjis2utf(sj, 0);
 		if (!u)
 			continue;
 		if (len && len < (int)sizeof g_stackblob - 2) {
@@ -822,7 +823,7 @@ static char g_busy[16];
 
 static int busy_fno(const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -1445,7 +1446,7 @@ static int sn_get(const char *utf)
 	int n = -1;
 	if (!ain || !utf)
 		return -1;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	n = ain_get_struct(ain, sj);
@@ -1564,7 +1565,7 @@ static void mem_str(struct page *p, int m, char *dst, int n)
 	s = heap_get_string(p->values[m].i);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	clean_copy(dst, n, u);
@@ -1584,7 +1585,7 @@ static void mem_str_lines(struct page *p, int m, char *dst, int n)
 	s = heap_get_string(p->values[m].i);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	for (i = 0; u[i] && o < n - 1; i++) {
@@ -1946,7 +1947,7 @@ static int memb_utf(struct page *p, const char *utf)
 	m = memb(p, utf);
 	if (m >= 0)
 		return m;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	m = memb(p, sj);
@@ -1979,7 +1980,7 @@ static struct page *arr_at(struct page *arr, int i)
 static int global_index(int *gi, const char *utf)
 {
 	if (*gi == -2) {
-		char *sj = utf2sjis(utf, 0);
+		char *sj = rq_utf2sjis(utf, 0);
 		*gi = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}
@@ -2773,7 +2774,7 @@ static void slot_str(int slot, char *dst, int n)
 	s = heap_get_string(slot);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	clean_copy(dst, n, u);
@@ -6436,7 +6437,7 @@ static void service_cgdump(void)
 			cJSON_AddNumberToObject(e, "w", cg->metrics.w);
 			cJSON_AddNumberToObject(e, "h", cg->metrics.h);
 			if (d->name) {
-				char *u = sjis2utf(d->name, 0);
+				char *u = rq_sjis2utf(d->name, 0);
 				cJSON_AddStringToObject(e, "name", u ? u : d->name);
 				free(u);
 			}
@@ -7224,7 +7225,7 @@ static void copy_global_str(int *gi, const char *utf, char *dst, int n)
 	s = heap_get_string(global_get(*gi).i);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	snprintf(dst, n, "%s", u);

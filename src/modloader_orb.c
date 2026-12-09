@@ -67,7 +67,7 @@ static void orb_wr32(uint8_t *p, int32_t v)
 
 static int find_fn(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;

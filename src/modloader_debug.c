@@ -697,7 +697,7 @@ static void draw_text(int x, int y, const char *utf)
 	if (!utf || !utf[0])
 		return;
 	make_ts(&ts);
-	sjis = utf2sjis(utf, 0);
+	sjis = rq_utf2sjis(utf, 0);
 	if (!sjis)
 		return;
 	tw = (int)ceilf(gfx_size_text(&ts, sjis)) + 8;

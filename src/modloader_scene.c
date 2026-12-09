@@ -72,7 +72,7 @@ int g_rq_scene_ret_on;
 
 static int find_fn(const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 
 	if (!sjis)
@@ -84,7 +84,7 @@ static int find_fn(const char *utf8)
 
 static int new_str(const char *utf)
 {
-	char *sj = utf2sjis(utf ? utf : "", 0);
+	char *sj = rq_utf2sjis(utf ? utf : "", 0);
 	struct string *s;
 	int slot;
 
@@ -105,7 +105,7 @@ static void push_str_slot(lua_State *L, int slot)
 		lua_pushliteral(L, "");
 		return;
 	}
-	u = sjis2utf(heap[slot].s->text, 0);
+	u = rq_sjis2utf(heap[slot].s->text, 0);
 	lua_pushstring(L, u ? u : "");
 	free(u);
 }
@@ -261,7 +261,7 @@ static int field_number(lua_State *L, struct page *page, const char *global, con
 	if (page->index < 0 || page->index >= ain->nr_structures)
 		luaL_error(L, "rq.ain.global: %s: bad struct at field %s", global, field);
 	st = &ain->structures[page->index];
-	sj = utf2sjis(field, 0);
+	sj = rq_utf2sjis(field, 0);
 	for (i = 0; sj && i < st->nr_members && i < page->nr_vars; i++) {
 		if (!strcmp(st->members[i].name, sj)) {
 			free(sj);
@@ -269,7 +269,7 @@ static int field_number(lua_State *L, struct page *page, const char *global, con
 		}
 	}
 	free(sj);
-	utf = sjis2utf(st->name, 0);
+	utf = rq_sjis2utf(st->name, 0);
 	lua_pushfstring(L, "rq.ain.global: %s: struct %s has no field %s", global, utf ? utf : "?", field);
 	free(utf);
 	lua_error(L);
@@ -285,7 +285,7 @@ static void walk_global_at(lua_State *L, int name_idx, int first, int last, stru
 
 	if (!ain || !heap || !heap_size || !heap[0].page)
 		luaL_error(L, "rq.ain.global: the game is not running yet");
-	sj = utf2sjis(name, 0);
+	sj = rq_utf2sjis(name, 0);
 	gi = sj ? ain_get_global(ain, sj) : -1;
 	free(sj);
 	if (gi < 0)
@@ -409,7 +409,7 @@ static int l_method(lua_State *L)
 	if (!obj || obj->type != STRUCT_PAGE || obj->index < 0 || obj->index >= ain->nr_structures)
 		return luaL_error(L, "rq.ain.method: the path does not reach a struct");
 	/* The method's class must be the struct's: "T_Foo@bar" on a T_Foo. */
-	cls = sjis2utf(ain->structures[obj->index].name, 0);
+	cls = rq_sjis2utf(ain->structures[obj->index].name, 0);
 	cl = cls ? strlen(cls) : 0;
 	if (!cls || strncmp(name, cls, cl) || name[cl] != '@') {
 		lua_pushfstring(L, "rq.ain.method: %s is not a method of %s", name, cls ? cls : "?");
@@ -916,7 +916,7 @@ static void hook_before(void)
 		return;
 	}
 	top = lua_gettop(L);
-	utf = sjis2utf(fn->name, 0);
+	utf = rq_sjis2utf(fn->name, 0);
 	push_ctx(L, fn, utf);
 	ctx = lua_gettop(L);
 	h->running = 1;
@@ -973,7 +973,7 @@ void rq_scene_on_return(int fno)
 		return;
 	rt = fn->return_type.data;
 	top = lua_gettop(L);
-	utf = sjis2utf(fn->name, 0);
+	utf = rq_sjis2utf(fn->name, 0);
 	push_ctx(L, fn, utf);
 	ctx = lua_gettop(L);
 	if (is_plain(rt)) {
@@ -1016,7 +1016,7 @@ static int l_quest_current(lua_State *L)
 	static int gi = -2;
 
 	if (gi == -2) {
-		char *sj = utf2sjis("◆iiq", 0);
+		char *sj = rq_utf2sjis("◆iiq", 0);
 		int i;
 		gi = -1;
 		for (i = 0; sj && i < ain->nr_globals; i++) {

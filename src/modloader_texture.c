@@ -324,7 +324,7 @@ static bool split_path(const char *given, struct tex_path *tp)
 	if (!slash || !slash[1])
 		return false;
 	*slash = '\0';
-	sjis = utf2sjis(tp->shown, 0);
+	sjis = rq_utf2sjis(tp->shown, 0);
 	if (!sjis)
 		return false;
 	for (char *p = sjis; *p; p = sjis_skip_char(p)) {
@@ -616,7 +616,7 @@ int rq_lua_image_texture(lua_State *L)
 /* One row of rq.image.textures. */
 static void push_row(lua_State *L, const struct rq_texture *t, const char *folder_shown, const char *folder, int own)
 {
-	char *name = sjis2utf(t->name, 0);
+	char *name = rq_sjis2utf(t->name, 0);
 	char nm[256];
 	struct tex *e;
 
@@ -724,7 +724,7 @@ int rq_lua_image_textures(lua_State *L)
 	} else {
 		return luaL_error(L, "rq.image.textures: model must be a folder or a model number");
 	}
-	char *sjis = utf2sjis(folder_shown, 0);
+	char *sjis = rq_utf2sjis(folder_shown, 0);
 	snprintf(folder, sizeof folder, "%s", sjis ? sjis : "");
 	free(sjis);
 	norm(folder);
@@ -793,7 +793,7 @@ static int l_textures_stage(lua_State *L)
 	free(name);
 	free(poly);
 	{
-		char *sjis = utf2sjis(folder_shown, 0);
+		char *sjis = rq_utf2sjis(folder_shown, 0);
 		snprintf(g_stage_folder, sizeof g_stage_folder, "%s", sjis ? sjis : "");
 		free(sjis);
 		norm(g_stage_folder);
@@ -922,7 +922,7 @@ static int l_textures_stage(lua_State *L)
 			if (!strcmp(g_stage[j].tp.name, nm))
 				named = true;
 		}
-		u = sjis2utf(t->name, 0);
+		u = rq_sjis2utf(t->name, 0);
 		memset(&st, 0, sizeof st);
 		if (named || snprintf(path, sizeof path, "%s/%s", folder_shown, u) >= (int)sizeof path ||
 		    !split_path(path, &st.tp)) {

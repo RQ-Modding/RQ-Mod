@@ -18,6 +18,7 @@
 #include "vm.h"
 #include "vm/heap.h"
 #include "vm/page.h"
+#include "rq_letters.h"
 
 #define RANKS 5
 
@@ -26,7 +27,7 @@ static int g_in_start;
 /* A game function that takes and returns plain ints. */
 static int call_ints(const char *utf, const int *args, int n)
 {
-	char *sj = utf2sjis(utf, 0);
+	char *sj = rq_utf2sjis(utf, 0);
 	int fno = sj ? ain_get_function(ain, sj) : -1;
 	int i, ret = 0;
 

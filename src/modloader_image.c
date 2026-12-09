@@ -849,7 +849,7 @@ static void install_stretch_hook(void)
 	if (g_stretch_on || !ain)
 		return;
 	g_stretch_on = 1;
-	sj = utf2sjis("T_Sprite@stretchCg", 0);
+	sj = rq_utf2sjis("T_Sprite@stretchCg", 0);
 	fno = sj ? ain_get_function(ain, sj) : -1;
 	free(sj);
 	if (fno < 0) {
@@ -887,8 +887,8 @@ static int sprite_spno_member(void)
 	if (g_m_spno != -2)
 		return g_m_spno;
 	g_m_spno = -1;
-	st = utf2sjis("T_Sprite", 0);
-	mem = utf2sjis("m_nSpNo", 0);
+	st = rq_utf2sjis("T_Sprite", 0);
+	mem = rq_utf2sjis("m_nSpNo", 0);
 	s = st ? ain_get_struct(ain, st) : -1;
 	for (i = 0; s >= 0 && mem && i < ain->structures[s].nr_members; i++) {
 		if (ain->structures[s].members[i].name && !strcmp(ain->structures[s].members[i].name, mem)) {

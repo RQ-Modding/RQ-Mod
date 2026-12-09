@@ -22,6 +22,8 @@
 
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "rq_compose.h"
+#include "rq_letters.h"
 #include "xsystem4.h"
 
 struct fnl_bitmap_glyph {
@@ -29,12 +31,16 @@ struct fnl_bitmap_glyph {
 	unsigned height;
 	unsigned advance;
 	uint8_t *pixels;
+	unsigned overhang; // RQ: a composed letter's columns left of its pen (rq_compose.h)
 };
 
 struct fnl_bitmap_size {
 	struct fnl_font_face *face;
 	unsigned nr_glyphs;
 	struct fnl_bitmap_glyph **glyphs;
+	// RQ: the letters Shift JIS lacks, composed at their first use (rq_letters.h)
+	struct fnl_bitmap_glyph **rq_letters;
+	struct rq_measure *rq_measure;
 };
 
 struct fnl_font_size {
@@ -112,6 +118,7 @@ static struct fnl_bitmap_glyph *fnl_get_bitmap_glyph(struct fnl_bitmap_size *bit
 	out->height = glyph_h;
 	out->advance = glyph->width;
 	out->pixels = xcalloc(glyph_w, glyph_h);
+	out->overhang = 0;
 
 	// expand 1-bit bitmap to 8-bit
 	for (unsigned row = 0; row < glyph_h; row++) {
@@ -128,19 +135,67 @@ static struct fnl_bitmap_glyph *fnl_get_bitmap_glyph(struct fnl_bitmap_size *bit
 	return out;
 }
 
+/* RQ: a glyph of this bitmap size as rq_compose takes it. */
+static bool rq_fnl_glyph(void *ctx, uint16_t code, struct rq_bm *out, int *advance)
+{
+	struct fnl_bitmap_size *bitmap = ctx;
+	unsigned index = fnl_char_to_index(code);
+	if (index >= bitmap->nr_glyphs || !bitmap->face->glyphs[index].data_pos)
+		return false;
+	struct fnl_bitmap_glyph *g = fnl_get_bitmap_glyph(bitmap, index);
+	out->w = g->width;
+	out->h = g->height;
+	out->p = g->pixels;
+	*advance = g->advance;
+	return true;
+}
+
+/* RQ: a letter Shift JIS lacks at this bitmap size, composed once from the font's own glyphs. */
+static struct fnl_bitmap_glyph *rq_fnl_letter(struct fnl_bitmap_size *bitmap, int letter)
+{
+	if (!bitmap->rq_letters)
+		bitmap->rq_letters = xcalloc(rq_letter_count(), sizeof(struct fnl_bitmap_glyph*));
+	if (bitmap->rq_letters[letter])
+		return bitmap->rq_letters[letter];
+	struct rq_composed c;
+	if (!rq_compose_letter(letter, bitmap->face->height, rq_fnl_glyph, bitmap, &bitmap->rq_measure, &c))
+		return NULL;
+	struct fnl_bitmap_glyph *out = xmalloc(sizeof(struct fnl_bitmap_glyph));
+	out->width = c.bm.w;
+	out->height = c.bm.h;
+	out->advance = c.advance;
+	out->pixels = c.bm.p;
+	out->overhang = c.overhang;
+	bitmap->rq_letters[letter] = out;
+	return out;
+}
+
 #define GLYPH_BORDER_SIZE 4
 
 static bool fnl_font_get_glyph(struct font_size *_size, struct glyph *glyph, uint32_t code, enum font_weight weight)
 {
 	struct fnl_font_size *size = (struct fnl_font_size*)_size;
-	unsigned index = fnl_char_to_index(code);
-	if (index > size->bitmap_size->nr_glyphs)
-		return false;
-	if (!size->bitmap_size->face->glyphs[index].data_pos)
-		return false;
+	struct fnl_bitmap_glyph *fullsize;
+	// RQ: a letter Shift JIS lacks (rq_letters.h)
+	int letter = code > 0xff ? rq_letter_index(code) : -1;
+	if (letter >= 0) {
+		fullsize = rq_fnl_letter(size->bitmap_size, letter);
+		if (!fullsize)
+			return false;
+	} else {
+		unsigned index = fnl_char_to_index(code);
+		if (index > size->bitmap_size->nr_glyphs)
+			return false;
+		if (!size->bitmap_size->face->glyphs[index].data_pos)
+			return false;
+		fullsize = fnl_get_bitmap_glyph(size->bitmap_size, index);
+	}
 
-	struct fnl_bitmap_glyph *fullsize = fnl_get_bitmap_glyph(size->bitmap_size, index);
-	const unsigned block_width = fullsize->width / size->denominator;
+	// RQ: a composed letter's pen falls on a whole column at every size: the columns before it
+	// that the size cannot divide are left out (rq_compose keeps them blank)
+	const unsigned skip = fullsize->overhang % size->denominator;
+	const unsigned pen = fullsize->overhang / size->denominator;
+	const unsigned block_width = (fullsize->width - skip) / size->denominator;
 	const unsigned block_height = fullsize->height / size->denominator;
 	const unsigned width = block_width + GLYPH_BORDER_SIZE*2;
 	const unsigned height = block_height + GLYPH_BORDER_SIZE*2;
@@ -157,7 +212,7 @@ static bool fnl_font_get_glyph(struct font_size *_size, struct glyph *glyph, uin
 		for (unsigned r = 0; r < size->denominator; r++) {
 			unsigned src_row = dst_row * size->denominator + r;
 			for (unsigned c = 0; c < size->denominator; c++) {
-				unsigned src_col = dst_col * size->denominator + c;
+				unsigned src_col = skip + dst_col * size->denominator + c;
 				acc[i] += fullsize->pixels[src_row*fullsize->width + src_col];
 			}
 		}
@@ -166,10 +221,11 @@ static bool fnl_font_get_glyph(struct font_size *_size, struct glyph *glyph, uin
 	}
 
 	gfx_init_texture_rmap(&glyph->t[weight], width, height, pixels);
-	glyph->rect.x = off_x;
+	glyph->rect.x = off_x + pen;
 	glyph->rect.y = off_y;
-	glyph->rect.w = block_width;
+	glyph->rect.w = block_width - pen;
 	glyph->rect.h = block_height;
+	glyph->overhang = pen;
 	glyph->advance = fullsize->advance / (float)size->denominator;
 
 	free(pixels);
@@ -180,6 +236,10 @@ static bool fnl_font_get_glyph(struct font_size *_size, struct glyph *glyph, uin
 static float fnl_font_size_char(struct font_size *_size, uint32_t code)
 {
 	struct fnl_font_size *size = (struct fnl_font_size*)_size;
+	// RQ: a letter Shift JIS lacks is as wide as the letter the game reads it as (rq_letters.h)
+	int letter = code > 0xff ? rq_letter_index(code) : -1;
+	if (letter >= 0)
+		code = (uint8_t)rq_letter_get(letter)->kern;
 	unsigned index = fnl_char_to_index(code);
 	if (index > size->bitmap_size->nr_glyphs)
 		return 0.0;

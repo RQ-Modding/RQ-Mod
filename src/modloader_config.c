@@ -46,7 +46,7 @@ static int g_mods_page;
 
 static int find_fn(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 
 	if (!sjis)

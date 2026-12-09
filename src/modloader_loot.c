@@ -101,7 +101,7 @@ static void emit1(struct buffer *out, enum opcode op, int32_t arg)
 
 static int find_fn(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -112,7 +112,7 @@ static int find_fn(struct ain *ain, const char *utf8)
 
 static int find_global(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int g;
 	if (!sjis)
 		return -1;
@@ -556,7 +556,7 @@ static void chest_set_chance_msg(int pct)
 	if (pct > 100)
 		pct = 100;
 	snprintf(utf, sizeof utf, "  (%d%% chance to disarm)", pct);
-	sjis = utf2sjis(utf, 0);
+	sjis = rq_utf2sjis(utf, 0);
 	if (!sjis)
 		return;
 	s = make_string(sjis, strlen(sjis));
@@ -903,7 +903,7 @@ static char *item_name_utf(int ii)
 	s = heap_get_string(slot);
 	if (!s || !s->text)
 		return strdup("?");
-	utf = sjis2utf(s->text, 0);
+	utf = rq_sjis2utf(s->text, 0);
 	return utf ? utf : strdup("?");
 }
 
@@ -921,7 +921,7 @@ static char *item_info_utf(int ii)
 	s = heap_get_string(slot);
 	if (!s || !s->text)
 		return strdup("");
-	utf = sjis2utf(s->text, 0);
+	utf = rq_sjis2utf(s->text, 0);
 	if (!utf)
 		return strdup("");
 	for (q = utf; *q; q++) {

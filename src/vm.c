@@ -37,6 +37,7 @@
 #include "input.h"
 #include "modloader.h"
 #include "profile.h"
+#include "rq_letters.h"
 #include "savedata.h"
 #include "vm.h"
 #include "vm/heap.h"
@@ -1815,7 +1816,9 @@ static enum opcode execute_instruction(enum opcode opcode)
 		if (game_rance8_mg && ch == -91)
 			stack_push(165);
 		else
-			stack_push(ch);
+			// RQ: a letter Shift JIS lacks reads as its plain letter, as the é does, so the
+			// English game's kerning places it (rq_letters.h)
+			stack_push(rq_letter_read(ch));
 		break;
 	}
 	case C_ASSIGN: {

@@ -439,7 +439,7 @@ static int body_fno(struct ain *ain, int fno)
 
 static int find_func_utf8(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -919,7 +919,7 @@ static int skip_msgbox_sites(struct ain *ain, const char *utf8_needle)
 
 	if (!ain || !utf8_needle || !*utf8_needle)
 		return 0;
-	sjis = utf2sjis(utf8_needle, 0);
+	sjis = rq_utf2sjis(utf8_needle, 0);
 	if (!sjis || !*sjis) {
 		free(sjis);
 		return 0;
@@ -995,14 +995,14 @@ static int log_matching_funcs(struct ain *ain, const char *utf8_needle)
 	int i, n = 0;
 	if (!ain || !utf8_needle || !*utf8_needle)
 		return 0;
-	sjis = utf2sjis(utf8_needle, 0);
+	sjis = rq_utf2sjis(utf8_needle, 0);
 	if (!sjis)
 		return 0;
 	for (i = 0; i < ain->nr_functions; i++) {
 		const char *name = ain->functions[i].name;
 		if (!name || !strstr(name, sjis))
 			continue;
-		char *utf = sjis2utf(name, 0);
+		char *utf = rq_sjis2utf(name, 0);
 		rq_log("find '%s' fno=%d %s", utf8_needle, i, utf ? utf : "?");
 		free(utf);
 		n++;
@@ -1263,7 +1263,7 @@ int rq_lua_ain_patch_imm(lua_State *L)
 	body = body_fno(g_ain, fno);
 	if (local) {
 		struct ain_function *f = &g_ain->functions[body];
-		char *sjis = utf2sjis(local, 0);
+		char *sjis = rq_utf2sjis(local, 0);
 		for (int i = 0; sjis && i < f->nr_vars; i++) {
 			if (f->vars[i].name && !strcmp(f->vars[i].name, sjis)) {
 				li = i;
@@ -1298,7 +1298,7 @@ int rq_lua_ain_patch_imm(lua_State *L)
 
 static int local_index(struct ain_function *f, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int li = -1;
 	for (int i = 0; sjis && i < f->nr_vars; i++) {
 		if (f->vars[i].name && !strcmp(f->vars[i].name, sjis)) {
@@ -1382,7 +1382,7 @@ static int l_patch_int_after(lua_State *L)
 	fno = find_func_utf8(g_ain, name);
 	if (fno < 0)
 		return luaL_error(L, "function not found: %s", name);
-	sjis = utf2sjis(global, 0);
+	sjis = rq_utf2sjis(global, 0);
 	gi = sjis ? ain_get_global(g_ain, sjis) : -1;
 	free(sjis);
 	if (gi < 0)
@@ -2694,7 +2694,7 @@ void rq_mods_on_vm_call(int fno, int struct_page)
 	fn = &g_ain->functions[fno];
 	if (!fn->name)
 		return;
-	utf = sjis2utf(fn->name, 0);
+	utf = rq_sjis2utf(fn->name, 0);
 	cat = classify(utf);
 	if (!cat) {
 		free(utf);
@@ -2737,7 +2737,7 @@ void rq_mods_on_vm_call(int fno, int struct_page)
 			char *un;
 			tcode = fn->vars[i].type.data;
 			if (fn->vars[i].name) {
-				un = sjis2utf(fn->vars[i].name, 0);
+				un = rq_sjis2utf(fn->vars[i].name, 0);
 				snprintf(nbuf, sizeof nbuf, "%s", un && *un ? un : "arg");
 				free(un);
 				vname = nbuf;

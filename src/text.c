@@ -29,6 +29,7 @@
 #include "gfx/gfx.h"
 #include "gfx/font.h"
 #include "modloader.h"
+#include "rq_letters.h"
 #include "xsystem4.h"
 
 /*
@@ -52,6 +53,12 @@
 struct font *font_ttf[2] = {0};
 struct font *font_fnl[MAX_FNL_FONTS] = {0};
 static struct font *font_hud;
+
+/* RQ: the TrueType font that draws a letter the game's bitmap font cannot (src/rq_compose.c). */
+struct font *gfx_font_fallback(void)
+{
+	return font_hud ? font_hud : font_ttf[FONT_GOTHIC];
+}
 
 // Controls whether edge widths are taken into account during text layout.
 bool gfx_text_advance_edges = false;
@@ -174,6 +181,12 @@ static uint32_t char_to_code(const char *ch, enum charmap charmap)
 {
 	if (charmap == CHARMAP_SJIS)
 		return sjis_code(ch);
+	// RQ: a letter Shift JIS lacks, in RQ MOD's code for it (rq_letters.h)
+	if ((uint8_t)*ch >= 0xf0) {
+		int li = rq_letter_index(sjis_code(ch));
+		if (li >= 0)
+			return rq_letter_get(li)->unicode;
+	}
 	int c;
 	sjis_char2unicode(ch, &c);
 	if (c == '^' && game_rance02_mg)
@@ -321,10 +334,16 @@ static void render_text_hd(Texture *hd, int k, struct font_size *fs, char *msg, 
 			if (tm->mode == RENDER_COPY || tm->mode == RENDER_BLENDED)
 				gfx_draw_glyph(hd, hx - g->rect.x, hy - g->rect.y, t, tm->color, config.text_x_scale,
 					tm->edge_width * k, tm->mode == RENDER_BLENDED);
-			else if (tm->mode == RENDER_PMAP)
-				gfx_draw_glyph_to_pmap(hd, hx, hy, t, g->rect, tm->color, config.text_x_scale);
-			else if (tm->mode == RENDER_AMAP)
-				gfx_draw_glyph_to_amap(hd, hx, hy, t, g->rect, config.text_x_scale);
+			else {
+				// RQ: with a composed letter's overhang, as in render_text_1x
+				Rectangle r = g->rect;
+				r.x -= g->overhang;
+				r.w += g->overhang;
+				if (tm->mode == RENDER_PMAP)
+					gfx_draw_glyph_to_pmap(hd, hx - g->overhang, hy, t, r, tm->color, config.text_x_scale);
+				else if (tm->mode == RENDER_AMAP)
+					gfx_draw_glyph_to_amap(hd, hx - g->overhang, hy, t, r, config.text_x_scale);
+			}
 		}
 		pos_x += glyph->advance * scale_x * config.text_x_scale + tm->font_spacing;
 		pos_x += tm->edge_spacing;
@@ -386,10 +405,15 @@ static float render_text_1x(Texture *dst, char *msg, struct text_render_metrics 
 			float x = pos_x - glyph->rect.x;
 			int y = pos_y - glyph->rect.y;
 			gfx_draw_glyph(dst, x, y, t, tm->color, config.text_x_scale, tm->edge_width, true);
-		} else if (tm->mode == RENDER_PMAP) {
-			gfx_draw_glyph_to_pmap(dst, pos_x, pos_y, t, glyph->rect, tm->color, config.text_x_scale);
-		} else if (tm->mode == RENDER_AMAP) {
-			gfx_draw_glyph_to_amap(dst, pos_x, pos_y, t, glyph->rect, config.text_x_scale);
+		} else if (tm->mode == RENDER_PMAP || tm->mode == RENDER_AMAP) {
+			// RQ: with what a composed letter draws left of its pen (struct glyph's overhang)
+			Rectangle r = glyph->rect;
+			r.x -= glyph->overhang;
+			r.w += glyph->overhang;
+			if (tm->mode == RENDER_PMAP)
+				gfx_draw_glyph_to_pmap(dst, pos_x - glyph->overhang, pos_y, t, r, tm->color, config.text_x_scale);
+			else
+				gfx_draw_glyph_to_amap(dst, pos_x - glyph->overhang, pos_y, t, r, config.text_x_scale);
 		}
 
 		// advance

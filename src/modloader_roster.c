@@ -135,7 +135,7 @@ static void commit_wrap(struct ain *a, int fno, struct buffer *out)
 
 static int find_fn(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -220,7 +220,7 @@ static int ci(int fno, int n, ...)
 
 static int new_str(const char *utf)
 {
-	char *sj = utf2sjis(utf ? utf : "", 0);
+	char *sj = rq_utf2sjis(utf ? utf : "", 0);
 	struct string *s;
 	int slot;
 
@@ -265,7 +265,7 @@ static char *local_utf(int idx)
 	char *u;
 	if (!s)
 		return strdup("");
-	u = sjis2utf(s->text, 0);
+	u = rq_sjis2utf(s->text, 0);
 	return u ? u : strdup("");
 }
 
@@ -290,7 +290,7 @@ static struct page *cpage(int iic)
 {
 	struct page *arr;
 	if (gi_c == -2) {
-		char *sj = utf2sjis("Ｃ", 0);
+		char *sj = rq_utf2sjis("Ｃ", 0);
 		gi_c = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}
@@ -310,7 +310,7 @@ static int memb_utf(struct page *p, const char *utf)
 
 	if (!p || p->type != STRUCT_PAGE || !ain || p->index < 0 || p->index >= ain->nr_structures)
 		return -1;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	s = &ain->structures[p->index];
@@ -392,7 +392,7 @@ static char *mstr(struct page *p, const char *jp)
 	s = heap_get_string(p->values[m].i);
 	if (!s || s->size <= 0)
 		return strdup("");
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	return u ? u : strdup("");
 }
 
@@ -889,7 +889,7 @@ static void roster_forget(void)
 			} else {
 				fno = vm_call_stack_fno(1);
 				if (fno >= 0 && fno < ain->nr_functions)
-					caller = sjis2utf(ain->functions[fno].name, 0);
+					caller = rq_sjis2utf(ain->functions[fno].name, 0);
 			}
 			for (i = 0; i < g_nforget; i++) {
 				lua_rawgeti(L, LUA_REGISTRYINDEX, g_forget_cb[i]);

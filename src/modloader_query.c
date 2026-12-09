@@ -21,6 +21,7 @@
 #include "vm.h"
 #include "vm/heap.h"
 #include "vm/page.h"
+#include "rq_letters.h"
 
 #define Q_UNITS 128
 #define Q_QUESTS 512
@@ -40,7 +41,7 @@ static int gi_mapparts = -2, gi_player = -2, gi_girls = -2;
 static int global_index(int *gi, const char *utf)
 {
 	if (*gi == -2) {
-		char *sj = utf2sjis(utf, 0);
+		char *sj = rq_utf2sjis(utf, 0);
 		*gi = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}
@@ -79,7 +80,7 @@ static int memb_utf(struct page *p, const char *utf)
 	m = memb(p, utf);
 	if (m >= 0)
 		return m;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	m = memb(p, sj);
@@ -150,7 +151,7 @@ static void page_str_at(struct page *p, int m, char *dst, int n)
 	s = heap_get_string(p->values[m].i);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	copy_text(dst, n, u);
@@ -220,7 +221,7 @@ static void global_str(int *gi, const char *utf, char *dst, int n)
 	s = heap_get_string(global_get(*gi).i);
 	if (!s || s->size <= 0)
 		return;
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	if (!u)
 		return;
 	copy_text(dst, n, u);

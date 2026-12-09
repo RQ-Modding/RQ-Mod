@@ -491,7 +491,7 @@ static int l_effect_play(lua_State *L)
 	}
 	inst->local_transform_needs_update = true;
 	if (bone && bone[0])
-		inst->effect->rq_bone = utf2sjis(bone, 0);
+		inst->effect->rq_bone = rq_utf2sjis(bone, 0);
 	inst->motion->current_frame = inst->motion->frame_begin;
 	inst->motion->state = RE_MOTION_STATE_NOLOOP;
 
@@ -519,7 +519,7 @@ static int l_effect_play(lua_State *L)
 				break;
 			if (!name || !name[0])
 				continue;
-			char *sjis = utf2sjis(name, 0);
+			char *sjis = rq_utf2sjis(name, 0);
 			bool has = RE_instance_get_bone_index(tinst, sjis) >= 0;
 			free(sjis);
 			if (has)
@@ -574,7 +574,7 @@ static int l_effect_bones(lua_State *L)
 		return 0;
 	lua_createtable(L, inst->model->nr_bones, 0);
 	for (int i = 0; i < inst->model->nr_bones; i++) {
-		char *u = sjis2utf(inst->model->bones[i].name, 0);
+		char *u = rq_sjis2utf(inst->model->bones[i].name, 0);
 		lua_pushstring(L, u);
 		free(u);
 		lua_rawseti(L, -2, i + 1);

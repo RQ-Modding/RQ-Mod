@@ -95,7 +95,7 @@ static void commit(struct ain *a, int fno, struct buffer *out)
 
 static int fn_by_name(struct ain *a, const char *utf)
 {
-	char *sj = utf2sjis(utf, 0);
+	char *sj = rq_utf2sjis(utf, 0);
 	int fno = sj ? ain_get_function(a, sj) : -1;
 
 	free(sj);
@@ -377,7 +377,7 @@ static int states_install(struct ain *a)
 		rq_log("states: a game function is missing");
 		return 0;
 	}
-	sj = utf2sjis("◆毒ダメージ有り", 0);
+	sj = rq_utf2sjis("◆毒ダメージ有り", 0);
 	g_gi_poison = sj ? ain_get_global(a, sj) : -1;
 	free(sj);
 

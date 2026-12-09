@@ -84,7 +84,7 @@ int rq_gametext_available(void)
 
 static int new_str(const char *utf)
 {
-	char *sj = utf2sjis(utf ? utf : "", 0);
+	char *sj = rq_utf2sjis(utf ? utf : "", 0);
 	struct string *s;
 	int slot;
 

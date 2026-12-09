@@ -91,7 +91,7 @@ static void patch_j(struct buffer *out, uint32_t at, struct ain *ain)
 
 static int find_fn(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -102,7 +102,7 @@ static int find_fn(struct ain *ain, const char *utf8)
 
 static int find_struct(struct ain *ain, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int st;
 	if (!sjis)
 		return -1;
@@ -118,7 +118,7 @@ static int find_member(struct ain *ain, int st, const char *utf8)
 
 	if (!ain || st < 0 || st >= ain->nr_structures)
 		return -1;
-	sjis = utf2sjis(utf8, 0);
+	sjis = rq_utf2sjis(utf8, 0);
 	if (!sjis)
 		return -1;
 	for (i = 0; i < ain->structures[st].nr_members; i++) {
@@ -868,7 +868,7 @@ static void flames_tidy(void)
 static int manager_global(int *gi, const char *name)
 {
 	if (*gi == -2) {
-		char *sj = utf2sjis(name, 0);
+		char *sj = rq_utf2sjis(name, 0);
 		*gi = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}

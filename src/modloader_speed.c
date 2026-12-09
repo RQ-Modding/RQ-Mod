@@ -42,7 +42,7 @@ static int glookup(const char *utf)
 	g = ain_get_global(ain, utf);
 	if (g >= 0)
 		return g;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	g = ain_get_global(ain, sj);

@@ -126,7 +126,7 @@ static void commit_wrap(struct ain *a, int fno, struct buffer *out)
 
 static int find_fn(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -195,7 +195,7 @@ static int ci(int fno, int n, ...)
 
 static int new_str(const char *utf)
 {
-	char *sj = utf2sjis(utf ? utf : "", 0);
+	char *sj = rq_utf2sjis(utf ? utf : "", 0);
 	struct string *s;
 	int slot;
 
@@ -238,7 +238,7 @@ static struct page *ipage(int ii)
 {
 	struct page *arr;
 	if (gi_item == -2) {
-		char *sj = utf2sjis("Ｉ", 0);
+		char *sj = rq_utf2sjis("Ｉ", 0);
 		gi_item = sj ? ain_get_global(ain, sj) : -1;
 		free(sj);
 	}
@@ -258,7 +258,7 @@ static int memb_utf(struct page *p, const char *utf)
 
 	if (!p || p->type != STRUCT_PAGE || !ain || p->index < 0 || p->index >= ain->nr_structures)
 		return -1;
-	sj = utf2sjis(utf, 0);
+	sj = rq_utf2sjis(utf, 0);
 	if (!sj)
 		return -1;
 	s = &ain->structures[p->index];
@@ -301,7 +301,7 @@ static char *mstr(struct page *p, const char *jp)
 	s = heap_get_string(p->values[m].i);
 	if (!s || s->size <= 0)
 		return strdup("");
-	u = sjis2utf(s->text, (size_t)s->size);
+	u = rq_sjis2utf(s->text, (size_t)s->size);
 	return u ? u : strdup("");
 }
 
@@ -776,7 +776,7 @@ int rq_item_install(struct ain *a)
 	f_recalc = find_fn(a, "Ｃ再計算");
 	f_stock = find_fn(a, "Ｔアイテム屋／入荷品");
 	f_make2 = f_make;
-	sj = utf2sjis("◆アイテム補充数", 0);
+	sj = rq_utf2sjis("◆アイテム補充数", 0);
 	gi_restock = sj ? ain_get_global(a, sj) : -1;
 	free(sj);
 	if (f_make < 0 || f_data < 0 || f_d0 < 0 || f_d1 < 0 || f_free < 0 || f_name < 0
@@ -1183,7 +1183,7 @@ int rq_lua_item_equipped(lua_State *L)
 	};
 	struct page *arr, *c;
 	int i, slot;
-	char *sj = utf2sjis("Ｃ", 0);
+	char *sj = rq_utf2sjis("Ｃ", 0);
 	int gi = sj ? ain_get_global(ain, sj) : -1;
 
 	free(sj);

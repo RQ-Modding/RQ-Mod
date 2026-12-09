@@ -48,6 +48,9 @@ struct glyph {
 	Rectangle rect;
 	float advance;
 	Texture t[NR_FONT_WEIGHTS];
+	/* RQ: columns of the texture left of rect.x that are drawn too (a composed letter's mark that
+	 * reaches past the pen, src/rq_compose.c); 0 for the fonts' own glyphs */
+	int overhang;
 };
 
 struct font_size {

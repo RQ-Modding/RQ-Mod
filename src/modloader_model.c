@@ -1252,7 +1252,7 @@ static bool base_skeleton(int base, struct pol **pol_out, struct rq_glb_bone **o
 		return false;
 	}
 	free(name);
-	sjis = utf2sjis(poly, 0);
+	sjis = rq_utf2sjis(poly, 0);
 	snprintf(dir, sizeof dir, "Data\\PolyData\\Chara\\%s", sjis ? sjis : "");
 	free(sjis);
 	aar = rq_reign_archive();

@@ -17,7 +17,19 @@
 ---with `rq.ain.find`. They can change with the game's data, so a mod that patches by number should
 ---check the count it gets back.
 ---
+---Texts are UTF-8 in Lua and Shift JIS in the game, here and in every call that gives the game a text
+---or reads one (a scene's line, a name, a description, a choice, the HUD's text in the game's font).
+---Shift JIS has English's letters, Japanese and the usual signs; since 2.90.0 the game's text also
+---holds every accented letter of Latin-1 and Latin Extended-A (U+00A0 to U+017F: á, ç, ñ, ü, ø, ł, ő,
+---ş and the others) and the dashes – and —, which RQ MOD keeps in codes of Shift JIS's user area,
+---draws in the game's own font from the letter and its mark and has the game measure as the plain
+---letter, so its spacing and its windows' wrapping take them. A text read from the game gives them
+---back in UTF-8. Any other character (an emoji, a Greek or Cyrillic letter) becomes "?". A save holds
+---the codes: RQ MOD before 2.90.0, and the game without it, show such a letter as other characters.
+---
 ---Since: 0.2.0
+---Changed: 2.90.0 The accented letters of Latin-1 and Latin Extended-A and the dashes in the game's
+---text.
 ---@class rq.ain
 local ain = {}
 
@@ -2215,6 +2227,8 @@ function hud.rect(x, y, w, h, r, g, b, a) end
 ---Changed: 1.8.0 The font is VL PGothic with letters at their own width (before, VL Gothic with half-width Latin letters).
 ---Changed: 2.5.0 Added `font = "game"` with `face`, `outline`, `shadow`, `space` and `spacing`.
 ---Changed: 2.11.0 `shadow.a`.
+---Changed: 2.90.0 The accented letters of Latin-1 and Latin Extended-A and the dashes (see `rq.ain`)
+---draw in both fonts; in the game's font they were "?".
 ---
 ---```lua
 ---rq.hud.text(0, 40, "Centered", { size = 20, w = 1024, align = "center" })
@@ -12543,7 +12557,9 @@ function game.owner() end
 ---20 to 60 ms); later calls only search.
 ---
 ---Raises an error for a value that is not a text, an empty text, or a character the game's text
----cannot hold (its characters are Shift JIS: English, Japanese and the usual signs).
+---cannot hold: its characters are Shift JIS's (English, Japanese and the usual signs) and, since
+---2.90.0, the accented letters RQ MOD adds (Latin-1 and Latin Extended-A, such as á, ç, ñ, ü, ł,
+---and the dashes – and —).
 ---
 ---Since: 2.79.0
 ---
@@ -12574,7 +12590,8 @@ function game.texts(find) end
 ---milliseconds, logged with its counts.
 ---
 ---Raises an error for a value that is not a text, an empty `from`, or a character the game's text
----cannot hold (its characters are Shift JIS).
+---cannot hold (its characters are Shift JIS's and, since 2.90.0, the accented letters RQ MOD adds:
+---Latin-1 and Latin Extended-A, and the dashes – and —).
 ---
 ---Since: 2.79.0
 ---
@@ -13385,7 +13402,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.89.1"
+rq.version = "2.90.0"
 
 rq.units = units
 rq.items = items

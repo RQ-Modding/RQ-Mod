@@ -102,7 +102,7 @@ static const char *fn_name(int fno, char *buf, size_t n)
 
 	buf[0] = 0;
 	if (ain && fno >= 0 && fno < ain->nr_functions && ain->functions[fno].name)
-		utf = sjis2utf(ain->functions[fno].name, 0);
+		utf = rq_sjis2utf(ain->functions[fno].name, 0);
 	if (utf) {
 		snprintf(buf, n, "%s", utf);
 		free(utf);
@@ -166,7 +166,7 @@ int rq_lua_ain_stack(lua_State *L)
 		int fno = call_stack[i].fno;
 		if (fno < 0 || fno >= ain->nr_functions || !ain->functions[fno].name)
 			continue;
-		char *utf = sjis2utf(ain->functions[fno].name, 0);
+		char *utf = rq_sjis2utf(ain->functions[fno].name, 0);
 		if (!utf)
 			continue;
 		lua_pushstring(L, utf);

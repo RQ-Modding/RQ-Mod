@@ -632,7 +632,7 @@ static struct anim *anim_by_name(const char *name)
  * effects. Slashes are checked here because Shift-JIS trail bytes can look like one. */
 static void anim_full_name(const char *key, char *out, size_t n)
 {
-	char *sj = utf2sjis(key, 0);
+	char *sj = rq_utf2sjis(key, 0);
 
 	if (strchr(key, '/') || strchr(key, '\\'))
 		snprintf(out, n, "%s", sj);

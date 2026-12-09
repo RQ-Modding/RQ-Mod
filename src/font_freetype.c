@@ -31,6 +31,7 @@
 
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "rq_letters.h"
 #include "xsystem4.h"
 
 #define MAX_FONT_SIZES 128  // 64 before 2.72.0; HD mode adds a size at twice each one
@@ -50,6 +51,9 @@ static bool is_half_width(uint32_t code)
 {
 	// ASCII characters
 	if (code < 128)
+		return true;
+	// RQ: a letter Shift JIS lacks that RQ MOD's text holds (rq_letters.h)
+	if (code >= 0xa0 && rq_letter_proportional(code))
 		return true;
 	// Latin letters
 	if (0xbf <= code && code <= 0xff && code != 0xd7 && code != 0xf7)
@@ -291,4 +295,47 @@ struct font *ft_font_load_proportional(const char *spec)
 	if (f)
 		((struct font_ft*)f)->proportional = true;
 	return f;
+}
+
+/* RQ: a character drawn by a TrueType font px pixels high, as 8-bit coverage rows top first, with
+ * its left and top bearings and its advance: a letter the game's bitmap font lacks
+ * (src/rq_compose.c). NULL when the font has no glyph for it. */
+uint8_t *ft_font_raster(struct font *_font, uint32_t code, unsigned px, int *w, int *h, int *left,
+		int *top, float *advance)
+{
+	struct font_ft *font = (struct font_ft*)_font;
+	if (!px || !FT_Get_Char_Index(font->font, code))
+		return NULL;
+	ft_font_set_size(font, px);
+	if (FT_Load_Char(font->font, code, FT_LOAD_RENDER))
+		return NULL;
+	FT_GlyphSlot slot = font->font->glyph;
+	FT_Bitmap *b = &slot->bitmap;
+	FT_Bitmap tmp;
+	bool mono = b->pixel_mode == FT_PIXEL_MODE_MONO;
+	if (mono) {
+		FT_Bitmap_New(&tmp);
+		if (FT_Bitmap_Convert(ft_lib, b, &tmp, 1)) {
+			FT_Bitmap_Done(ft_lib, &tmp);
+			return NULL;
+		}
+		b = &tmp;
+	} else if (b->pixel_mode != FT_PIXEL_MODE_GRAY) {
+		return NULL;
+	}
+	int bw = (int)b->width, bh = (int)b->rows;
+	uint8_t *p = xcalloc((size_t)(bw > 0 ? bw : 1) * (bh > 0 ? bh : 1), 1);
+	for (int y = 0; y < bh; y++)
+		for (int x = 0; x < bw; x++) {
+			uint8_t v = b->buffer[y * b->pitch + x];
+			p[y * bw + x] = mono && v ? 255 : v;
+		}
+	if (mono)
+		FT_Bitmap_Done(ft_lib, &tmp);
+	*w = bw > 0 ? bw : 1;
+	*h = bh > 0 ? bh : 1;
+	*left = slot->bitmap_left;
+	*top = slot->bitmap_top;
+	*advance = slot->advance.x / 64.f;
+	return p;
 }

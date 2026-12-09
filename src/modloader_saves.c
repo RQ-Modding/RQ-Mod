@@ -492,7 +492,7 @@ void rq_saves_on_game_delete(const char *filename)
 
 static int read_global(struct gsave *gs, const char *name_utf8, int *out)
 {
-	char *sjis = utf2sjis(name_utf8, 0);
+	char *sjis = rq_utf2sjis(name_utf8, 0);
 	int32_t i;
 	int found = 0;
 	if (!sjis)
@@ -747,7 +747,7 @@ int rq_saves_install(struct ain *ain)
 		return 1;
 	if (!ain)
 		return 0;
-	sjis = utf2sjis("T_Title@checkSelect", 0);
+	sjis = rq_utf2sjis("T_Title@checkSelect", 0);
 	fno = sjis ? ain_get_function(ain, sjis) : -1;
 	free(sjis);
 	if (fno < 0) {
@@ -813,7 +813,7 @@ static int vanilla_dir(char *out, size_t n)
 	if (!u)
 		return 0;
 	{
-		char *g = sjis2utf(config.game_name ? config.game_name : "Rance Quest", 0);
+		char *g = rq_sjis2utf(config.game_name ? config.game_name : "Rance Quest", 0);
 		snprintf(game, sizeof game, "%s", g ? g : "Rance Quest");
 		free(g);
 	}

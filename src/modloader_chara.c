@@ -118,7 +118,7 @@ static void wr32(uint8_t *p, int32_t v)
 
 static int find_fn(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int fno;
 	if (!sjis)
 		return -1;
@@ -129,7 +129,7 @@ static int find_fn(struct ain *a, const char *utf8)
 
 static int find_global(struct ain *a, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int g;
 	if (!sjis)
 		return -1;
@@ -151,7 +151,7 @@ static int find_local(struct ain *a, int fno, const char *ascii)
 
 static int find_local_utf8(struct ain *a, int fno, const char *utf8)
 {
-	char *sjis = utf2sjis(utf8, 0);
+	char *sjis = rq_utf2sjis(utf8, 0);
 	int i;
 	if (!sjis)
 		return -1;
@@ -265,7 +265,7 @@ static char *call_str_read(int fno, int id)
 	vm_call(fno, -1);
 	ret = stack_pop().i;
 	sj = heap_get_string(ret);
-	utf = sjis2utf(sj && sj->text ? sj->text : "", 0);
+	utf = rq_sjis2utf(sj && sj->text ? sj->text : "", 0);
 	heap_unref(ret);
 	if (!utf)
 		return strdup("");
@@ -279,7 +279,7 @@ static void call_str_set(int fno, int a, int b, const char *utf)
 	int slot, ret;
 	if (fno < 0)
 		return;
-	sj = utf2sjis(utf ? utf : "", 0);
+	sj = rq_utf2sjis(utf ? utf : "", 0);
 	if (!sj)
 		sj = strdup("");
 	s = make_string(sj, strlen(sj));
@@ -741,7 +741,7 @@ int rq_chara_install(struct ain *a)
 	g_m_skill = -1;
 	if (g_gi_chara >= 0) {
 		int st = a->globals[g_gi_chara].type.struc;
-		char *want = utf2sjis("スキル", 0);
+		char *want = rq_utf2sjis("スキル", 0);
 		if (want && st >= 0 && st < a->nr_structures) {
 			struct ain_struct *s = &a->structures[st];
 			for (int i = 0; i < s->nr_members; i++) {
