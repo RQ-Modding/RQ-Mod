@@ -197,11 +197,11 @@ end
 -- counted as spent, the money bar's number blinking, the purchase sound.
 local function buy(spec, st, en, row)
   local price = row.price
-  if not rq.ui.confirm("Purchase " .. row.name .. "?") then return end
+  if not rq.ui.confirm(priv.text("shop.purchase", { name = row.name })) then return end
   -- What may have changed while the question showed.
   if en.count ~= nil and en.count <= 0 then return end
   if rq.game.gold() < price then
-    rq.ui.notice("Not enough money.")
+    rq.ui.notice(priv.text("shop.no-money"))
     return
   end
   local ii, why = rq.item.give(row.no)
@@ -248,7 +248,7 @@ function ui.shop(spec)
   local key = "shop-" .. tostring(pid)
   local stock = spec.stock
   local gold = rq.game.gold()
-  local open = ui.page({ id = pid, title = spec.title or "Shop" }, function()
+  local open = ui.page({ id = pid, title = spec.title or priv.text("shop.title") }, function()
     -- The keeper, shrunk to fit the left side (never grown), standing on the page's foot.
     if spec.keeper then
       local w, h = hud.cg_size(spec.keeper)
@@ -266,7 +266,7 @@ function ui.shop(spec)
     if spec.sell ~= false then
       local tab = st.tab or 1
       local changed
-      tab, changed = ui.tabs({ "BUY", "SELL" }, tab, { x = LIST_X, y = TABS_Y, w = TAB_W, style = "town",
+      tab, changed = ui.tabs({ priv.text("shop.buy"), priv.text("shop.sell") }, tab, { x = LIST_X, y = TABS_Y, w = TAB_W, style = "town",
         id = key .. "-tab" })
       if changed then
         st.tab = tab
@@ -277,7 +277,7 @@ function ui.shop(spec)
     if selling then
       local rows = sell_rows(st)
       if #rows == 0 then
-        ui.label("Nothing to sell.", { x = LIST_X + 20, y = list_y + 20, w = 361 })
+        ui.label(priv.text("shop.nothing-to-sell"), { x = LIST_X + 20, y = list_y + 20, w = 361 })
       end
       local i, _, _, _, chosen = ui.item_list(rows, st.sell_at, { x = LIST_X, y = list_y, shown = SHOWN,
         style = "shop", id = key .. "-sell", keys = true })

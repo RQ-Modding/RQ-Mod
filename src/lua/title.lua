@@ -16,11 +16,44 @@
 local rq, ui, kit, priv = ...
 
 local URL = "https://discord.gg/maCKqfTGne"
-local QUESTION = "Open the official RQ MOD Discord server\nin your browser?\n" .. URL
 local BOX = 24 -- the button; the icon is 22 by 22 in its middle
 local GAP = 8  -- from the banner's text to the button
-local UPDATE = "Update available"
 local SIZE = 14 -- the banner's
+
+-- 2.91.0: the words are RQ MOD's own by key (xsystem4/lang/en.json).
+local function T(key, vars) return priv.text(key, vars) end
+
+-- The tip of "Update available": what is newer, from RQ Manager's file (rq.mod.updates), built again
+-- when the file's note or the language changes.
+local tip_of, tip_text
+local function update_tip(note)
+  local key = note .. "\0" .. rq.lang.current()
+  if tip_of == key then return tip_text end
+  local lines = {}
+  local ok, up = pcall(rq.mod.updates)
+  if ok and up then
+    if up.rqmod then
+      local d = priv.updates_day(up.rqmod.published or "")
+      lines[1] = T(d and "title.note.rqmod-day" or "title.note.rqmod", { version = up.rqmod.latest, day = d })
+    end
+    local listed = 0
+    for _, m in ipairs(up.mods or {}) do
+      if listed < 6 then
+        lines[#lines + 1] = T("title.note.mod", { mod = m.name or m.id, version = m.latest })
+        listed = listed + 1
+      end
+    end
+    if #(up.mods or {}) > listed then lines[#lines + 1] = T("title.note.more", { n = #up.mods - listed }) end
+  end
+  if #lines == 0 then
+    tip_text = note
+  else
+    lines[#lines + 1] = T("title.note.page")
+    tip_text = table.concat(lines, "\n")
+  end
+  tip_of = key
+  return tip_text
+end
 
 local asking = false
 local shown = false -- the title showed on the last update
@@ -46,6 +79,8 @@ rq.on_frame(function()
   local x = bx + bw + GAP
   local note = priv.updates_note and priv.updates_note()
   if note then
+    note = update_tip(note)
+    local UPDATE = T("title.update")
     local a = ui.theme.accent or ui.themes.config.accent
     local style = { size = SIZE, r = a.r, g = a.g, b = a.b }
     local w = math.ceil(rq.hud.text_width(UPDATE, style))
@@ -65,10 +100,10 @@ rq.on_frame(function()
     rq.hud.cg(x + 1, y + 1, icon)
     return
   end
-  if ui.icon_button(icon, { x = x, y = y, w = BOX, h = BOX, id = "rqmod-discord", label = "RQ MOD Discord",
-      tip = "The official RQ MOD server on Discord." }) then
+  if ui.icon_button(icon, { x = x, y = y, w = BOX, h = BOX, id = "rqmod-discord", label = T("title.discord.label"),
+      tip = T("title.discord.tip") }) then
     asking = true
-    local ok, yes = pcall(rq.ui.confirm, QUESTION)
+    local ok, yes = pcall(rq.ui.confirm, T("title.discord.question", { url = URL }))
     asking = false
     if not ok then error(yes, 0) end -- the HUD logs it; the icon works again on the next click
     if yes then kit.open_url(URL) end

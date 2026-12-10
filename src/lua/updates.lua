@@ -12,7 +12,33 @@ local rq, priv = ...
 local ui = rq.uikit
 
 local ERROR = { 255, 140, 120 }
-local QUESTION = "Open RQ Manager?\nIt installs the updates once the game is closed."
+
+-- 2.91.0: the page's words are RQ MOD's own by key (xsystem4/lang/en.json), the rows built again at a
+-- switch of language.
+local function T(key, vars) return priv.text(key, vars) end
+
+-- Why a mod did not load, as the loader words it (modloader.c's note_skips and load_mods), by key; a
+-- Lua error from the mod's own files stays as Lua words it.
+local WHY = {
+  { "^it needs RQ MOD (.+)$", "updates.why.version", "version" },
+  { "^its loader '(.*)' is not a version$", "updates.why.loader", "loader" },
+  { "^it conflicts with (.+)$", "updates.why.conflict", "mod" },
+  { "^it needs the mod (.+)$", "updates.why.dependency", "mod" },
+  { "^another folder has its id$", "updates.why.duplicate" },
+  { "^its dependencies go round in a circle$", "updates.why.cycle" },
+  { "^skipped$", "updates.why.skipped" },
+  { "^its mod%.json could not be read$", "updates.why.manifest" },
+  { "^a list in its mod%.json names more than 16 mods$", "updates.why.list" },
+  { "^it has no init%.lua$", "updates.why.no-init" },
+}
+
+local function why_text(why)
+  for _, w in ipairs(WHY) do
+    local v = why:match(w[1])
+    if v then return T(w[2], w[3] and { [w[3]] = v } or nil) end
+  end
+  return why
+end
 
 local view -- what the page shows, built by build()
 local asking = false
@@ -45,22 +71,21 @@ local function mod_row(m)
   local text = m.name .. (m.version and (" " .. m.version) or "")
   local color, rank
   if m.latest then
-    local out = m.latest .. " is out"
     local d = day(m.published)
-    if d then out = out .. " (" .. d .. ")" end
+    local out = T(d and "updates.row.newer-day" or "updates.row.newer", { mod = text, latest = m.latest, day = d })
     if m.latest_loader and newer(m.latest_loader, rq.version) then
-      out = out .. ", needs RQ MOD " .. m.latest_loader
+      out = T("updates.row.needs", { row = out, loader = m.latest_loader })
     end
-    text, color, rank = text .. ", " .. out, accent(), 1
+    text, color, rank = out, accent(), 1
   elseif not m.loaded and m.why then
-    text, color, rank = text .. ", did not load: " .. m.why, ERROR, 2
+    text, color, rank = T("updates.row.failed", { mod = text, why = why_text(m.why) }), ERROR, 2
   else
     rank = 3
   end
   local tip = {}
-  if m.author then tip[#tip + 1] = "By " .. m.author .. "." end
+  if m.author then tip[#tip + 1] = T("updates.by", { author = m.author }) end
   if m.description then tip[#tip + 1] = m.description end
-  if m.notes then tip[#tip + 1] = "Release notes: " .. m.notes end
+  if m.notes then tip[#tip + 1] = T("updates.notes", { notes = m.notes }) end
   return { text = text, id = m.id, color = color, tip = #tip > 0 and table.concat(tip, "\n") or nil,
     rank = rank, key = m.name:lower() }
 end
@@ -71,22 +96,22 @@ local function build()
   v.file = up ~= nil
   if up then
     local d = day(up.checked)
-    v.checked = "RQ Manager looked on " .. (d or up.checked or "a day not given")
-      .. (up.from_cache and ", from the list it had saved" or "") .. "."
+    v.checked = T(up.from_cache and "updates.looked-saved" or "updates.looked",
+      { day = d or up.checked or T("updates.no-day") })
     if up.rqmod then
       local r = up.rqmod
       local pd = day(r.published)
-      v.rqmod = "RQ MOD " .. r.latest .. " is out" .. (pd and (" (" .. pd .. ")") or "") .. "."
-      v.rqmod_notes = r.notes and ("Release notes: " .. r.notes) or nil
+      v.rqmod = T(pd and "updates.rqmod.out-day" or "updates.rqmod.out", { version = r.latest, day = pd })
+      v.rqmod_notes = r.notes and T("updates.notes", { notes = r.notes }) or nil
     else
-      v.rqmod_same = "RQ Manager knows of no newer RQ MOD."
+      v.rqmod_same = T("updates.rqmod.same")
     end
   else
     local problem = priv.updates_problem()
     if problem then
-      v.checked = "RQ Manager's file is not read: " .. problem .. ". Open RQ Manager again."
+      v.checked = T("updates.not-read", { problem = problem })
     else
-      v.checked = "RQ Manager has not looked yet: it looks each time it opens."
+      v.checked = T("updates.not-looked")
     end
   end
   for _, id in ipairs(priv.updates_found()) do
@@ -102,10 +127,10 @@ local function build()
     return a.key < b.key
   end)
   local n = #v.rows
-  local parts = { n == 1 and "1 mod" or (n .. " mods") }
-  if v.newer > 0 then parts[#parts + 1] = v.newer .. " with a newer release" end
-  if v.failed > 0 then parts[#parts + 1] = v.failed .. " not loaded" end
-  v.summary = n == 0 and "No mods in the mods folder." or table.concat(parts, ", ") .. "."
+  local parts = { n == 1 and T("updates.count.one") or T("updates.count.many", { n = n }) }
+  if v.newer > 0 then parts[#parts + 1] = T("updates.count.newer", { n = v.newer }) end
+  if v.failed > 0 then parts[#parts + 1] = T("updates.count.failed", { n = v.failed }) end
+  v.summary = n == 0 and T("updates.none") or table.concat(parts, ", ") .. "."
   v.manager = priv.manager_exe()
   view = v
 end
@@ -129,7 +154,7 @@ end
 local function open_manager(path)
   if asking then return end
   asking = true
-  local ok, yes = pcall(rq.ui.confirm, QUESTION .. "\n" .. path_lines(path))
+  local ok, yes = pcall(rq.ui.confirm, T("updates.question") .. "\n" .. path_lines(path))
   asking = false
   if not ok then
     rq.log("updates: the question: " .. tostring(yes))
@@ -138,7 +163,7 @@ local function open_manager(path)
   if not yes then return end
   local started, why = priv.open_manager()
   if not started then
-    pcall(rq.ui.notice, "RQ Manager could not be started:\n" .. tostring(why) .. ".")
+    pcall(rq.ui.notice, T("updates.not-started", { why = tostring(why) }))
   end
 end
 
@@ -175,14 +200,18 @@ local function draw(_, box)
   if view.manager then
     local bw = 220
     ui.label(view.checked, { x = x, y = fy, w = w - bw - 16, h = 40, size = 15, id = "rqmod-checked" })
-    if ui.button("Open RQ Manager", { x = x + w - bw, y = fy, w = bw, id = "open-manager",
-        tip = "Starts RQ Manager on this game folder:\n" .. view.manager }) then
+    if ui.button(T("updates.open"), { x = x + w - bw, y = fy, w = bw, id = "open-manager",
+        tip = T("updates.open.tip", { path = view.manager }) }) then
       open_manager(view.manager)
     end
   else
     ui.label(view.checked, { x = x, y = fy, w = w, h = 40, size = 15, id = "rqmod-checked" })
   end
 end
+
+-- A switch of language builds the rows again when the page next draws.
+priv.lang_own = priv.lang_own or {}
+table.insert(priv.lang_own, function() view = nil end)
 
 priv.config_engine_page({
   id = "rqmod",

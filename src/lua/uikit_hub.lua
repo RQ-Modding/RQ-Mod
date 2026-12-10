@@ -3,7 +3,7 @@
 -- button and a page that covers the hub. Built from the game's own CGs (cgdump 10000 to 11430)
 -- and its font (font = "game"), with the numbers from its code (T_Castle, T_QuestList, T_Sort,
 -- T_ScrollBar, C_Town).
-local rq, ui, kit = ...
+local rq, ui, kit, priv = ...
 local hud, input = rq.hud, rq.input
 local interact, show, place, play = kit.interact, kit.show, kit.place, kit.play
 local with, id_of, inside, pulse, text_w = kit.with, kit.id_of, kit.inside, kit.pulse, kit.text_w
@@ -890,7 +890,7 @@ function ui.options(items, o)
     end
   end
   local back = o.back
-  if back == true then back = "Return" end
+  if back == true then back = priv.game_text("Return") end -- 2.91.0: a pack's word for the game's
   if back then
     rows[#rows + 1] = { kind = "sep" }
     rows[#rows + 1] = { kind = "button", text = back, id = 0, back = true }

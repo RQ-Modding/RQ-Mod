@@ -10918,7 +10918,23 @@ function camera.get() end
 ---
 ---* a scene's lines: `{ "format": 1, "scene": "アリス／１１５", "lines": { KEY: TEXT, ... } }`, where
 ---  `scene` is the game's scene, as `rq.game.texts` gives a line's `where`;
----* texts of the code: `{ "format": 1, "texts": { KEY: TEXT, ... } }`.
+---* texts of the code: `{ "format": 1, "texts": { KEY: TEXT, ... } }`;
+---* a mod's texts and its scene files' lines (since 2.91.0): `{ "format": 1, "mod": "my-mod",
+---  "texts": { NAME: TEXT, ... }, "scenes": { FILE: { KEY: TEXT, ... }, ... } }`, where `mod` is the
+---  mod's id, `texts` its texts by the names it gives `rq.lang.text`, and `scenes` its scene files'
+---  lines, each file by its path in the mod as `rq.scene.file` takes it, each line by its key. A
+---  file for a mod that is not loaded is left out, so a pack may carry every mod it translates; the
+---  mod's own `lang/<code>.json` wins over it. In a pack whose folder is `lang`, its mod's own
+---  `lang/en.json` and `lang/<code>.json` are the mod's texts (`rq.lang.text`), not the pack's files.
+---
+---RQ MOD's own texts (Config's Other 2 and its Mods tab's RQ MOD page, the title's links and their
+---questions, the settings pages' and the shop's words) are the mod `rqmod`, their English in the
+---game folder's `xsystem4/lang/en.json`. RQ MOD's copies of the game's own words (the dialogs' Yes
+---and No, the vault's filters, Default Sort) take a pack's text for the game's word.
+---
+---A mod's scene file shows its lines in the language, and every other text it shows (a speaker's
+---name, a choice's rows and comments, a place's name, the credits): each by the key of its English
+---as written in the file, before its values (`{name}`), as `rq.lang.key` gives it.
 ---
 ---A key is the English text's `rq.lang.key`: 16 hexadecimal digits, so a pack holds none of the
 ---game's English. A text is UTF-8 with the characters the game's text can hold (Shift JIS's, and
@@ -10938,6 +10954,7 @@ function camera.get() end
 ---JSON), about 20 MB more memory; the game's code is read once at the first (20 to 30 ms).
 ---
 ---Since: 2.90.0
+---Changed: 2.91.0 A mod's texts and its scene files' lines, in a pack and in the mod's own files.
 ---
 ---```lua
 ------ init.lua of a language pack
@@ -10967,7 +10984,7 @@ local lang = {}
 ---@field code string The language's code; `en` for the game's English.
 ---@field name string Its name in itself.
 ---@field mod? string The mod of its first pack; nil for English.
----@field mods? string Every mod with a pack of it, in load order, by commas.
+---@field mods? string[] Every mod with a pack of it, in load order.
 ---@field credits? string Its first pack's credits, when it has some.
 ---@field lines? integer For the language in use: the lines of the game's scenes it changed.
 ---@field texts? integer For the language in use: the places in the game's code whose text it changed.
@@ -10975,6 +10992,8 @@ local lang = {}
 ---@field refused? integer For the language in use: its texts left out for their format codes (`%d`, `%s`), unlike the English.
 ---@field unused? integer For the language in use: its keys found nowhere in the game.
 ---@field named? integer For the language in use: its texts the game uses as names or never shows, left in English.
+---@field mod_texts? integer For the language in use: the mods' texts it has, from its packs and the mods' own `lang/<code>.json`. Since 2.91.0.
+---@field mod_lines? integer For the language in use: the lines of mods' scene files it has. Since 2.91.0.
 
 ---What an `rq.lang.on_change` callback gets.
 ---
@@ -11038,6 +11057,49 @@ function lang.list() end
 ---@param text string The English text, in UTF-8.
 ---@return string key 16 hexadecimal digits.
 function lang.key(text) end
+
+---Returns one of the mod's own texts in the language in use.
+---
+---A mod that wants its texts translated gives each a name and asks for it where it shows it:
+---`rq.lang.text("greeting", "Hello, {name}!", { name = who })`. The text is, in order: the
+---language's, from the mod's own `lang/<code>.json` or else a pack's file for the mod; else
+---`default`; else the mod's `lang/en.json`; else the key itself. In the text, `{name}` takes the
+---value of that name in `vars` (a whole number without a decimal point), a brace written twice is
+---one brace, and a name `vars` lacks stays as written; without `vars` the text is shown as it is.
+---
+---A mod's own files are `{ "format": 1, "texts": { NAME: TEXT, ... } }`: `lang/en.json`, its
+---English, which tools read as the list of the mod's texts to translate, and `lang/<code>.json` for
+---each language the mod translates itself. A language pack translates other mods in files that name
+---them (see `rq.lang`). A language needs a pack of its code to be picked.
+---
+---Ask for a text when it is shown: at the top level of `init.lua` the language is not in place yet,
+---so the answer there is English. A switch of language runs the `rq.lang.on_change` callbacks, the
+---time to build again what the mod made ahead with its texts (a picture, a page's rows).
+---
+---Each answer is kept until the language changes, so a call costs a table look-up: about half a
+---microsecond, and under 2 with values to fill, which are filled at each call. A mod's
+---`lang/en.json` is read when it first asks.
+---
+---Raises an error for a key that is not a text of 1 to 128 bytes or that holds a control
+---character, a default that is not a text, `vars` that is not a table, or a call from outside a
+---mod.
+---
+---Since: 2.91.0
+---
+---```lua
+----- lang/en.json: { "format": 1, "texts": { "found": "Found {n} items." } }
+----- lang/pt-BR.json: { "format": 1, "texts": { "found": "{n} itens encontrados." } }
+---rq.config.page({ id = "loot", title = "Loot", draw = function(ui)
+---  ui.label(rq.lang.text("found", { n = #found }))  -- asked as the page draws
+---end })
+---```
+---@param key string The text's name, 1 to 128 bytes, such as `found` or `page.title`.
+---@param default? string Its English, shown when the language has none; nil for the mod's `lang/en.json`.
+---@param vars? table<string, any> The values for the `{name}` in the text.
+---@return string text The text.
+---@overload fun(key: string, vars: table<string, any>): string
+---@see rq.lang.on_change
+function lang.text(key, default, vars) end
 
 ---Puts the game in a language and keeps it as the player's pick, as Config's Language does.
 ---
@@ -11272,6 +11334,7 @@ function scene.active() end
 ---Changed: 2.79.0 The `credits` step.
 ---Changed: 2.82.0 The `fight` and `item` steps, and a line's `voice`.
 ---Changed: 2.83.0 The `camera` step.
+---Changed: 2.91.0 Its lines and other texts show in the language in use (see `rq.lang`).
 ---
 ---```lua
 ----- scenes/delivery.json:
@@ -13578,7 +13641,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.90.0"
+rq.version = "2.91.0"
 
 rq.units = units
 rq.items = items

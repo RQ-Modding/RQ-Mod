@@ -34,6 +34,13 @@
  * the game's own text) and after it, and at a switch. lang.lua then has the game build its items'
  * and characters' texts again as it does at each load.
  *
+ * The mods' own texts (2.91.0): a pack's file with "mod" holds that mod's texts by name ("texts")
+ * and its scene files' texts by key ("scenes", each file by its path in the mod), and a mod's own
+ * lang/<code>.json the same, which wins; a file for a mod not loaded is left out. They go into the
+ * dictionary's table of the mods' texts (struct mtable), kept in UTF-8. Each mod's lang/en.json is
+ * read when it first asks (en_of), RQ MOD's own ("rqmod") from the exe (dist/xsystem4/lang/en.json,
+ * built in by meson). lang.lua's rq.lang.text and scene_file.lua's lines ask them through priv.
+ *
  * Costs: nothing for English. With a language, its files read and the walk at the start, the
  * dictionary kept (each text in the game's bytes), the held strings looked up at each load and
  * save. */
@@ -124,6 +131,135 @@ static struct pack g_packs[LANG_PACKS_MAX];
 static int g_npacks;
 static bool g_open = true; /* packs are taken while the mods load */
 
+/* ---- mods' texts (2.91.0) ----
+ *
+ * A mod's texts by its own keys (rq.lang.text) and its scene files' lines by the game's keys, in
+ * the mod's own text (UTF-8): from a pack's file that names the mod ("mod") and from the mod's own
+ * lang/<code>.json, which wins; the English from its lang/en.json, read when the mod first asks. RQ
+ * MOD's own texts are the mod "rqmod", their English the file built into the exe. A scene file's
+ * line is kept under "\1<file>\1<key>" and the file itself under "\1<file>", so a scene file with
+ * no lines in the language costs one look. */
+
+#define MOD_KEY_MAX 128
+
+struct mtext {
+	uint64_t h;
+	char *mod, *key, *text;
+};
+
+struct mtable {
+	struct mtext *e;
+	uint32_t cap, n;
+};
+
+static uint64_t mt_hash(const char *mod, const char *key)
+{
+	uint64_t h = fnv(mod, strlen(mod));
+	h ^= 0xff;
+	h *= 0x100000001b3ull;
+	for (const char *p = key; *p; p++) {
+		h ^= (unsigned char)*p;
+		h *= 0x100000001b3ull;
+	}
+	return h;
+}
+
+static struct mtext *mt_find(struct mtable *t, const char *mod, const char *key)
+{
+	if (!t || !t->cap)
+		return NULL;
+	uint64_t h = mt_hash(mod, key);
+	for (uint32_t i = (uint32_t)(h ^ (h >> 31)) & (t->cap - 1);; i = (i + 1) & (t->cap - 1)) {
+		struct mtext *e = &t->e[i];
+		if (!e->mod)
+			return NULL;
+		if (e->h == h && !strcmp(e->mod, mod) && !strcmp(e->key, key))
+			return e;
+	}
+}
+
+/* true when it took the place of a text with the same key */
+static bool mt_put(struct mtable *t, const char *mod, const char *key, const char *text)
+{
+	if ((t->n + 1) * 2 > t->cap) {
+		uint32_t cap = t->cap ? t->cap * 2 : 64;
+		struct mtext *old = t->e;
+		uint32_t ocap = t->cap;
+		t->e = xcalloc(cap, sizeof *t->e);
+		t->cap = cap;
+		for (uint32_t i = 0; i < ocap; i++) {
+			if (!old[i].mod)
+				continue;
+			uint32_t j = (uint32_t)(old[i].h ^ (old[i].h >> 31)) & (cap - 1);
+			while (t->e[j].mod)
+				j = (j + 1) & (cap - 1);
+			t->e[j] = old[i];
+		}
+		free(old);
+	}
+	uint64_t h = mt_hash(mod, key);
+	uint32_t i = (uint32_t)(h ^ (h >> 31)) & (t->cap - 1);
+	while (t->e[i].mod && !(t->e[i].h == h && !strcmp(t->e[i].mod, mod) && !strcmp(t->e[i].key, key)))
+		i = (i + 1) & (t->cap - 1);
+	struct mtext *e = &t->e[i];
+	if (e->mod) {
+		free(e->text);
+		e->text = xstrdup(text);
+		return true;
+	}
+	e->h = h;
+	e->mod = xstrdup(mod);
+	e->key = xstrdup(key);
+	e->text = xstrdup(text);
+	t->n++;
+	return false;
+}
+
+static void mt_free(struct mtable *t)
+{
+	for (uint32_t i = 0; i < t->cap; i++) {
+		if (!t->e[i].mod)
+			continue;
+		free(t->e[i].mod);
+		free(t->e[i].key);
+		free(t->e[i].text);
+	}
+	free(t->e);
+	memset(t, 0, sizeof *t);
+}
+
+/* A scene file's path as a mod gives it, in one form: "/" between folders, no "./" in front, the
+ * letters A to Z small (Windows finds a file either way). */
+static void norm_file(const char *in, char *out, size_t n)
+{
+	while (in[0] == '.' && (in[1] == '/' || in[1] == '\\'))
+		in += 2;
+	size_t i = 0;
+	for (; in[i] && i + 1 < n; i++) {
+		char c = in[i];
+		out[i] = c == '\\' ? '/' : (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+	}
+	out[i] = 0;
+}
+
+static bool mod_loaded(const char *id)
+{
+	if (!strcmp(id, "rqmod"))
+		return true;
+	for (int i = 0; i < rq_mod_count(); i++)
+		if (!strcmp(rq_mod_id(i), id))
+			return true;
+	return false;
+}
+
+static const char *mod_dir_of(const char *id)
+{
+	for (int i = 0; i < rq_mod_count(); i++)
+		if (!strcmp(rq_mod_id(i), id))
+			return rq_mod_dir(i);
+	return NULL;
+}
+
 /* ---- the dictionary ---- */
 
 struct entry {
@@ -144,6 +280,9 @@ struct dict {
 	uint8_t *ramb;
 	uint32_t rcap;
 	bool reversed;
+	/* 2.91.0: the mods' texts and their scene files' lines in this language */
+	struct mtable mt;
+	int mod_texts, mod_lines, mods_absent;
 };
 
 static struct dict *g_dict;       /* the language applied; NULL for English */
@@ -224,6 +363,7 @@ static void dict_free(struct dict *d)
 	free(d->rhash);
 	free(d->rkey);
 	free(d->ramb);
+	mt_free(&d->mt);
 	free(d);
 }
 
@@ -233,6 +373,7 @@ struct reading {
 	struct dict *d;
 	const char *mod;
 	int logged;
+	const char *own_code; /* a pack in its mod's lang folder: lang/en.json and lang/<code>.json skipped */
 };
 
 static void read_note(struct reading *r, const char *fmt, ...)
@@ -271,35 +412,107 @@ static char *game_bytes(const char *utf, size_t *n)
 	return sjis;
 }
 
-static void read_file(struct reading *r, const char *path, const char *rel)
+/* A file of a mod's texts and scene files' lines: in a pack, it names the mod ("mod"); the mod's own
+ * lang/<code>.json is its own (own, the mod's id). A pack's file for a mod that is not loaded is
+ * counted, not a problem: a pack may carry every mod of the catalog. */
+static void read_mod_file(struct reading *r, cJSON *root, const char *rel, const char *own)
 {
-	FILE *f = rq_fopen(path, "rb");
-	if (!f) {
-		read_note(r, "%s cannot be read", rel);
+	cJSON *jm = cJSON_GetObjectItem(root, "mod");
+	const char *mod = own;
+	struct dict *d = r->d;
+	for (cJSON *k = root->child; k; k = k->next) {
+		if (strcmp(k->string, "$schema") && strcmp(k->string, "format") && strcmp(k->string, "mod")
+		    && strcmp(k->string, "texts") && strcmp(k->string, "scenes"))
+			read_note(r, "%s: unknown key \"%s\" in a mod's file, left out", rel, k->string);
+	}
+	if (jm) {
+		if (!cJSON_IsString(jm) || !jm->valuestring[0]) {
+			read_note(r, "%s: \"mod\" must be a mod's id", rel);
+			return;
+		}
+		if (own && strcmp(own, jm->valuestring)) {
+			read_note(r, "%s: \"mod\" names %s, not this mod (%s)", rel, jm->valuestring, own);
+			return;
+		}
+		mod = jm->valuestring;
+	}
+	if (!own && !mod_loaded(mod)) {
+		d->mods_absent++;
 		return;
 	}
-	fseek(f, 0, SEEK_END);
-	long size = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	if (size < 0 || size > LANG_FILE_MAX) {
-		fclose(f);
-		read_note(r, "%s %s", rel, size < 0 ? "cannot be read" : "is larger than 16 MB");
-		return;
+	cJSON *texts = cJSON_GetObjectItem(root, "texts");
+	cJSON *scenes = cJSON_GetObjectItem(root, "scenes");
+	if (texts && !cJSON_IsObject(texts)) {
+		read_note(r, "%s: \"texts\" must be an object of keys and texts", rel);
+		texts = NULL;
 	}
-	char *buf = xmalloc((size_t)size + 1);
-	if (fread(buf, 1, (size_t)size, f) != (size_t)size) {
-		fclose(f);
-		free(buf);
-		read_note(r, "%s cannot be read", rel);
-		return;
+	if (scenes && !cJSON_IsObject(scenes)) {
+		read_note(r, "%s: \"scenes\" must be an object of scene files and their lines", rel);
+		scenes = NULL;
 	}
-	fclose(f);
-	buf[size] = 0;
-	const char *text = buf;
-	if (size >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF)
-		text += 3;
+	if (!texts && !scenes && !cJSON_GetObjectItem(root, "texts") && !cJSON_GetObjectItem(root, "scenes"))
+		read_note(r, "%s: a mod's file needs \"texts\" or \"scenes\"", rel);
+	for (cJSON *k = texts ? texts->child : NULL; k; k = k->next) {
+		size_t kn = strlen(k->string);
+		bool ok = kn > 0 && kn <= MOD_KEY_MAX;
+		for (size_t i = 0; ok && i < kn; i++)
+			ok = (unsigned char)k->string[i] >= 0x20;
+		if (!ok) {
+			read_note(r, "%s: \"%s\" is not a key (1 to %d bytes, no control character)", rel, k->string, MOD_KEY_MAX);
+			continue;
+		}
+		if (!cJSON_IsString(k) || !k->valuestring) {
+			read_note(r, "%s: %s's text is not a text", rel, k->string);
+			continue;
+		}
+		if (mt_put(&d->mt, mod, k->string, k->valuestring)) {
+			if (!own)
+				d->twice++;
+		} else {
+			d->mod_texts++;
+		}
+	}
+	for (cJSON *f = scenes ? scenes->child : NULL; f; f = f->next) {
+		char file[RQ_PATH_MAX], key[RQ_PATH_MAX + 24];
+		if (!f->string[0] || !cJSON_IsObject(f)) {
+			read_note(r, "%s: scenes' \"%s\" must be a scene file's path and an object of keys and lines", rel, f->string);
+			continue;
+		}
+		norm_file(f->string, file, sizeof file);
+		snprintf(key, sizeof key, "\1%s", file);
+		mt_put(&d->mt, mod, key, "");
+		for (cJSON *k = f->child; k; k = k->next) {
+			uint64_t lk;
+			size_t n;
+			if (!parse_key(k->string, &lk)) {
+				read_note(r, "%s: %s: \"%s\" is not a key (16 hexadecimal digits)", rel, f->string, k->string);
+				continue;
+			}
+			if (!cJSON_IsString(k) || !k->valuestring) {
+				read_note(r, "%s: %s: %s's line is not a text", rel, f->string, k->string);
+				continue;
+			}
+			/* a scene file's line is shown by the game's message window, in its bytes */
+			char *sjis = game_bytes(k->valuestring, &n);
+			if (!sjis) {
+				read_note(r, "%s: %s: %s's line holds a character the game's text cannot hold", rel, f->string, k->string);
+				continue;
+			}
+			free(sjis);
+			snprintf(key, sizeof key, "\1%s\1%016llx", file, (unsigned long long)lk);
+			if (mt_put(&d->mt, mod, key, k->valuestring)) {
+				if (!own)
+					d->twice++;
+			} else {
+				d->mod_lines++;
+			}
+		}
+	}
+}
+
+static void read_text(struct reading *r, const char *text, const char *rel, const char *own)
+{
 	cJSON *root = cJSON_Parse(text);
-	free(buf);
 	if (!root || !cJSON_IsObject(root)) {
 		read_note(r, "%s is not a JSON object", rel);
 		cJSON_Delete(root);
@@ -314,6 +527,10 @@ static void read_file(struct reading *r, const char *path, const char *rel)
 	cJSON *list;
 	if (!fmt || !cJSON_IsNumber(fmt) || fmt->valuedouble != 1) {
 		read_note(r, "%s: \"format\" must be 1", rel);
+		goto done;
+	}
+	if (own || cJSON_GetObjectItem(root, "mod")) {
+		read_mod_file(r, root, rel, own);
 		goto done;
 	}
 	for (cJSON *k = root->child; k; k = k->next) {
@@ -346,7 +563,7 @@ static void read_file(struct reading *r, const char *path, const char *rel)
 			read_note(r, "%s: \"lines\" without \"scene\", left out", rel);
 		list = texts;
 		if (!list || !cJSON_IsObject(list)) {
-			read_note(r, "%s: needs \"texts\" (or \"scene\" and \"lines\")", rel);
+			read_note(r, "%s: needs \"texts\" (or \"scene\" and \"lines\", or \"mod\")", rel);
 			goto done;
 		}
 	}
@@ -363,7 +580,7 @@ static void read_file(struct reading *r, const char *path, const char *rel)
 		}
 		char *sjis = game_bytes(k->valuestring, &n);
 		if (!sjis) {
-			read_note(r, "%s: %s's text holds a character the game's text cannot", rel, k->string);
+			read_note(r, "%s: %s's text holds a character the game's text cannot hold", rel, k->string);
 			continue;
 		}
 		dict_put(r->d, fn, key, sjis, n);
@@ -371,6 +588,38 @@ static void read_file(struct reading *r, const char *path, const char *rel)
 	}
 done:
 	cJSON_Delete(root);
+}
+
+/* own: the mod's id for its own lang/<code>.json, NULL for a pack's file */
+static void read_file(struct reading *r, const char *path, const char *rel, const char *own)
+{
+	FILE *f = rq_fopen(path, "rb");
+	if (!f) {
+		read_note(r, "%s cannot be read", rel);
+		return;
+	}
+	fseek(f, 0, SEEK_END);
+	long size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (size < 0 || size > LANG_FILE_MAX) {
+		fclose(f);
+		read_note(r, "%s %s", rel, size < 0 ? "cannot be read" : "is larger than 16 MB");
+		return;
+	}
+	char *buf = xmalloc((size_t)size + 1);
+	if (fread(buf, 1, (size_t)size, f) != (size_t)size) {
+		fclose(f);
+		free(buf);
+		read_note(r, "%s cannot be read", rel);
+		return;
+	}
+	fclose(f);
+	buf[size] = 0;
+	const char *text = buf;
+	if (size >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF)
+		text += 3;
+	read_text(r, text, rel, own);
+	free(buf);
 }
 
 static bool ends_json(const char *name)
@@ -401,13 +650,37 @@ static void read_dir(struct reading *r, const char *dir, const char *rel, int de
 			if (depth < 8)
 				read_dir(r, path, sub, depth + 1);
 		} else if (ends_json(name)) {
-			read_file(r, path, sub);
+			/* 2.91.0: the mod's own texts beside a pack in its lang folder are not the pack's */
+			char ownf[LANG_CODE_MAX + 8];
+			snprintf(ownf, sizeof ownf, "%s.json", r->own_code ? r->own_code : "");
+			if (depth == 0 && r->own_code && (!_stricmp(name, "en.json") || !_stricmp(name, ownf)))
+				continue;
+			read_file(r, path, sub, NULL);
 		}
 	} while (FindNextFileW(h, &fd));
 	FindClose(h);
 #else
 	(void)r; (void)dir; (void)rel; (void)depth;
 #endif
+}
+
+/* Two paths of one folder: either slash, any case, no slash at the end. */
+static bool same_path(const char *a, const char *b)
+{
+	size_t na = strlen(a), nb = strlen(b);
+	while (na && (a[na - 1] == '/' || a[na - 1] == '\\'))
+		na--;
+	while (nb && (b[nb - 1] == '/' || b[nb - 1] == '\\'))
+		nb--;
+	if (na != nb)
+		return false;
+	for (size_t i = 0; i < na; i++) {
+		char x = a[i] == '/' ? '\\' : (char)tolower((unsigned char)a[i]);
+		char y = b[i] == '/' ? '\\' : (char)tolower((unsigned char)b[i]);
+		if (x != y)
+			return false;
+	}
+	return true;
 }
 
 static bool has_pack(const char *code)
@@ -428,7 +701,14 @@ static struct dict *read_language(const char *code, int *ms)
 	for (int i = 0; i < g_npacks; i++) {
 		if (strcmp(g_packs[i].code, code))
 			continue;
-		struct reading r = { d, g_packs[i].mod, 0 };
+		struct reading r = { d, g_packs[i].mod, 0, NULL };
+		const char *dir = mod_dir_of(g_packs[i].mod);
+		char lang_dir[RQ_PATH_MAX];
+		if (dir) {
+			snprintf(lang_dir, sizeof lang_dir, "%s\\lang", dir);
+			if (same_path(lang_dir, g_packs[i].folder))
+				r.own_code = code;
+		}
 		int before = d->files;
 		read_dir(&r, g_packs[i].folder, "", 0);
 		if (d->files == before)
@@ -436,11 +716,78 @@ static struct dict *read_language(const char *code, int *ms)
 		snprintf(mods + strlen(mods), sizeof mods - strlen(mods), "%s%s", packs ? ", " : "", g_packs[i].mod);
 		packs++;
 	}
+	/* 2.91.0: each mod's own lang/<code>.json, over the packs' texts for it */
+	int own = 0;
+#ifdef _WIN32
+	for (int i = 0; i < rq_mod_count(); i++) {
+		char path[RQ_PATH_MAX], rel[64];
+		snprintf(path, sizeof path, "%s\\lang\\%s.json", rq_mod_dir(i), code);
+		unsigned long attrs = rq_file_attrs(path);
+		if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
+			continue;
+		snprintf(rel, sizeof rel, "lang/%s.json", code);
+		struct reading r = { d, rq_mod_id(i), 0, NULL };
+		read_file(&r, path, rel, rq_mod_id(i));
+		own++;
+	}
+#endif
 	*ms = (int)(SDL_GetTicks() - t0);
 	rq_log("rq.lang: %s read from %d pack%s (%s) in %d ms: %d files, %d lines, %d texts%s",
 	       code, packs, packs == 1 ? "" : "s", mods, *ms, d->files, d->lines, d->texts,
 	       d->twice ? ", some keys given again by a later file or pack" : "");
+	if (d->mod_texts || d->mod_lines || d->mods_absent || own)
+		rq_log("rq.lang: %s: the mods' own: %d texts, %d lines of scene files, %d from a mod's own lang/%s.json; "
+		       "%d file%s for mods not loaded, left out",
+		       code, d->mod_texts, d->mod_lines, own, code, d->mods_absent, d->mods_absent == 1 ? "" : "s");
 	return d;
+}
+
+/* ---- the mods' English (2.91.0) ---- */
+
+/* lang/en.json of each mod that asked, and RQ MOD's built into the exe; a mod's is read when it first
+ * asks (a marker "\2" for a mod read, with a file or not). While the mods load, a mod's folder is
+ * found from the calling mod (L), as the list of loaded mods is made after them. */
+static struct dict *g_endict;
+
+extern const char rq_lang_en_json[];
+extern const unsigned rq_lang_en_json_len;
+
+static struct mtable *en_of(lua_State *L, const char *mod)
+{
+	if (!g_endict) {
+		g_endict = xcalloc(1, sizeof *g_endict);
+		snprintf(g_endict->code, sizeof g_endict->code, "en");
+	}
+	struct mtable *t = &g_endict->mt;
+	if (mt_find(t, mod, "\2"))
+		return t;
+	struct reading r = { g_endict, mod, 0, NULL };
+	if (!strcmp(mod, "rqmod")) {
+		mt_put(t, mod, "\2", "");
+		read_text(&r, rq_lang_en_json, "xsystem4/lang/en.json", mod);
+		return t;
+	}
+#ifdef _WIN32
+	char path[RQ_PATH_MAX];
+	const char *dir = mod_dir_of(mod);
+	const char *caller = L ? rq_lua_caller_mod(L) : NULL;
+	if (dir)
+		snprintf(path, sizeof path, "%s\\lang\\en.json", dir);
+	else if (!caller || strcmp(caller, mod) || !rq_sandbox_resolve(L, "lang/en.json", path, (int)sizeof path))
+		return t;   /* not known yet: asked again later */
+	mt_put(t, mod, "\2", "");
+	unsigned long attrs = rq_file_attrs(path);
+	if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+		read_file(&r, path, "lang/en.json", mod);
+#endif
+	return t;
+}
+
+/* The English read again when it is next asked for (rqmod-ctl lang reload). */
+static void en_forget(void)
+{
+	dict_free(g_endict);
+	g_endict = NULL;
 }
 
 /* ---- applying a language ---- */
@@ -997,6 +1344,8 @@ static int l_list(lua_State *L)
 			set_int(L, "refused", g_last.refused);
 			set_int(L, "unused", g_last.unused);
 			set_int(L, "named", g_last.named);
+			set_int(L, "mod_texts", g_dict->mod_texts);
+			set_int(L, "mod_lines", g_dict->mod_lines);
 		}
 		lua_rawseti(L, -2, ++row);
 	}
@@ -1065,6 +1414,9 @@ static int l_stats(lua_State *L)
 		set_int(L, "bad", g_dict->bad);
 		set_int(L, "keys_lines", g_dict->lines);
 		set_int(L, "keys_texts", g_dict->texts);
+		set_int(L, "mod_texts", g_dict->mod_texts);
+		set_int(L, "mod_lines", g_dict->mod_lines);
+		set_int(L, "mods_absent", g_dict->mods_absent);
 	}
 	return 1;
 }
@@ -1076,7 +1428,7 @@ static int l_key(lua_State *L)
 	const char *utf = luaL_checklstring(L, 1, &n);
 	char *sjis = rq_utf2sjis(utf, n);
 	if (!sjis)
-		return luaL_error(L, "the text holds a character the game's text cannot");
+		return luaL_error(L, "the text holds a character the game's text cannot hold");
 	char buf[20];
 	snprintf(buf, sizeof buf, "%016llx", (unsigned long long)fnv(sjis, strlen(sjis)));
 	free(sjis);
@@ -1084,8 +1436,109 @@ static int l_key(lua_State *L)
 	return 1;
 }
 
+/* lang_text(mod, key) -> the text in the language applied or nil, the mod's English or nil
+ * (2.91.0). */
+static int l_text(lua_State *L)
+{
+	const char *mod = luaL_checkstring(L, 1);
+	const char *key = luaL_checkstring(L, 2);
+	struct mtext *e = g_dict ? mt_find(&g_dict->mt, mod, key) : NULL;
+	if (e)
+		lua_pushstring(L, e->text);
+	else
+		lua_pushnil(L);
+	struct mtext *en = key[0] == '\1' || key[0] == '\2' ? NULL : mt_find(en_of(L, mod), mod, key);
+	if (en)
+		lua_pushstring(L, en->text);
+	else
+		lua_pushnil(L);
+	return 2;
+}
+
+/* lang_scene(mod, file) -> true when the language applied has lines for that scene file. */
+static int l_scene(lua_State *L)
+{
+	const char *mod = luaL_checkstring(L, 1);
+	const char *file = luaL_checkstring(L, 2);
+	char key[RQ_PATH_MAX + 4];
+	if (!g_dict || !g_dict->mt.n) {
+		lua_pushboolean(L, 0);
+		return 1;
+	}
+	key[0] = '\1';
+	norm_file(file, key + 1, sizeof key - 1);
+	lua_pushboolean(L, mt_find(&g_dict->mt, mod, key) != NULL);
+	return 1;
+}
+
+/* lang_scene_text(mod, file, text) -> a scene file's line in the language applied, by its key (the
+ * English as written, in the game's bytes), or nil. */
+static int l_scene_text(lua_State *L)
+{
+	const char *mod = luaL_checkstring(L, 1);
+	const char *file = luaL_checkstring(L, 2);
+	size_t n;
+	const char *utf = luaL_checklstring(L, 3, &n);
+	char norm[RQ_PATH_MAX], key[RQ_PATH_MAX + 24];
+	if (!g_dict || !g_dict->mt.n)
+		return 0;
+	char *sjis = rq_utf2sjis(utf, n);
+	if (!sjis)
+		return 0;
+	uint64_t k = fnv(sjis, strlen(sjis));
+	free(sjis);
+	norm_file(file, norm, sizeof norm);
+	snprintf(key, sizeof key, "\1%s\1%016llx", norm, (unsigned long long)k);
+	struct mtext *e = mt_find(&g_dict->mt, mod, key);
+	if (!e)
+		return 0;
+	lua_pushstring(L, e->text);
+	return 1;
+}
+
+/* lang_game_text(text) -> the language's text for one of the game's own texts, by its key, or nil:
+ * for RQ MOD's copies of the game's words (the vault's filter titles, the dialogs' Yes and No), so a
+ * pack that translates the game's word translates RQ MOD's copy. */
+static int l_game_text(lua_State *L)
+{
+	size_t n;
+	const char *utf = luaL_checklstring(L, 1, &n);
+	if (!g_dict || !g_dict->texts)
+		return 0;
+	char *sjis = rq_utf2sjis(utf, n);
+	if (!sjis)
+		return 0;
+	struct entry *e = dict_find(g_dict, -1, fnv(sjis, strlen(sjis)));
+	free(sjis);
+	if (!e || e->refused)
+		return 0;
+	char *out = rq_sjis2utf(e->s->text, (size_t)e->s->size);
+	if (!out)
+		return 0;
+	lua_pushstring(L, out);
+	free(out);
+	return 1;
+}
+
+static int l_en_forget(lua_State *L)
+{
+	(void)L;
+	en_forget();
+	return 0;
+}
+
 void rq_lang_private(lua_State *L, int priv)
 {
+	lua_pushcfunction(L, l_text);
+	lua_setfield(L, priv, "lang_text");
+	lua_pushcfunction(L, l_scene);
+	lua_setfield(L, priv, "lang_scene");
+	lua_pushcfunction(L, l_scene_text);
+	lua_setfield(L, priv, "lang_scene_text");
+	lua_pushcfunction(L, l_en_forget);
+	lua_setfield(L, priv, "lang_en_forget");
+	lua_pushcfunction(L, l_game_text);
+	lua_setfield(L, priv, "lang_game_text");
 	lua_pushcfunction(L, l_pack);
 	lua_setfield(L, priv, "lang_pack");
 	lua_pushcfunction(L, l_current);

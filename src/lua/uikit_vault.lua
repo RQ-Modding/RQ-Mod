@@ -4,7 +4,7 @@
 -- T_StoreComment, T_StoreItem, T_LimitItem, T_LimitItemEx, T_LimitJob, T_LimitLock). The data
 -- comes from the game's own item calls, and the filters and sorts are the vault's own tests
 -- (アイテム倉庫_一覧_*, compItem_*), through rq.ain.call.
-local rq, ui, kit = ...
+local rq, ui, kit, priv = ...
 local hud = rq.hud
 local H = kit.hub
 local T, fitted, cover, GREY = H.T, H.fitted, H.cover, H.GREY
@@ -1001,7 +1001,7 @@ function ui.filters(state, o)
     if type(o.sub) == "table" then px, py = o.sub[1] or o.sub.x, o.sub[2] or o.sub.y
     else px, py = x - 407, y - 153 end
     ui.draw(f.sub.base, px, py)
-    hud.text(px, py, sp.title, with(f.sub.title, { w = 381, h = 32, align = "center", valign = "center" }))
+    hud.text(px, py, priv.game_text(sp.title), with(f.sub.title, { w = 381, h = 32, align = "center", valign = "center" }))
     for k, cg in ipairs(sp.cgs) do
       local lit, dim = pair(cg, 43, 91)
       local on = sub == 0 or sub == k
@@ -1127,7 +1127,7 @@ local function store_sort(st, key, style, x, y, h)
   if top < foot then
     hud.cg(x + 407 + b.x, y + 154 + b.y + b.src[4], b.cg, { src = { b.src[1], top, b.src[3], foot - top } })
   end
-  local _, _, pressed = ui.sort({ "Default Sort", call("アイテム倉庫_ソート名_short", st.sort) },
+  local _, _, pressed = ui.sort({ priv.game_text("Default Sort"), call("アイテム倉庫_ソート名_short", st.sort) },
     st.sort > 10 and 2 or 1, { x = x + 405, y = y + h - 86, back = false, again = 2, id = key .. "-sort" })
   local function set(m)
     st.sort = m

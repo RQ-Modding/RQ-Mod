@@ -19,7 +19,7 @@
 -- and its comment window at 9801 (T_Comment::create), so a dialog opened over Config was under it,
 -- out of sight. While Config shows, both are raised above it, and the HUD's split with them
 -- (kit.under_z): the game's screen, Config, a mod's page, then the dialog.
-local rq, ui, kit = ...
+local rq, ui, kit, priv = ...
 local call = rq.ain.call
 local gui = rq.ui
 
@@ -92,21 +92,31 @@ end
 -- ---- The Confirmations page in Config's Mods tab ----
 
 local page_added, shown = false, nil
+local ensure_page
 
-local function ensure_page()
+-- 2.91.0: the page's title again in the language in use (the page's other words are drawn each time)
+priv.lang_own = priv.lang_own or {}
+table.insert(priv.lang_own, function()
+  if page_added then
+    page_added = false
+    ensure_page()
+  end
+end)
+
+function ensure_page()
   if page_added or not rq.config or not rq.config.page then return end
   page_added = true
   rq.config.page({
     id = "rq.dialogs",
-    title = "Confirmations",
+    title = priv.text("dialogs.title"),
     on_open = function() shown = all_off() end,
     draw = function(u, box)
       if not shown then shown = all_off() end
-      u.label("Mod questions turned off with \"Don't ask again\". Tick one to ask it again.",
+      u.label(priv.text("dialogs.about"),
         { w = box.w })
       u.space(0, 12)
       if #shown == 0 then
-        u.label("None.", { dim = true })
+        u.label(priv.text("dialogs.none"), { dim = true })
         return
       end
       for i, f in ipairs(shown) do
@@ -365,8 +375,8 @@ function gui.confirm(text, o)
   local game = opt_type(o, "game", "boolean", "confirm")
   local rows = text_rows(text, game, "confirm")
   if not rows then error("rq.ui.confirm: the text must not be empty", 2) end
-  local yes = opt_type(o, "yes", "string", "confirm") or "Yes"
-  local no = opt_type(o, "no", "string", "confirm") or "No"
+  local yes = opt_type(o, "yes", "string", "confirm") or priv.game_text("Yes")
+  local no = opt_type(o, "no", "string", "confirm") or priv.game_text("No")
   local cursor = o.cursor
   if cursor ~= nil and cursor ~= "yes" and cursor ~= "no" then
     error('rq.ui.confirm: cursor must be "yes" or "no"', 2)

@@ -568,7 +568,7 @@ function rq.scene.credits(spec)
         local _, _, _, _, pressed = rq.input.mouse()
         if pressed and s.skip then
           local asked = rq.time_ms()
-          local yes = call("選択_確認", ASK, 2, "Yes", "No", -1, -1, false)
+          local yes = call("選択_確認", priv.game_text(ASK), 2, priv.game_text("Yes"), priv.game_text("No"), -1, -1, false)
           paused = paused + (rq.time_ms() - asked)
           if yes then
             played, skipped = false, true

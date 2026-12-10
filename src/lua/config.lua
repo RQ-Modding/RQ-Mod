@@ -124,13 +124,22 @@ end
 local function tab_cg(state, cg)
   local t = ui.themes.config.tab_text[state]
   local l = ui.layers({ cg = cg, src = { 0, 0, 120, 40 }, edge = { 6, 0, 6, 0 }, mid = { 8, 1 } }, 0, 0, 120, 40)
-  l[#l + 1] = { text = "Mods", x = 0, y = 0, w = 120, h = 40, align = "center", valign = "center",
+  l[#l + 1] = { text = priv.text("config.mods-tab"), x = 0, y = 0, w = 120, h = 40, align = "center", valign = "center",
     size = t.size, color = { t.r, t.g, t.b }, edge = false, bold = true }
   return rq.image.compose("rq.config.tab." .. state, l, { w = 120, h = 40 })
 end
 
 local function install()
   installed = true
+  -- 2.91.0: the tab's label in the language in use, made again at the start and at each switch
+  priv.lang_own = priv.lang_own or {}
+  table.insert(priv.lang_own, function()
+    if stripped then
+      tab_cg("normal", 40061)
+      tab_cg("hover", 40062)
+      tab_cg("current", 40063)
+    end
+  end)
   if not set_tab(tab_cg("normal", 40061), tab_cg("hover", 40062), tab_cg("current", 40063)) then
     rq.log("config: this game has no Config tabs; pages stay hidden")
     return
@@ -304,78 +313,44 @@ end
 -- filter, sharp, discord and gamepad (modloader_config.c) read and set each setting; a comment may be
 -- a function, read as the setting is drawn. The engine's own, so
 -- its hooks are placed when the game starts.
+-- Their texts are RQ MOD's own by key (2.91.0, xsystem4/lang/en.json): a setting's name
+-- "other2.<id>", its comment "other2.<id>.comment", a value's name "other2.<id>.<value>" and its
+-- words under the comment "other2.<id>.<value>.about"; a pack translates them as the mod "rqmod".
+local function T(key, vars) return priv.text(key, vars) end
 local SETTINGS = {
   {
-    id = "magnification", text = "Magnification",
-    comment = "How the game's 1024 by 768 picture is enlarged for a larger window, the full screen "
-      .. "or a monitor scaled above 100%. Also in the title bar's menu.",
+    id = "magnification",
     get = function() return filter() end,
     set = function(v) filter(v) end,
-    values = {
-      { id = "standard", text = "Standard (bilinear)",
-        about = "The game's own: smooth, a little soft. The Window tab's Standard." },
-      { id = "bicubic", text = "Bicubic", about = "Sharper than Standard. The Window tab's Bicubic." },
-      { id = "nearest", text = "Nearest (pixel)",
-        about = "Square pixels, no smoothing. Even only at whole sizes: 2X, 3X." },
-      { id = "lanczos", text = "Lanczos", about = "Sharp and smooth, with a light halo on hard edges." },
-      { id = "xbrz", text = "xBRZ",
-        about = "Rounds the stairs of edges, as for pixel art. Best when the window is larger." },
-      { id = "fsr", text = "FSR 1 (AMD)",
-        about = "AMD's FidelityFX Super Resolution 1: enlarges along the edges, then sharpens. "
-          .. "Crisp lines and text." },
-    },
+    values = { { id = "standard" }, { id = "bicubic" }, { id = "nearest" }, { id = "lanczos" },
+      { id = "xbrz" }, { id = "fsr" } },
   },
   {
-    id = "sharp-3d", text = "Drawn at the Window's Size",
-    comment = "What is drawn at the window's own pixels when it is larger than the game's 1024 by "
-      .. "768 (a larger window, the full screen, a monitor scaled above 100%). The rest is enlarged "
-      .. "by the Magnification. Also in the title bar's menu.",
+    id = "sharp-3d",
     get = function() return sharp() end,
     set = function(v) sharp(v) end,
-    values = {
-      { id = "off", text = "Disabled",
-        about = "The whole picture is drawn at 1024 by 768, then enlarged." },
-      { id = "3d", text = "3D Only",
-        about = "Fights and quest maps are drawn at the window's pixels: sharper models." },
-      { id = "all", text = "Everything",
-        about = "The text, the menus, the pictures and the 3D are drawn at the window's pixels: "
-          .. "letters from the game's font at twice its size, each picture enlarged on its own." },
-    },
+    values = { { id = "off" }, { id = "3d" }, { id = "all" } },
   },
   {
-    id = "discord", text = "Discord Rich Presence",
-    comment = "Shows on your Discord profile that you are playing Rance Quest: getting ready, or "
-      .. "exploring a quest and for how long. Needs the Discord app open on this PC.",
+    id = "discord",
     get = function() return discord() and "on" or "off" end,
     set = function(v) discord(v == "on") end,
-    values = {
-      { id = "off", text = "Disabled", about = "Nothing is shown on Discord." },
-      { id = "on", text = "Enabled", about = "Shown while the game runs." },
-    },
+    values = { { id = "off" }, { id = "on" } },
   },
   {
-    id = "gamepad", text = "Gamepad",
+    id = "gamepad",
     comment = function()
       local i = rq.pad.info()
-      return "Plays the game with a gamepad: A is OK, B cancels, X hides the message window, Y "
-        .. "skips, LB and RB page the backlog and lists, Back opens the back scene, Start opens "
-        .. "Config, the triggers turn the wheel. "
-        .. (i.connected and ("Connected: " .. i.name .. ".") or "No gamepad connected.")
+      return T("other2.gamepad.comment") .. " "
+        .. (i.connected and T("other2.gamepad.connected", { name = i.name }) or T("other2.gamepad.none"))
     end,
     get = function() return gamepad() and "on" or "off" end,
     set = function(v) gamepad(v == "on") end,
-    values = {
-      { id = "off", text = "Disabled", about = "The game reads no gamepad." },
-      { id = "on", text = "Enabled",
-        about = "The first gamepad connected plays, beside the keys and the mouse." },
-    },
+    values = { { id = "off" }, { id = "on" } },
   },
   {
     -- 2.90.0: English and each language a mod's pack gives (rq.lang), by its own name.
-    id = "language", text = "Language",
-    comment = "The language of the game's text: its scenes, menus, items, skills and quests. "
-      .. "Words drawn into pictures stay in English. More languages come as mods, in RQ "
-      .. "Manager's list.",
+    id = "language",
     get = function() return rq.lang.current() end,
     set = function(v) rq.lang.set(v) end,
     values = {},
@@ -385,13 +360,32 @@ local SETTINGS = {
       local ok, rows = pcall(rq.lang.list)
       if not ok then rows = { { code = "en", name = "English" } } end
       for i, row in ipairs(rows) do
-        local about = row.code == "en" and "The game's own text."
-          or row.credits or ("From the mod " .. tostring(row.mod) .. ".")
-        s.values[i] = { id = row.code, text = row.name, about = about }
+        s.values[i] = { id = row.code, text = row.name, credits = row.credits, mod = row.mod }
       end
+    end,
+    about = function(v)
+      if v.id == "en" then return T("other2.language.en.about") end
+      return v.credits or T("other2.language.from", { mod = tostring(v.mod) })
     end,
   },
 }
+
+local function setting_name(s) return T("other2." .. s.id) end
+
+local function setting_comment(s)
+  if type(s.comment) == "function" then
+    local ok, text = pcall(s.comment)
+    return ok and text or ""
+  end
+  return T("other2." .. s.id .. ".comment")
+end
+
+local function value_name(s, v) return v.text or T("other2." .. s.id .. "." .. v.id) end
+
+local function value_about(s, v)
+  if s.about then return s.about(v) end
+  return T("other2." .. s.id .. "." .. v.id .. ".about")
+end
 -- The rows inside the boxes (other2_cg's): the settings box narrowed to 300..569, the values box
 -- and the comment box as the 3D tab's. The rows start 4 pixels inside a box, the text 2 more.
 local SET_LIST = { id = "setting", x = 301, y = 111, w = 268, h = 446 }
@@ -463,7 +457,7 @@ local function draw_block()
     if s.fill then s.fill(s) end
   end
   local names = {}
-  for i, s in ipairs(SETTINGS) do names[i] = { text = s.text, id = s.id } end
+  for i, s in ipairs(SETTINGS) do names[i] = { text = setting_name(s), id = s.id } end
   -- As the 3D tab: the mouse over a setting marks it (red), a click picks it (blue) and shows its
   -- values. The keys' cursor on a setting marks it too; Enter picks it, and Right picks it and goes
   -- into its values, on the value in use. Right from a setting not picked lands in the values shown
@@ -490,7 +484,7 @@ local function draw_block()
   local s = SETTINGS[picked]
   local cur = value_index(s)
   local texts = {}
-  for i, v in ipairs(s.values) do texts[i] = { text = v.text, id = v.id } end
+  for i, v in ipairs(s.values) do texts[i] = { text = value_name(s, v), id = v.id } end
   local i, c = ui.list(texts, cur, { id = s.id, x = VALUE_LIST.x, y = VALUE_LIST.y, w = VALUE_LIST.w,
     h = VALUE_LIST.h, row_h = 20, block = false, bar = false, inset = 2 })
   if c and i and i ~= cur then
@@ -500,16 +494,11 @@ local function draw_block()
     if ok then cur = i end
   end
   local lines = {}
-  local comment = s.comment
-  if type(comment) == "function" then
-    local ok, text = pcall(comment)
-    comment = ok and text or ""
-  end
-  wrap(comment, lines)
+  wrap(setting_comment(s), lines)
   local about = s.values[hovered_value(s, #s.values) or cur or 0]
-  if about and about.about then
+  if about then
     lines[#lines + 1] = ""
-    wrap(about.about, lines)
+    wrap(value_about(s, about), lines)
   end
   for n, line in ipairs(lines) do
     if n > COMMENT.lines then break end
@@ -1113,7 +1102,8 @@ function config.settings(t)
 
   -- The recommended range as the mod wrote it: 15 to 35, 17.5 to 40.
   local function range_text(row)
-    return "Recommended: " .. string.format("%g", row.recommend[1]) .. " to " .. string.format("%g", row.recommend[2])
+    return priv.text("settings.recommended",
+      { from = string.format("%g", row.recommend[1]), to = string.format("%g", row.recommend[2]) })
   end
 
   -- Whether the range fits on the row's line, after the control: the label column, the control
@@ -1151,11 +1141,13 @@ function config.settings(t)
     local rc = row.recommend
     local edge = s < 0 and rc[1] or rc[2]
     -- The buttons say the rest ("Keep 239", "Back to 150"): the text stays in the window's first box.
-    local lines = { (row.label or row.key) .. ": " .. fmt_value(row, nv) .. ". " .. range_text(row) .. "." }
+    local lines = { priv.text("settings.outside",
+      { setting = row.label or row.key, value = fmt_value(row, nv), recommended = range_text(row) }) }
     if row.warn then lines[#lines + 1] = row.warn end
     asking = true
     local ok, yes = pcall(rq.ui.confirm, table.concat(lines, "\n"),
-      { yes = "Keep " .. fmt_value(row, nv), no = "Back to " .. fmt_value(row, edge), cursor = "no" })
+      { yes = priv.text("settings.keep", { value = fmt_value(row, nv) }),
+        no = priv.text("settings.back", { value = fmt_value(row, edge) }), cursor = "no" })
     asking = false
     if not ok then rq.log("config settings " .. mod .. ": the question: " .. tostring(yes)) end
     if ok and yes == true then return nv end
@@ -1246,12 +1238,12 @@ function config.settings(t)
         label_w = math.min(math.max(label_w, 120), 420)
       end
       local blocked = keep == "save" and rq.world.current() == nil
-      if blocked then ui.label("Load a save to change these.", { dim = true }) end
+      if blocked then ui.label(priv.text("settings.load-a-save"), { dim = true }) end
       for _, row in ipairs(rows) do draw_row(row, blocked, box.w) end
       if t.reset ~= false then
         ui.space(0, 4)
-        if ui.button("Reset", { id = "reset", disabled = blocked,
-            tip = "Puts every setting on this page back to its default." }) then
+        if ui.button(priv.text("settings.reset"), { id = "reset", disabled = blocked,
+            tip = priv.text("settings.reset.tip") }) then
           s.reset()
         end
       end

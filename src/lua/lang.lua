@@ -10,9 +10,13 @@
 --     functions, as it does at each load (RegenerateAllCharacterTextData, RegenerateAllItemText);
 --   the first start's question: on the title, once for each language installed, while the game is
 --     in English, the game's dialog asks whether to play in it (remembered in the loader's store);
---   rqmod-ctl lang status | set CODE | reload (priv.pipe_lang, answered by scene_file.lua's pipe).
+--   rqmod-ctl lang status | set CODE | reload (priv.pipe_lang, answered by scene_file.lua's pipe);
+--   2.91.0: a mod's own texts (rq.lang.text), RQ MOD's own (priv.text, the mod "rqmod"), RQ MOD's
+--     copies of the game's words (priv.game_text) and its parts' texts made again at a switch
+--     (priv.lang_own). A scene file's lines are looked up by scene_file.lua (lang_scene).
 -- Run by modloader_battle.c with rq and the loader's private table (lang_pack, lang_current,
--- lang_list, lang_set, lang_held, lang_stats and lang_key from modloader_lang.c).
+-- lang_list, lang_set, lang_held, lang_stats, lang_key, lang_text, lang_scene, lang_scene_text,
+-- lang_game_text and lang_en_forget from modloader_lang.c).
 local rq, priv = ...
 
 local lang = {}
@@ -77,6 +81,112 @@ function lang.key(text)
   return k
 end
 
+-- ---- a mod's own texts (2.91.0) ----
+-- rq.lang.text: the text in the language applied (a pack's file for the mod, or the mod's own
+-- lang/<code>.json), else the default, else the mod's lang/en.json, else the key; each mod's answers
+-- kept here until the language changes. RQ MOD's own texts are the mod "rqmod" (priv.text), their
+-- English built into the exe.
+
+local KEY_MAX = 128
+local found = {}   -- mod -> key -> the text in the language applied, or false
+local english = {} -- mod -> key -> its English, or false
+-- RQ MOD's own parts that build texts ahead (a picture, a page's rows) add a function here, called
+-- with the code at the start in a language and at each switch, before the mods' callbacks; a list on
+-- the private table, as some of those parts run before this one.
+priv.lang_own = priv.lang_own or {}
+
+local function show(v)
+  if math.type(v) == "float" and v == math.floor(v) and v > -1e15 and v < 1e15 then
+    return string.format("%.0f", v)
+  end
+  return tostring(v)
+end
+
+-- {name} takes vars' value, {{ and }} are braces, a name vars lacks stays as written.
+local function fill(text, vars)
+  if not text:find("[{}]", 1) then return text end
+  local out = text:gsub("{{", "\1"):gsub("}}", "\2")
+  out = out:gsub("{([%a_][%w_]*)}", function(name)
+    local v = vars[name]
+    if v == nil then return nil end
+    return show(v)
+  end)
+  return (out:gsub("\1", "{"):gsub("\2", "}"))
+end
+
+local function text_of(mod, key, default, vars)
+  local f = found[mod]
+  if not f then
+    f = {}
+    found[mod] = f
+    english[mod] = {}
+  end
+  local t = f[key]
+  if t == nil then
+    local tr, en = priv.lang_text(mod, key)
+    t = tr or false
+    f[key] = t
+    english[mod][key] = en or false
+  end
+  if not t then
+    t = default
+    if t == nil then t = english[mod][key] or nil end
+  end
+  if t == nil then return nil end
+  if vars then t = fill(t, vars) end
+  return t
+end
+
+function lang.text(key, default, vars)
+  if type(key) ~= "string" or #key < 1 or #key > KEY_MAX or key:find("%c") then
+    error("rq.lang.text: key must be a text of 1 to " .. KEY_MAX .. " bytes, with no control character", 2)
+  end
+  if type(default) == "table" and vars == nil then default, vars = nil, default end
+  if default ~= nil and type(default) ~= "string" then error("rq.lang.text: default must be a text", 2) end
+  if vars ~= nil and type(vars) ~= "table" then error("rq.lang.text: vars must be a table of names and values", 2) end
+  local mod = mod_id()
+  if not mod then error("rq.lang.text: call it from a mod", 2) end
+  local t = text_of(mod, key, default, vars)
+  if t == nil then
+    t = key
+    if vars then t = fill(t, vars) end
+  end
+  return t
+end
+
+-- RQ MOD's own text by its key (xsystem4/lang/en.json); a key it lacks shows as itself, logged once.
+local missing = {}
+function priv.text(key, vars)
+  local t = text_of("rqmod", key, nil, vars)
+  if t == nil then
+    if not missing[key] then
+      missing[key] = true
+      logf("rq.lang: RQ MOD has no English for the key %s", key)
+    end
+    return key
+  end
+  return t
+end
+
+-- One of the game's own words as RQ MOD copies it: a pack's text for it by the game's key, else the
+-- English given.
+function priv.game_text(english_text)
+  if priv.lang_current() == "en" then return english_text end
+  return priv.lang_game_text(english_text) or english_text
+end
+
+local function forget_texts()
+  for k in pairs(found) do found[k] = nil end
+  for k in pairs(english) do english[k] = nil end
+end
+
+local function own_again(code)
+  for _, fn in ipairs(priv.lang_own) do
+    local ok, err = pcall(fn, code)
+    if not ok then logf("rq.lang: RQ MOD's own texts again: %s", plain(err)) end
+  end
+end
+
 -- ---- on_change ----
 
 local changes = {}
@@ -134,6 +244,8 @@ end
 local function after_switch(from, code)
   if code ~= "en" then place_hooks() end
   rebuild()
+  forget_texts()
+  own_again(code)
   local ctx = { code = code, from = from }
   for _, h in ipairs(changes) do
     local ok, err
@@ -169,6 +281,7 @@ end
 
 local function reload()
   local cur = priv.lang_current()
+  priv.lang_en_forget()
   local ok, why = switch(cur, true)
   if not ok then return nil, why end
   after_switch(cur, cur)
@@ -180,7 +293,12 @@ local started = false
 rq.on_frame(function()
   if started then return end
   started = true
-  if priv.lang_current() ~= "en" then place_hooks() end
+  -- 2.91.0: texts asked at the top level of an init.lua were answered before the language was applied
+  forget_texts()
+  if priv.lang_current() ~= "en" then
+    place_hooks()
+    own_again(priv.lang_current())
+  end
 end)
 
 -- ---- the first start's question ----
@@ -201,7 +319,7 @@ function priv.lang_title()
       local ok, was = store(rq.store.global.get, ASKED .. row.code)
       if not (ok and was) then
         store(rq.store.global.set, ASKED .. row.code, 1)
-        local q = "Play the game in " .. row.name .. "?\nYou can change the language later\nin Config, Other 2."
+        local q = priv.text("lang.question", { language = row.name })
         local shown, yes = pcall(rq.ui.confirm, q)
         if not shown then
           logf("rq.lang: the question: %s", plain(yes))
@@ -232,7 +350,8 @@ function priv.pipe_lang(w)
       "languages " .. table.concat(codes, ","),
     }
     for _, k in ipairs({ "files", "bad", "keys_lines", "keys_texts", "lines", "texts", "missing", "refused",
-        "unused", "named", "read_ms", "walk_ms", "apply_ms", "held_changed", "held_seen", "held_ms" }) do
+        "unused", "named", "read_ms", "walk_ms", "apply_ms", "held_changed", "held_seen", "held_ms",
+        "mod_texts", "mod_lines", "mods_absent" }) do
       if s[k] then out[#out + 1] = k .. " " .. tostring(s[k]) end
     end
     return table.concat(out, "\n")

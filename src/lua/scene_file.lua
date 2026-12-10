@@ -9,7 +9,10 @@
 -- (rq.sound.add, 2.78.0), io.open and rq.log's tag are the mod's, also when it plays from
 -- rq.scene.start or from the preview. A cast entry's beeps go to its lines as rq.SceneTextOpts.beeps,
 -- checked first by beeps.lua's parser (beeps) so a refusal names its place. A line's voice (2.82.0)
--- is made a number by scene.lua's resolver (lines.voice) the same way.
+-- is made a number by scene.lua's resolver (lines.voice) the same way. Each text it shows (a line, a
+-- speaker's name, a choice's rows and comments, a place's name, the credits' texts) is the
+-- language's when a pack or the mod's own lang/<code>.json has one for this file, by the key of
+-- its English as written (tr, 2.91.0).
 local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps, lines, priv = ...
 local scene = rq.scene
 local NULL, ARRAY = check.NULL, check.ARRAY
@@ -104,8 +107,16 @@ local function show(v)
   return tostring(v)
 end
 
+-- A text the file shows in the language in use (2.91.0): a pack's or the mod's own line for this
+-- file by its key (the English as written), else as written.
+local function tr(st, text)
+  if not st.tr or type(text) ~= "string" then return text end
+  return priv.lang_scene_text(st.f.mod, st.f.path, text) or text
+end
+
 -- {name} takes the variable; {{ and }} are braces. A variable that is not set stays as written.
 local function fill(st, text, place)
+  text = tr(st, text)
   if not text:find("[{}]") then return text end
   local out = text:gsub("{{", "\1"):gsub("}}", "\2")
   out = out:gsub("{([%a_][%w_]*)}", function(name)
@@ -350,7 +361,7 @@ function DO.jingle(st, step, place) st.s.jingle(sound(st, step.jingle, place), s
 function DO.wait_click(st) st.s.wait_click() end
 function DO.world_map(st, step)
   local w = step.world_map
-  if type(w) == "table" then st.s.world_map(w.x, w.y, w.name) else st.s.world_map(w) end
+  if type(w) == "table" then st.s.world_map(w.x, w.y, tr(st, w.name)) else st.s.world_map(w) end
 end
 -- A roll of the mod's own (2.79.0): rq.scene.credits with the file's pictures, its cast's faces and
 -- names, and its values in the texts.
@@ -628,6 +639,8 @@ end
 -- the title's goes on up.
 local function run(f, doc, c, s)
   local st = { f = f, c = c, s = s or scene, vars = {}, pics = {}, sounds = {}, musics = {}, beeps = {}, voices = {}, stopped = false }
+  -- 2.91.0: the language in use has lines for this file (a look for each text it shows), or not
+  st.tr = priv.lang_scene ~= nil and priv.lang_scene(f.mod, f.path) == true
   if f.vars then
     for k, v in pairs(f.vars) do st.vars[k] = v end
   end
