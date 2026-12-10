@@ -2154,6 +2154,8 @@ extern const char rq_cgmode_lua[];
 extern const unsigned rq_cgmode_lua_len;
 extern const char rq_trivia_lua[];
 extern const unsigned rq_trivia_lua_len;
+extern const char rq_lang_lua[];
+extern const unsigned rq_lang_lua_len;
 extern const char rq_camera_lua[];
 extern const unsigned rq_camera_lua_len;
 extern const char rq_padmap_lua[];
@@ -2293,6 +2295,11 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	/* rq.knownskills (lua/knownskills.lua, loader 2.54.0): more known skills, in pages. After
 	 * skills (priv.skill_cap) and statuspage. */
 	run_embedded(L, rq_index, rq_knownskills_lua, rq_knownskills_lua_len, "=knownskills");
+	/* rq.lang (lua/lang.lua, loader 2.90.0): language packs. Its packs are read and applied by
+	 * modloader_lang.c after the mods load; here its calls, the hooks that keep a save in the
+	 * game's English, a switch's rebuild of the held texts, the first start's question and
+	 * rqmod-ctl lang. After gamedata (rq.world.current) and scene (rq.ui.confirm). */
+	run_embedded(L, rq_index, rq_lang_lua, rq_lang_lua_len, "=lang");
 }
 
 /* The calls rq.lua marks ---@deprecated, wrapped so a mod's first call of each is noted in the log

@@ -163,7 +163,8 @@ static int is_input_cmd(const char *cmd)
 {
 	static const char *const names[] = {
 		"goto", "step", "hover", "press", "drag", "key", "hold", "down",
-		"release", "up", "move", "click", "wheel", "type", "playscene", "scenefunctions", "playroom"
+		"release", "up", "move", "click", "wheel", "type", "playscene", "scenefunctions", "playroom",
+		"lang"
 	};
 	size_t i;
 	for (i = 0; i < sizeof names / sizeof names[0]; i++) {
@@ -288,15 +289,18 @@ static int rq_agent_do(const char *line_in, char *err, int errsz, char **extra)
 			snprintf(err, errsz, "paused");
 		return 0;
 	}
-	if (!_stricmp(cmd, "playscene") || !_stricmp(cmd, "scenefunctions") || !_stricmp(cmd, "playroom")) {
+	if (!_stricmp(cmd, "playscene") || !_stricmp(cmd, "scenefunctions") || !_stricmp(cmd, "playroom")
+	    || !_stricmp(cmd, "lang")) {
 		/* playscene MOD FILE [FROM] [name=value ...] | stop | status: a mod's scene file, played
 		 * by the game thread; scenefunctions MOD: the names its scene files can call
 		 * (lua/scene_file.lua); playroom MOD FILE [X,Z[,F]] | stop | status: a mod's room played on
-		 * a quest of RQ MOD's own (lua/playroom.lua, 2.75.0). The answer is "ok" or "err ..."
+		 * a quest of RQ MOD's own (lua/playroom.lua, 2.75.0); lang status | set CODE | reload: the
+		 * language of the game's text (lua/lang.lua, 2.90.0). The answer is "ok" or "err ..."
 		 * lines, or the status. */
 		char *answer = NULL;
 		if (!rq_scene_cmd(!_stricmp(cmd, "playscene") ? "playscene"
-				  : !_stricmp(cmd, "playroom") ? "playroom" : "scenefunctions", skip_ws(p),
+				  : !_stricmp(cmd, "playroom") ? "playroom" : !_stricmp(cmd, "lang") ? "lang"
+				  : "scenefunctions", skip_ws(p),
 				  &answer, err, errsz))
 			return 0;
 		if (extra)

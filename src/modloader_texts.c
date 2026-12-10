@@ -69,6 +69,8 @@
 #include "modloader.h"
 #include "modloader_priv.h"
 #include "vm.h"
+#include "vm/heap.h"
+#include "vm/page.h"
 
 /* ---- the verdicts kept after the walk ---- */
 
@@ -93,7 +95,9 @@ static const char *const why_text[] = {
 struct site {
 	uint32_t addr;     /* the instruction whose argument argi is the string */
 	int32_t str;       /* its string now */
+	int32_t orig;      /* the string the code held before any change (2.90.0: a pack's key) */
 	uint8_t argi;
+	uint8_t lang;      /* str is a language pack's (2.90.0), not a mod's replace */
 	int32_t fn;
 	uint8_t why;
 	int16_t lib, lfn;  /* for WHY_LIBRARY: the call */
@@ -102,6 +106,10 @@ struct site {
 static struct site *g_sites;
 static int g_nsites, g_capsites;
 static int32_t *g_msg_fn;      /* each message line's function (the first that shows it) */
+static struct string **g_msg_orig; /* each message line as the game had it, held (2.90.0) */
+static uint8_t *g_msg_lang;    /* the line now is a language pack's (2.90.0) */
+static uint8_t *g_var_flags;   /* per global, then per struct member: VAR_TEXT, VAR_NAME (2.90.0) */
+static int32_t *g_var_member;  /* per struct: its first member's place in g_var_flags */
 static bool g_walked;
 static int g_walk_ms;
 static int g_uneven;           /* landings where the stacks differ in depth (the walk lost count) */
@@ -146,7 +154,13 @@ static int new_node(int site)
 	return g_nnodes++;
 }
 
-static void edge(int from, int to)
+/* An edge that carries only a shown end back (2.90.0): a part of a string (GetPart) reaching a name
+ * does not make the whole a name, as a switch on an item's last character (its rank mark) did every
+ * item's name. Kept in the from node's bit 30. */
+#define EDGE_TEXT_ONLY 0x40000000
+#define EDGE_NODE 0x3fffffff
+
+static void edge_flags(int from, int to, int32_t flags)
 {
 	if (from < 0 || to < 0 || from == to)
 		return;
@@ -155,9 +169,14 @@ static void edge(int from, int to)
 		g_efrom = xrealloc(g_efrom, (size_t)g_capedges * sizeof *g_efrom);
 		g_eto = xrealloc(g_eto, (size_t)g_capedges * sizeof *g_eto);
 	}
-	g_efrom[g_nedges] = from;
+	g_efrom[g_nedges] = from | flags;
 	g_eto[g_nedges] = to;
 	g_nedges++;
+}
+
+static void edge(int from, int to)
+{
+	edge_flags(from, to, 0);
 }
 
 static void mark_text(int node)
@@ -190,6 +209,8 @@ static int new_site_at(uint32_t addr, int argi, int32_t str, int fn)
 	s->addr = addr;
 	s->argi = (uint8_t)argi;
 	s->str = str;
+	s->orig = str;
+	s->lang = 0;
 	s->fn = fn;
 	s->why = WHY_NOT_SHOWN;
 	s->lib = s->lfn = -1;
@@ -1022,7 +1043,7 @@ static void walk_code(void)
 			pop();
 			a = pop();
 			int j = new_node(-1);
-			edge(node_of(a), j);
+			edge_flags(node_of(a), j, EDGE_TEXT_ONLY);
 			push_kind(K_NODE, j);
 			break;
 		}
@@ -1176,7 +1197,9 @@ static void reach(void)
 		while (head < tail) {
 			int x = queue[head++];
 			for (int k = start[x]; k < start[x + 1]; k++) {
-				int y = list[k];
+				if (pass && (list[k] & EDGE_TEXT_ONLY))
+					continue;
+				int y = list[k] & EDGE_NODE;
 				if (g_flag[y] & got)
 					continue;
 				g_flag[y] |= got;
@@ -1207,6 +1230,14 @@ static void reach(void)
 	}
 }
 
+#define VAR_TEXT 1
+#define VAR_NAME 2
+
+static uint8_t var_verdict(int node)
+{
+	return (uint8_t)(((g_flag[node] & F_RTEXT) ? VAR_TEXT : 0) | ((g_flag[node] & F_RNAME) ? VAR_NAME : 0));
+}
+
 static void walk_once(void)
 {
 	if (g_walked || !ain)
@@ -1216,6 +1247,11 @@ static void walk_once(void)
 	g_msg_fn = xmalloc((size_t)(ain->nr_messages > 0 ? ain->nr_messages : 1) * sizeof *g_msg_fn);
 	for (int i = 0; i < ain->nr_messages; i++)
 		g_msg_fn[i] = -1;
+	/* The lines as the game has them, before any mod's replace: a language pack's keys. */
+	g_msg_orig = xcalloc((size_t)(ain->nr_messages > 0 ? ain->nr_messages : 1), sizeof *g_msg_orig);
+	g_msg_lang = xcalloc((size_t)(ain->nr_messages > 0 ? ain->nr_messages : 1), 1);
+	for (int i = 0; i < ain->nr_messages; i++)
+		g_msg_orig[i] = ain->messages[i] ? string_ref(ain->messages[i]) : NULL;
 	g_local_base = xmalloc((size_t)(ain->nr_functions > 0 ? ain->nr_functions : 1) * sizeof *g_local_base);
 	g_member_base = xmalloc((size_t)(ain->nr_structures > 0 ? ain->nr_structures : 1) * sizeof *g_member_base);
 	int n = 0;
@@ -1236,6 +1272,22 @@ static void walk_once(void)
 
 	walk_code();
 	reach();
+
+	/* Each global's and struct member's verdict, kept for the strings the game holds (2.90.0). */
+	{
+		int nm = 0;
+		g_var_member = xmalloc((size_t)(ain->nr_structures > 0 ? ain->nr_structures : 1) * sizeof *g_var_member);
+		for (int st = 0; st < ain->nr_structures; st++) {
+			g_var_member[st] = ain->nr_globals + nm;
+			nm += ain->structures[st].nr_members;
+		}
+		g_var_flags = xcalloc((size_t)ain->nr_globals + (size_t)nm + 1, 1);
+		for (int k = 0; k < ain->nr_globals; k++)
+			g_var_flags[k] = var_verdict(g_global_base + k);
+		for (int st = 0; st < ain->nr_structures; st++)
+			for (int k = 0; k < ain->structures[st].nr_members; k++)
+				g_var_flags[g_var_member[st] + k] = var_verdict(g_member_base[st] + k);
+	}
 
 	int shown = 0, names = 0, edges = g_nedges, nodes = g_nnodes;
 	for (int i = 0; i < g_nsites; i++) {
@@ -1445,6 +1497,7 @@ static int l_texts_replace(lua_State *L)
 			continue;
 		free_string(s);
 		ain->messages[i] = r;
+		g_msg_lang[i] = 0;
 		lines++;
 	}
 	/* one new string for each old one, shared by its shown places */
@@ -1475,6 +1528,7 @@ static int l_texts_replace(lua_State *L)
 		}
 		write32(ain->code + st->addr + 2 + 4 * st->argi, idx);
 		st->str = idx;
+		st->lang = 0;
 		texts++;
 	}
 	free(made);
@@ -1484,6 +1538,192 @@ static int l_texts_replace(lua_State *L)
 	lua_pushinteger(L, texts);
 	lua_pushinteger(L, (lua_Integer)(SDL_GetTicks() - t0));
 	return 3;
+}
+
+/* ---- for language packs (2.90.0, modloader_lang.c) ----
+ * A line or a place is the game's (0), a pack's (1) or a mod's (2: rq.game.replace_text changed it,
+ * and a pack leaves it alone); a place the walk does not see shown is -1. A pack's text is set as
+ * the line itself, or as a new string of the code the place's operand is pointed at; NULL and -1
+ * put the game's own back. */
+
+void rq_texts_walk(void)
+{
+	walk_once();
+}
+
+int rq_texts_walk_ms(void)
+{
+	return g_walk_ms;
+}
+
+int rq_texts_line_fn(int i)
+{
+	return g_msg_fn && i >= 0 && i < ain->nr_messages ? g_msg_fn[i] : -1;
+}
+
+const struct string *rq_texts_line_orig(int i)
+{
+	return g_msg_orig && i >= 0 && i < ain->nr_messages ? g_msg_orig[i] : NULL;
+}
+
+int rq_texts_line_state(int i)
+{
+	if (g_msg_lang[i])
+		return 1;
+	return ain->messages[i] == g_msg_orig[i] ? 0 : 2;
+}
+
+void rq_texts_line_set(int i, struct string *s)
+{
+	struct string *old = ain->messages[i], *now = s ? s : g_msg_orig[i];
+	g_msg_lang[i] = s != NULL;
+	if (old == now || !now)
+		return;
+	ain->messages[i] = string_ref(now);
+	if (old)
+		free_string(old);
+}
+
+int rq_texts_places(void)
+{
+	return g_nsites;
+}
+
+int32_t rq_texts_place_orig(int i)
+{
+	return g_sites[i].orig;
+}
+
+int rq_texts_place_state(int i)
+{
+	const struct site *st = &g_sites[i];
+	if (st->why != WHY_SHOWN)
+		return -1;
+	if (st->lang)
+		return 1;
+	return st->str == st->orig ? 0 : 2;
+}
+
+void rq_texts_place_set(int i, int32_t str)
+{
+	struct site *st = &g_sites[i];
+	int32_t now = str < 0 ? st->orig : str;
+	st->lang = str >= 0;
+	if (st->str == now)
+		return;
+	write32(ain->code + st->addr + 2 + 4 * st->argi, now);
+	st->str = now;
+}
+
+/* A string added to the code's strings (it keeps the reference given), its index. */
+int32_t rq_texts_add_string(struct string *s)
+{
+	return add_string(s);
+}
+
+/* ---- the strings the game holds ----
+ * Every string a global, an array of them or a struct's member holds where the walk sees the
+ * variable reach a shown end, given to map: what it answers (or NULL to keep the string) is put in
+ * its place. A variable that also reaches a name is taken too: the map changes only a string the
+ * code's own translated places would put there, as the game's registrations at each load do. Structs and arrays are followed by their types; a ref, a delegate
+ * and an interface are not. */
+
+struct remap {
+	rq_texts_map_fn map;
+	void *ctx;
+	int seen, changed;
+};
+
+static void remap_value(struct remap *r, enum ain_data_type t, int slot, bool shown, int depth);
+
+/* An array the variable owns: the older games' typed arrays (array@string, array@sＱ) and the
+ * newer ones' AIN_ARRAY; a ref to an array is not followed. */
+static bool owned_array(enum ain_data_type t)
+{
+	switch (t) {
+	case AIN_ARRAY_TYPE:
+	case AIN_ARRAY:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void remap_string(struct remap *r, int slot)
+{
+	if (!string_index_valid(slot))
+		return;
+	struct string *s = heap[slot].s;
+	if (!s || !s->size)
+		return;
+	r->seen++;
+	struct string *to = r->map(s, r->ctx);
+	if (!to || to == s)
+		return;
+	heap_string_assign(slot, to);
+	r->changed++;
+}
+
+static void remap_array(struct remap *r, int slot, bool shown, int depth)
+{
+	if (!page_index_valid(slot))
+		return;
+	struct page *page = heap[slot].page;
+	if (!page || page->type != ARRAY_PAGE || page->nr_vars <= 0)
+		return;
+	enum ain_data_type et = variable_type(page, 0, NULL, NULL);
+	if (!(et == AIN_STRING && shown) && et != AIN_STRUCT && !owned_array(et))
+		return;
+	for (int i = 0; i < page->nr_vars; i++)
+		remap_value(r, et, page->values[i].i, shown, depth + 1);
+}
+
+static void remap_struct(struct remap *r, int slot, int depth)
+{
+	if (!page_index_valid(slot))
+		return;
+	struct page *page = heap[slot].page;
+	if (!page || page->type != STRUCT_PAGE || page->index < 0 || page->index >= ain->nr_structures)
+		return;
+	int base = g_var_member[page->index];
+	for (int k = 0; k < page->nr_vars && k < ain->structures[page->index].nr_members; k++) {
+		enum ain_data_type t = variable_type(page, k, NULL, NULL);
+		remap_value(r, t, page->values[k].i, (g_var_flags[base + k] & VAR_TEXT) != 0, depth + 1);
+	}
+}
+
+static void remap_value(struct remap *r, enum ain_data_type t, int slot, bool shown, int depth)
+{
+	if (depth > 16)
+		return;
+	if (t == AIN_STRING) {
+		if (shown)
+			remap_string(r, slot);
+	} else if (t == AIN_STRUCT) {
+		remap_struct(r, slot, depth);
+	} else if (owned_array(t)) {
+		remap_array(r, slot, shown, depth);
+	}
+}
+
+int rq_texts_remap(rq_texts_map_fn map, void *ctx, int *seen)
+{
+	struct remap r = { map, ctx, 0, 0 };
+	walk_once();
+	if (seen)
+		*seen = 0;
+	if (!heap || !heap_size || !page_index_valid(0))
+		return 0;
+	struct page *globals = heap[0].page;
+	if (!globals || globals->type != GLOBAL_PAGE)
+		return 0;
+	for (int k = 0; k < globals->nr_vars && k < ain->nr_globals; k++) {
+		enum ain_data_type t = ain->globals[k].type.data;
+		remap_value(&r, t, globals->values[k].i, (g_var_flags[k] & VAR_TEXT) != 0, 0);
+	}
+	if (seen)
+		*seen = r.seen;
+	return r.changed;
 }
 
 void rq_texts_private(lua_State *L, int priv)

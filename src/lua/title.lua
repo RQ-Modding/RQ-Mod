@@ -7,10 +7,12 @@
 -- newer RQ MOD or a newer release of a mod found, the words right of the banner in the theme's
 -- accent, with a tip naming what is newer, and the icon right of them; agents see `text-rqmod-update`.
 -- The file is looked at again each time the title shows (read again only when it changed).
+-- A language pack installed and not yet offered (2.90.0): asked once when the title first shows.
 -- Run by modloader_uikit.c with rq, the kit (rq.uikit), its internals (title_banner: the banner's
 -- box, or nil away from the title; discord_icon: the icon's CG number, 22 by 22, from
 -- res/discord.png in the exe; open_url; interact and show) and the loader's private table
--- (updates_look and updates_note, set by modloader_updates.c after this part runs).
+-- (updates_look and updates_note, set by modloader_updates.c after this part runs; lang_title,
+-- set by lua/lang.lua).
 local rq, ui, kit, priv = ...
 
 local URL = "https://discord.gg/maCKqfTGne"
@@ -32,6 +34,14 @@ rq.on_frame(function()
   if not shown then
     shown = true
     if priv.updates_look then priv.updates_look() end
+    -- 2.90.0: a language installed and not yet offered, asked once in the game's dialog
+    -- (lua/lang.lua); the icon waits as while its own question shows.
+    if priv.lang_title then
+      asking = true
+      local ok, err = pcall(priv.lang_title)
+      asking = false
+      if not ok then error(err, 0) end
+    end
   end
   local x = bx + bw + GAP
   local note = priv.updates_note and priv.updates_note()

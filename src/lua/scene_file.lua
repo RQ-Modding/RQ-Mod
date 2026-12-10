@@ -10,7 +10,7 @@
 -- rq.scene.start or from the preview. A cast entry's beeps go to its lines as rq.SceneTextOpts.beeps,
 -- checked first by beeps.lua's parser (beeps) so a refusal names its place. A line's voice (2.82.0)
 -- is made a number by scene.lua's resolver (lines.voice) the same way.
-local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps, lines = ...
+local rq, read_json, run_as_mod, caller_id, ps_poll, ps_answer, check, playroom, beeps, lines, priv = ...
 local scene = rq.scene
 local NULL, ARRAY = check.NULL, check.ARRAY
 local is_array, is_int, is_name, is_place = check.is_array, check.is_int, check.is_name, check.is_place
@@ -858,6 +858,8 @@ local function pipe(req)
   if cmd == "playscene" then return playscene(w) end
   if cmd == "scenefunctions" then return scenefunctions(w) end
   if cmd == "playroom" and playroom then return playroom(w) end -- lua/playroom.lua (2.75.0)
+  local other = priv and priv["pipe_" .. tostring(cmd)] -- lua/lang.lua's lang (2.90.0)
+  if other then return other(w) end
   return "err no command " .. tostring(cmd)
 end
 

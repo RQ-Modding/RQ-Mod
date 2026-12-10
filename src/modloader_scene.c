@@ -1923,7 +1923,8 @@ void rq_scene_open(lua_State *L, int rq_index)
 	lua_pushvalue(L, check + 1);
 	lua_pushvalue(L, beeps);
 	lua_pushvalue(L, voice);
-	if (lua_pcall(L, 10, 0, 0) != LUA_OK) {
+	rq_private_push(L); /* 2.90.0: other parts' pipe commands, priv.pipe_<command> (lua/lang.lua) */
+	if (lua_pcall(L, 11, 0, 0) != LUA_OK) {
 		rq_log("scene_file: %s", lua_tostring(L, -1));
 		lua_pop(L, 1);
 	}

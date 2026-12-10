@@ -284,21 +284,73 @@ static int decode_utf8(const unsigned char *s, size_t n, uint32_t *u)
 	return len;
 }
 
-/* libsys4's utf2sjis on bytes [from, to), appended at *dst. */
+/* Each code point's Shift JIS code, as libsys4's unicode_to_sjis finds it (the first lead and
+ * trail byte in its order whose character it is), built once: libsys4 looks through the whole table
+ * for each character, about 20 us, which a language pack of the whole game paid on each of its
+ * quotes and dots. 128 KB. */
+static uint16_t *u2s;
+
+static void make_u2s(void)
+{
+	u2s = xcalloc(0x10000, sizeof *u2s);
+	for (int b1 = 0x81; b1 <= 0xff; b1++) {
+		if (b1 >= 0xa0 && b1 <= 0xdf)
+			continue;
+		const unsigned short *row = s2u[b1 - 0x80];
+		for (int b2 = 0x40; b2 <= 0xff; b2++) {
+			unsigned short u = row[b2 - 0x40];
+			if (u && !u2s[u])
+				u2s[u] = (uint16_t)(b1 << 8 | b2);
+		}
+	}
+}
+
+/* libsys4's utf2sjis on bytes [from, to), appended at *dst, the same bytes with the table above
+ * (not for GBK, which goes through libsys4's own). */
 static void convert_run(const char *from, const char *to, char **dst)
 {
-	if (from == to)
-		return;
-	size_t n = (size_t)(to - from);
-	char *run = xmalloc(n + 1);
-	memcpy(run, from, n);
-	run[n] = '\0';
-	char *sj = utf2sjis(run, n);
-	size_t m = strlen(sj);
-	memcpy(*dst, sj, m);
-	*dst += m;
-	free(sj);
-	free(run);
+	const uint8_t *src = (const uint8_t*)from, *end = (const uint8_t*)to;
+	uint8_t *out = (uint8_t*)*dst;
+	while (src < end && *src) {
+		if (*src <= 0x7f) {
+			*out++ = *src++;
+			continue;
+		}
+		int u;
+		if (*src <= 0xdf) {
+			if (src + 1 >= end) {
+				*out++ = '?';
+				break;
+			}
+			u = (src[0] & 0x1f) << 6 | (src[1] & 0x3f);
+			src += 2;
+		} else if (*src <= 0xef) {
+			if (src + 2 >= end) {
+				*out++ = '?';
+				break;
+			}
+			u = (src[0] & 0xf) << 12 | (src[1] & 0x3f) << 6 | (src[2] & 0x3f);
+			src += 3;
+		} else {
+			*out++ = '?';
+			do src++; while (src < end && (*src & 0xc0) == 0x80);
+			continue;
+		}
+		if (u > 0xff60 && u <= 0xff9f) {
+			*out++ = (uint8_t)(u - 0xff60 + 0xa0);
+		} else {
+			if (!u2s)
+				make_u2s();
+			uint16_t c = u2s[u];
+			if (c) {
+				*out++ = (uint8_t)(c >> 8);
+				*out++ = (uint8_t)(c & 0xff);
+			} else {
+				*out++ = '?';
+			}
+		}
+	}
+	*dst = (char*)out;
 }
 
 /* True when the text holds a letter of the table that Shift JIS lacks. */
@@ -322,9 +374,15 @@ char *rq_utf2sjis(const char *utf, size_t len)
 	size_t n = strlen(utf);
 	if (len && len < n)
 		n = len;
-	/* most text holds none: libsys4's conversion as before */
-	if (use_gbk || !has_letters(utf, n))
+	if (use_gbk)
 		return utf2sjis(utf, len);
+	/* most text holds none: libsys4's conversion's bytes, by the table */
+	if (!has_letters(utf, n)) {
+		char *out = xmalloc(n + 1), *dst = out;
+		convert_run(utf, utf + n, &dst);
+		*dst = '\0';
+		return out;
+	}
 	/* a Shift JIS character takes at most as many bytes as its UTF-8 */
 	char *out = xmalloc(n + 1), *dst = out;
 	const char *run = utf, *p = utf, *end = utf + n;

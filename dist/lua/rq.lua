@@ -10898,6 +10898,182 @@ function camera.release(opts) end
 ---@return rq.CameraInfo|nil camera The camera, or nil.
 function camera.get() end
 
+---Language packs: the game's text in another language, picked in the game.
+---
+---A language pack is a mod with a folder of JSON files, declared by `rq.lang.pack` in its
+---`init.lua`. The player picks the language in Config, Other 2, Language (English, the game's own,
+---and each language installed); on the first start after a pack is installed, while the game is in
+---English, the title asks once whether to play in it. The pick is kept with the save profile's
+---window settings, and the language is put in place at the start, before the game's code runs. A
+---pick changes the language at once: what the game shows next is in it, a text already on the screen
+---changes when the game draws it again.
+---
+---A pack changes the lines of the game's scenes and the texts of its code that the code shows
+---(menus, items, skills, quests, characters), as `rq.game.replace_text` does: a text the code uses
+---as a name (a file's, a picture's, a key's) stays the game's, so saves and the game's files are
+---found as before. Words drawn into the game's pictures stay English. A line or text a mod changed
+---with `rq.game.replace_text` keeps the mod's text.
+---
+---The files are found in the folder and every folder in it, up to 8 deep, each `.json` read:
+---
+---* a scene's lines: `{ "format": 1, "scene": "アリス／１１５", "lines": { KEY: TEXT, ... } }`, where
+---  `scene` is the game's scene, as `rq.game.texts` gives a line's `where`;
+---* texts of the code: `{ "format": 1, "texts": { KEY: TEXT, ... } }`.
+---
+---A key is the English text's `rq.lang.key`: 16 hexadecimal digits, so a pack holds none of the
+---game's English. A text is UTF-8 with the characters the game's text can hold (Shift JIS's, and
+---the accented letters RQ MOD adds, Latin-1 and Latin Extended-A, and the dashes – and —), `$` a
+---line break as in the game's own texts, and the same format codes (`%d`, `%s`) as the English, else
+---it is left in English. A line or text the pack lacks stays English. A file of at most 16 MB; a
+---problem in a file is logged (the first 20 of each language) and the rest of it is read. Several
+---packs of one code are read in the mods' load order, a later one's text over an earlier one's.
+---The docs' `lang.schema.json` describes a file, for an editor's completion.
+---
+---The saves stay in the game's English: the texts the game holds are put back in English while
+---it writes a save and in the language again after it and after each load, so a save plays in any
+---language, or without the pack.
+---
+---Costs: nothing when the game is in English. A language read and put in place at the start or at
+---a switch in about 0.15 s for a pack of the whole game (85,000 lines and 8,400 texts, 6.8 MB of
+---JSON), about 20 MB more memory; the game's code is read once at the first (20 to 30 ms).
+---
+---Since: 2.90.0
+---
+---```lua
+------ init.lua of a language pack
+---rq.lang.pack({
+---  code = "pt-BR",
+---  name = "Português (Brasil)",
+---  folder = "lang",
+---  credits = "Translated by Ana and Rui.",
+---})
+---```
+---@class rq.lang
+local lang = {}
+
+---A language pack, for `rq.lang.pack`.
+---
+---Since: 2.90.0
+---@class rq.LangPack
+---@field code string The language's code: letters, digits and `-`, 2 to 35 characters, starting with a letter, such as `pt-BR`, `es` or `fr`. Not `en`, the game's own English: a pack of fixes to the English takes a code of its own, such as `en-US`.
+---@field name string The language's name in itself, 1 to 40 characters, as Config and the title show it: `Português (Brasil)`.
+---@field folder string The folder of its JSON files, inside the mod's folder, such as `lang`.
+---@field credits? string Who made it, up to 200 characters, shown in Config with the language.
+
+---A language, from `rq.lang.list`.
+---
+---Since: 2.90.0
+---@class rq.LangInfo
+---@field code string The language's code; `en` for the game's English.
+---@field name string Its name in itself.
+---@field mod? string The mod of its first pack; nil for English.
+---@field mods? string Every mod with a pack of it, in load order, by commas.
+---@field credits? string Its first pack's credits, when it has some.
+---@field lines? integer For the language in use: the lines of the game's scenes it changed.
+---@field texts? integer For the language in use: the places in the game's code whose text it changed.
+---@field missing? integer For the language in use: the lines it has no text for, left in English.
+---@field refused? integer For the language in use: its texts left out for their format codes (`%d`, `%s`), unlike the English.
+---@field unused? integer For the language in use: its keys found nowhere in the game.
+---@field named? integer For the language in use: its texts the game uses as names or never shows, left in English.
+
+---What an `rq.lang.on_change` callback gets.
+---
+---Since: 2.90.0
+---@class rq.LangChange
+---@field code string The language now in use.
+---@field from string The language before; the same as `code` when its packs were read again.
+
+---Declares a language pack of the mod: a folder of JSON files of the game's text in a language.
+---
+---Call it at the top level of `init.lua`, while the mods load. Its files are read only when the
+---language is picked, so a pack not in use costs nothing. See `rq.lang` for the files.
+---
+---Raises an error after `init.lua`, for a key it does not know, a code that is not a language's,
+---`en`, a name of no or more than 40 characters, credits over 200, a folder outside the mod or
+---missing, the same folder twice, or past 64 packs.
+---
+---Since: 2.90.0
+---
+---```lua
+---rq.lang.pack({ code = "es", name = "Español", folder = "lang", credits = "Translated by Ana." })
+---```
+---@param spec rq.LangPack The pack.
+---@see rq.lang.list
+function lang.pack(spec) end
+
+---Returns the code of the language in use: `en` for the game's English.
+---
+---Since: 2.90.0
+---
+---```lua
+---if rq.lang.current() == "pt-BR" then rq.log("in Portuguese") end
+---```
+---@return string code The language's code.
+function lang.current() end
+
+---Lists the languages: English first, then each language installed, in the mods' load order.
+---
+---The language in use has its counts: what it changed and what it left in English.
+---
+---Since: 2.90.0
+---
+---```lua
+---for _, l in ipairs(rq.lang.list()) do rq.log(l.code, l.name, l.mods or "") end
+---```
+---@return rq.LangInfo[] languages The languages.
+function lang.list() end
+
+---Returns a text's key in a language pack: the FNV-1a 64 hash of its bytes in the game's text.
+---
+---The key of a line or a text is its English's, as the game holds it (a `$` for a line break):
+---`rq.game.texts` gives each line's and text's whole text.
+---
+---Raises an error for a value that is not a text, or a character the game's text cannot hold.
+---
+---Since: 2.90.0
+---
+---```lua
+---rq.log(rq.lang.key("Rance Quest"))  -- ddee87b03ca6a0f4
+---```
+---@param text string The English text, in UTF-8.
+---@return string key 16 hexadecimal digits.
+function lang.key(text) end
+
+---Puts the game in a language and keeps it as the player's pick, as Config's Language does.
+---
+---Its packs are read and put in place at once; the game builds its characters' and items' texts
+---again with its own functions, as at a load, and the `rq.lang.on_change` callbacks run.
+---
+---Raises an error for a value that is not a text, or a code no pack has.
+---
+---Since: 2.90.0
+---
+---```lua
+---rq.lang.set("en")  -- the game's English
+---```
+---@param code string The language's code, `en` for English.
+---@see rq.lang.on_change
+function lang.set(code) end
+
+---Calls a function each time the language changes: picked in Config, by `rq.lang.set` or when
+---`rqmod-ctl lang reload` reads its packs again.
+---
+---It runs after the game's text is in the new language, so a mod can draw its own text again in
+---it. One that raises an error is logged, and the next still runs.
+---
+---Raises an error for a value that is not a function.
+---
+---Since: 2.90.0
+---
+---```lua
+---rq.lang.on_change(function(ctx)
+---  rq.log("now in " .. ctx.code .. ", before in " .. ctx.from)
+---end)
+---```
+---@param fn fun(ctx: rq.LangChange) The callback.
+---@return fun() remove Removes the callback.
+function lang.on_change(fn) end
+
 ---Plays scenes with the game's own commands, so a mod can do anything a game scene does.
 ---
 ---The commands block until they end. Run them inside `rq.scene.play` (or `once`, `start`), from a
@@ -17099,6 +17275,7 @@ rq.town = town
 rq.cgmode = cgmode
 rq.trivia = trivia
 rq.camera = camera
+rq.lang = lang
 rq.scene = scene
 rq.image = image
 rq.item = item

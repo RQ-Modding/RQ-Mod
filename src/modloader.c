@@ -2809,6 +2809,7 @@ void rq_mods_init(struct ain *ain)
 	api_dump_build(g_L);
 	n = load_mods(g_L);
 	rq_log("Loaded %d Lua mod(s). Ready.", n);
+	rq_lang_start(); /* 2.90.0: the language picked, applied before the game's code runs */
 	rq_updates_start(); /* 2.85.0: after the mods, which it compares with RQ Manager's file */
 	/* Vanilla buffs must all show with or without a mod asking for it. */
 	if (rq_battle_marks_install(ain) && !g_installed[AI_MARKS]) {

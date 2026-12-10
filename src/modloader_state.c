@@ -274,6 +274,7 @@ void rq_state_private(lua_State *L, int priv)
 	rq_sound_private(L, priv);
 	/* 2.79.0: the game's shown texts found and replaced (lua/owngame.lua). */
 	rq_texts_private(L, priv);
+	rq_lang_private(L, priv); /* 2.90.0: rq.lang (modloader_lang.c) */
 	/* 2.45.0: trying the game's code on a character, then putting it back (lua/skills.lua). */
 	lua_pushcfunction(L, rq_lua_keep);
 	lua_setfield(L, priv, "keep");

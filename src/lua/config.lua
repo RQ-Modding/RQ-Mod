@@ -299,7 +299,7 @@ end
 -- engine's own settings the same way: the window's magnification filter
 -- (2.65.2, FSR 1 since 2.68.0), the 3D at the window's size (2.67.0), Discord Rich Presence
 -- (before 2.68.0 rows of checkboxes under the game's own two, Discord's a third checkbox the engine
--- wrote into the game's code) and the gamepad (2.84.0). The boxes are copied from the 3D tab's picture into Other 2's (CG
+-- wrote into the game's code), the gamepad (2.84.0) and the language (2.90.0). The boxes are copied from the 3D tab's picture into Other 2's (CG
 -- 40007, other2_cg above); the rows are the kit's lists, so the keys and agents reach them.
 -- filter, sharp, discord and gamepad (modloader_config.c) read and set each setting; a comment may be
 -- a function, read as the setting is drawn. The engine's own, so
@@ -370,6 +370,27 @@ local SETTINGS = {
         about = "The first gamepad connected plays, beside the keys and the mouse." },
     },
   },
+  {
+    -- 2.90.0: English and each language a mod's pack gives (rq.lang), by its own name.
+    id = "language", text = "Language",
+    comment = "The language of the game's text: its scenes, menus, items, skills and quests. "
+      .. "Words drawn into pictures stay in English. More languages come as mods, in RQ "
+      .. "Manager's list.",
+    get = function() return rq.lang.current() end,
+    set = function(v) rq.lang.set(v) end,
+    values = {},
+    fill = function(s)
+      if s.filled then return end
+      s.filled = true
+      local ok, rows = pcall(rq.lang.list)
+      if not ok then rows = { { code = "en", name = "English" } } end
+      for i, row in ipairs(rows) do
+        local about = row.code == "en" and "The game's own text."
+          or row.credits or ("From the mod " .. tostring(row.mod) .. ".")
+        s.values[i] = { id = row.code, text = row.name, about = about }
+      end
+    end,
+  },
 }
 -- The rows inside the boxes (other2_cg's): the settings box narrowed to 300..569, the values box
 -- and the comment box as the 3D tab's. The rows start 4 pixels inside a box, the text 2 more.
@@ -438,6 +459,9 @@ local function wrap(text, out)
 end
 
 local function draw_block()
+  for _, s in ipairs(SETTINGS) do
+    if s.fill then s.fill(s) end
+  end
   local names = {}
   for i, s in ipairs(SETTINGS) do names[i] = { text = s.text, id = s.id } end
   -- As the 3D tab: the mouse over a setting marks it (red), a click picks it (blue) and shows its

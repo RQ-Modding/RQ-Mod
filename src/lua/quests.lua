@@ -649,27 +649,35 @@ end
 -- Before the game writes its data: its own values back, so it runs on them. After: read them
 -- again and put the patches on top. A mod's quest's fields come from its definition, so they are
 -- not read back.
+local function edit_before()
+  for no in pairs(base) do
+    if has_quest(no) then pcall(write_raw, no, base[no]) end
+  end
+end
+
+local function edit_after()
+  for _, key in ipairs(live_keys()) do
+    local no = key_no(key)
+    if no and has_quest(no) then
+      if type(key) ~= "string" then base[key] = read_raw(no) end
+      apply(key)
+    end
+  end
+end
+
 local edit_hooked = false
 local function install_edit()
   if edit_hooked then return end
   edit_hooked = true
-  local function before()
-    for no in pairs(base) do
-      if has_quest(no) then pcall(write_raw, no, base[no]) end
-    end
-  end
-  local function after()
-    for _, key in ipairs(live_keys()) do
-      local no = key_no(key)
-      if no and has_quest(no) then
-        if type(key) ~= "string" then base[key] = read_raw(no) end
-        apply(key)
-      end
-    end
-  end
-  hook("Ｑ起動時登録", { before = before, after = after })
-  hook("Ｑ特殊な条件の処理", { before = before, after = after })
+  hook("Ｑ起動時登録", { before = edit_before, after = edit_after })
+  hook("Ｑ特殊な条件の処理", { before = edit_before, after = edit_after })
 end
+
+-- The game's text put in another language while it runs (rq.lang.set): the game's own fields
+-- under the patches back first, so they are put in the new language with the rest of what the
+-- game holds, then read again with the patches on top (they were kept in the language before).
+function priv.quests_unpatch() edit_before() end
+function priv.quests_repatch() edit_after() end
 
 function quests.edit(no, patch)
   local key

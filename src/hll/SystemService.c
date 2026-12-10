@@ -216,8 +216,39 @@ static void save_window_settings_sav(void)
 	free(path);
 }
 
+/* RQ MOD 2.90.0: the language of the game's text (Config's Other 2, rq.lang.set), "en" or a
+ * language pack's code, kept beside the window's settings. Read on its own by the language packs
+ * at the start, before this library's own load. */
+static char window_language[40];
+static bool window_language_read;
+
+const char *rq_window_language(void)
+{
+	if (!window_language_read) {
+		window_language_read = true;
+		cJSON *root = load_json("WindowSetting.json");
+		cJSON *v = root ? cJSON_GetObjectItem(root, "language") : NULL;
+		if (v && cJSON_IsString(v) && v->valuestring && strlen(v->valuestring) < sizeof window_language)
+			strcpy(window_language, v->valuestring);
+		cJSON_Delete(root);
+	}
+	return window_language[0] ? window_language : "en";
+}
+
+static void save_window_settings(void);
+
+void rq_set_window_language(const char *code)
+{
+	rq_window_language();
+	if (!code || strlen(code) >= sizeof window_language || !strcmp(code, window_language))
+		return;
+	strcpy(window_language, code);
+	save_window_settings();
+}
+
 static void save_window_settings(void)
 {
+	rq_window_language();
 	cJSON *root = cJSON_CreateObject();
 	cJSON_AddBoolToObject(root, "wait_vsync", window_settings.wait_vsync);
 	cJSON_AddNumberToObject(root, "scaling_type", window_settings.scaling_type);
@@ -233,6 +264,8 @@ static void save_window_settings(void)
 	cJSON_AddBoolToObject(root, "sharp_3d", gfx_get_sharp_3d());
 	cJSON_AddBoolToObject(root, "hd", gfx_get_hd());
 	cJSON_AddBoolToObject(root, "gamepad", pad_enabled());
+	if (window_language[0])
+		cJSON_AddStringToObject(root, "language", window_language);
 	save_json("WindowSetting.json", root);
 	cJSON_Delete(root);
 	save_window_settings_sav();

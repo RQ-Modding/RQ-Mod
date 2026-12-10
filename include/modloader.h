@@ -283,6 +283,29 @@ struct channel *rq_sound_open(int no);
 int rq_sound_group(int no);
 void rq_sound_private(struct lua_State *L, int priv);
 void rq_texts_private(struct lua_State *L, int priv);
+/* 2.90.0: the texts walk's lines and places for language packs (modloader_texts.c), each the
+ * game's (0), a pack's (1) or a mod's (2), a place not shown -1; the strings the game holds where
+ * the walk sees them shown, each given to a map that answers its new string or NULL. */
+struct string;
+typedef struct string *(*rq_texts_map_fn)(const struct string *s, void *ctx);
+void rq_texts_walk(void);
+int rq_texts_walk_ms(void);
+int rq_texts_line_fn(int i);
+const struct string *rq_texts_line_orig(int i);
+int rq_texts_line_state(int i);
+void rq_texts_line_set(int i, struct string *s);
+int rq_texts_places(void);
+int32_t rq_texts_place_orig(int i);
+int rq_texts_place_state(int i);
+void rq_texts_place_set(int i, int32_t str);
+int32_t rq_texts_add_string(struct string *s);
+int rq_texts_remap(rq_texts_map_fn map, void *ctx, int *seen);
+/* 2.90.0: language packs (modloader_lang.c): rq.lang's private calls, the chosen language applied
+ * after the mods loaded, the language WindowSetting.json keeps (hll/SystemService.c). */
+void rq_lang_private(struct lua_State *L, int priv);
+void rq_lang_start(void);
+const char *rq_window_language(void);
+void rq_set_window_language(const char *code);
 int rq_lua_battle_states(struct lua_State *L);
 int rq_lua_battle_set_state(struct lua_State *L);
 int rq_lua_battle_buffs(struct lua_State *L);
