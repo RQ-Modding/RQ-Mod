@@ -792,9 +792,21 @@ static void en_forget(void)
 
 /* ---- applying a language ---- */
 
+/* "90% with" is prose. Keep isolated conversions such as "% d", widths,
+ * and all codes without a preceding digit. A word may start with an
+ * accented letter (UTF-8 in the editor, game bytes at runtime). */
+static bool percent_in_prose(const char *start, const char *pct)
+{
+	if (pct == start || pct[-1] < '0' || pct[-1] > '9' || pct[1] != ' ')
+		return false;
+	const unsigned char *word = (const unsigned char *)pct + 2;
+	return (isalpha(word[0]) || word[0] >= 128)
+	    && (isalpha(word[1]) || word[1] >= 128);
+}
+
 /* The format codes of a text (%d, %s, %5.2f: a % with flags, a width and a letter) the same in
  * the English and in a pack's text, in order. */
-static bool same_codes(const struct string *a, const struct string *b)
+static bool compare_codes(const struct string *a, const struct string *b, bool prose)
 {
 	const char *p = a->text, *q = b->text;
 	for (;;) {
@@ -806,6 +818,8 @@ static bool same_codes(const struct string *a, const struct string *b)
 				p++;
 				continue;
 			}
+			if (prose && percent_in_prose(a->text, p - 1))
+				continue;
 			const char *x = p;
 			while (*x && strchr("-+ #0123456789.", *x))
 				x++;
@@ -822,6 +836,8 @@ static bool same_codes(const struct string *a, const struct string *b)
 				q++;
 				continue;
 			}
+			if (prose && percent_in_prose(b->text, q - 1))
+				continue;
 			const char *x = q;
 			while (*x && strchr("-+ #0123456789.", *x))
 				x++;
@@ -836,6 +852,11 @@ static bool same_codes(const struct string *a, const struct string *b)
 		if (!ca)
 			return true;
 	}
+}
+
+static bool same_codes(const struct string *a, const struct string *b)
+{
+	return compare_codes(a, b, false) || compare_codes(a, b, true);
 }
 
 /* The code's strings RQ MOD added for packs' texts, reused at each apply. */
