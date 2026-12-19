@@ -3,6 +3,15 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.91.1
+
+Three fixes from upstream xsystem4: a looping track's seam, a fade-out cut short, and the game's jumps between screens.
+- **A looping track no longer crackles where it starts again.** At a stereo track's loop point the engine moved through its buffer by frames where it holds samples, so half of each chunk that crossed the loop was left as it was. Rance Quest's music is stereo and loops, so every loop of a track made a short glitch. From upstream xsystem4 (Nunuhara Cabbage's fix).
+- **A sound fading out to stop stops when another fade replaces it.** A new fade on a channel cleared the fade in progress, and with it the stop that ended it, so the sound went on at the new volume. The game's KiwiSoundEngine stops the channel then, and RQ MOD now does too: the game's `Music_Fade` and `Sound_Fade`, and a mod's sound faded out by `rq.sound` and then given a volume. From upstream xsystem4 (kichikuou's fix).
+- **A jump between the game's screens leaves nothing on the value stack.** Rance Quest goes between its main screens (the map, a quest, the shop, the party, the castle) with a scenario jump, which dropped the calls in progress but kept the values they had pushed; they stayed on the stack for the rest of the session. The stack is now emptied with the calls. From upstream xsystem4 (kichikuou's fix). No mod's call changes.
+- Costs: none per frame; a fade does one more check under the audio lock.
+- Tested by the Test Lab: the smoke run and the sound, music, fade, voice, beeps, scene, title, save, quest, party, castle, shop, status and fight scenarios, each as before the fixes, the game going between its screens many times.
+
 ## 2.91.0
 
 A mod's own texts, its scene files and RQ MOD's own words in the language the player picks.
