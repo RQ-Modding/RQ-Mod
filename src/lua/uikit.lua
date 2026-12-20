@@ -19,7 +19,8 @@ local ui = {}
 local config = {
   label = { size = 17 },
   dim = { r = 150, g = 190, b = 160 },
-  page = { cg = 40007, src = { 950, 85, 1, 595 }, vfit = "crop" },
+  -- Column 990: Other 2's picture has the 3D tab's boxes over 579..979 (config.lua, 2.68.0).
+  page = { cg = 40007, src = { 990, 85, 1, 595 }, vfit = "crop" },
   block = { cg = 40004, src = { 270, 110, 300, 450 }, edge = { 3, 3, 3, 3 } },
   button = { cg = 40031, src = { 0, 0, 150, 40 }, edge = { 5, 0, 5, 0 }, mid = { 5, 1 } },
   button_text = { size = 18, r = 230, g = 230, b = 215 },
