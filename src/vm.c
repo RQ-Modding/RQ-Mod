@@ -167,7 +167,12 @@ static int32_t struct_page_slot(void)
 
 static struct page *struct_page(void)
 {
-	return heap[struct_page_slot()].page;
+	// rqmod: a method called on no object (this = -1) read heap[-1] and the game
+	// crashed somewhere else; say what happened instead.
+	int slot = struct_page_slot();
+	if (unlikely(slot < 0))
+		VM_ERROR("Member access on no object (this = %d)", slot);
+	return heap[slot].page;
 }
 
 struct page *get_struct_page(int frame_no)

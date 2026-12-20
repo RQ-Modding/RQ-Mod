@@ -3,6 +3,12 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.91.2
+
+- **A method called on no object stops with a message instead of a crash.** When the game's code read a member of `this` while `this` was -1 (no object), the engine read outside its heap and crashed somewhere else with an access violation. It now stops with "Member access on no object (this = -1)" and the AIN call stack, as for the engine's other script errors. Rance Quest does this when a scene that places its characters on a 3D map (such as `０２Ａイージスとルリッカ`) is played with no map loaded, as `rq.ain.call` can do from the town; played from a map, the scene runs as in the game. Upstream xsystem4 has the same read.
+- Costs: one comparison per member access of the game's code, a branch that is never taken in play; not measured.
+- Tested by the Test Lab: the scene called from the town stops with the message; called from a Lab quest's map it plays all 64 of its lines.
+
 ## 2.91.1
 
 Three fixes from upstream xsystem4: a looping track's seam, a fade-out cut short, and the game's jumps between screens.
