@@ -5,7 +5,7 @@ A patch version fixes or adjusts behavior, a minor version adds calls or fields,
 
 ## 2.91.3
 
-- **The public beta ends.** The window title, the main menu's banner and the RQ MOD page say "RQ MOD 2.91.3" with no stage after it, and the release is named "RQ MOD 2.91.3". The banner was "Xsystem4 - [RQ_Modding <version> Public Beta]"; xsystem4 stays credited in the README, CREDITS.md, the zip's readme and the docs.
+- **The public beta ends.** The window title, the main menu's banner and the RQ MOD page say "RQ MOD 2.91.3" with no stage after it, and the release is named "RQ MOD 2.91.3". The banner was `Xsystem4 - [RQ_Modding <version> Public Beta]`; xsystem4 stays credited in the README, CREDITS.md, the zip's readme and the docs.
 - **A mod's page panel has no dark band in its middle.** `rq.uikit.panel`'s page (the default style) is a column of Other 2's picture stretched, and since 2.68.0 RQ MOD draws the 3D tab's boxes into that picture when the game starts, over the column the panel took: each panel had a dark band from about a third of its height to four fifths. It now takes a column right of the boxes, the same color in the game's picture.
 - Costs: none.
 - Tested by the Test Lab: uikit's panel matches the game's page at its top, middle and foot; on-frame removes callbacks and takes 300 made and removed past the 256 places; the banner and the title say "RQ MOD 2.91.3".
