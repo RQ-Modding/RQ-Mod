@@ -8,9 +8,6 @@
 
 RQ MOD is a fork of [xsystem4](https://github.com/nunuhara/xsystem4), the open-source implementation of AliceSoft's System 4 engine, made for Rance Quest Magnum only. It adds a Lua mod loader and an `rq.*` API that lets mods change the HUD, skills, items, characters, battles, quests and more.
 
-> [!NOTE]
-> RQ MOD is a **public beta**: the tools that help make new content are not done yet.
-
 > [!IMPORTANT]
 > The engine itself is the work of the xsystem4 authors (Nunuhara Cabbage, kichikuou and contributors). RQ MOD builds on it; see [CREDITS.md](CREDITS.md).
 
@@ -23,10 +20,12 @@ RQ MOD is a fork of [xsystem4](https://github.com/nunuhara/xsystem4), the open-s
 - Discord Rich Presence (can be turned off in Config, "Other 2").
 - Six filters for the game drawn larger than 1024 by 768 (a bigger window, full screen): Standard, Bicubic, Nearest, Lanczos, xBRZ and AMD's FidelityFX Super Resolution 1 (FSR 1, the crispest text), chosen in Config, "Other 2", or in the menu of the window's title bar, which marks the one in use.
 - The game's 3D anti-aliasing (Config's 3D tab: 2X, 4X or 8X), which smooths the edges of the fights' and the maps' 3D, leaves and hair included, its texture filtering (anisotropic up to 16X), which keeps the floors sharp into the distance, and its shadow settings (a map up to 2048 by 2048, edges from hard to soft). A new player starts on the highest settings, with 16X filtering, and on the Lanczos filter for a larger window.
-- The 3D drawn at the window's own pixels when the window is larger than 1024 by 768, so a fight's monsters and a quest's map are as sharp as the window allows, while the 2D is enlarged by the filter (Config, "Other 2", "3D at the window's size", on by default).
+- HD mode: on a window larger than 1024 by 768, the whole frame drawn again at the window's own size, so the text, the 3D and a mod's pictures given at twice the size are sharp, while the game's own art is enlarged by the filter (Config, "Other 2", "Drawn at the Window's Size", on by default; [HD mode](https://rq-modding.github.io/rq-modding-docs/guide/hd-mode)).
 - A sharp window on a monitor that Windows scales above 100%: the window keeps its size, and the game is drawn into the screen's own pixels instead of being stretched by Windows.
 - A gamepad (an Xbox, PlayStation or Nintendo pad, or another that SDL knows): each button presses the key that does that thing in the game (A Enter, B Space, the D-pad and the left stick the arrows, the triggers the mouse wheel, and so on), and the game's backlog, back scene and unread skip also read it as a pad; Config, "Other 2", "Gamepad" turns it off. A `gamecontrollerdb.txt` beside `xsystem4.exe` adds pads SDL does not know.
 - A link to the RQ MOD Discord server on the main menu, by the version (the game asks before it opens the browser).
+
+A mod can change the HUD and the game's menus, skills, items, characters, monsters, fights and states, and add its own: scenes ([Scenes](https://rq-modding.github.io/rq-modding-docs/guide/scenes)), quests and maps ([Quests of your own](https://rq-modding.github.io/rq-modding-docs/guide/new-quests)), rooms of cells ([A room of your own](https://rq-modding.github.io/rq-modding-docs/guide/mod-rooms)), 3D models and textures ([A model of your own](https://rq-modding.github.io/rq-modding-docs/guide/mod-models)), pictures, music and Flash animations ([Pictures](https://rq-modding.github.io/rq-modding-docs/guide/pictures), [Music](https://rq-modding.github.io/rq-modding-docs/guide/music), [Animations](https://rq-modding.github.io/rq-modding-docs/guide/animations)), and the game's text in another language ([The game in other languages](https://rq-modding.github.io/rq-modding-docs/guide/languages)). [Your first mod](https://rq-modding.github.io/rq-modding-docs/guide/first-mod) starts from nothing.
 
 RQ MOD targets Rance Quest Magnum on Windows. Other AliceSoft games are not supported; use [xsystem4](https://github.com/nunuhara/xsystem4) for those.
 

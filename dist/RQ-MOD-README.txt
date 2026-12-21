@@ -5,8 +5,6 @@ RQ MOD runs Rance Quest Magnum on its own engine, a fork of xsystem4, and loads
 mods written in Lua. The game's own files stay as they are: RanceQuest.exe still
 starts the game without mods.
 
-RQ MOD is a public beta: the tools that help make new content are not done yet.
-
 
 Install
 -------

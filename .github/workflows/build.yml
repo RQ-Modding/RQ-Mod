@@ -24,7 +24,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: recursive
 
@@ -78,7 +78,7 @@ jobs:
         run: |
           v=$(sed -n 's/^#define RQ_VERSION "\(.*\)"/\1/p' include/modloader.h)
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          # The project's stage ("Public Beta"), after the version in the release's name.
+          # The project's stage, after the version in the release's name when RQ_STAGE has one.
           stage=$(sed -n 's/^#define RQ_STAGE "\(.*\)"/\1/p' include/modloader.h)
           echo "title=RQ MOD $v${stage:+ $stage}" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "$v" ]]; then
@@ -122,7 +122,7 @@ jobs:
           cd $pkg && zip -r -9 ../RQ-MOD-${{ steps.version.outputs.version }}-windows.zip . && cd ..
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: RQ-MOD-${{ steps.version.outputs.version }}-windows
           path: RQ-MOD-${{ steps.version.outputs.version }}-windows.zip
@@ -140,8 +140,6 @@ jobs:
           echo "Release notes for $v, since ${prev:-the start}"
           cat > notes.md <<'EOF'
           Mod support for **Rance Quest Magnum**: mods in Lua, loaded at runtime. RQ MOD is a fork of [xsystem4](https://github.com/nunuhara/xsystem4); see [CREDITS.md](https://github.com/RQ-Modding/RQ-Mod/blob/main/CREDITS.md).
-
-          **Public beta:** the tools that help make new content are not done yet.
 
           **Install:** extract the zip into the game's folder and start `xsystem4\xsystem4.exe`. Put each mod's folder under `mods`. The [install guide](https://rq-modding.github.io/rq-modding-docs/guide/install) has the details, and where the logs are when something goes wrong.
 
@@ -173,7 +171,7 @@ jobs:
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: ${{ steps.version.outputs.title }}
           body_path: notes.md

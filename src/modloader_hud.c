@@ -2020,8 +2020,9 @@ int rq_lua_hud_captured(lua_State *L)
 	return 1;
 }
 
-/* Engine banner, bottom-left of the main menu. Mods cannot remove it. The project's stage follows
- * the version (2.59.2); the title's Discord link (src/lua/title.lua) goes right of it. */
+/* Engine banner, bottom-left of the main menu. Mods cannot remove it. "RQ MOD <version>" (2.91.3),
+ * the window title's name; a stage, when RQ_STAGE has one, follows the version (2.59.2). The
+ * title's Discord link (src/lua/title.lua) goes right of it. */
 #define BANNER_X 8
 #define BANNER_SIZE 14.0f
 #define BANNER_LIFT 32 /* from the bottom of the view to the text's top */
@@ -2030,7 +2031,7 @@ static const char *banner_text(void)
 {
 	static char text[96];
 	if (!text[0])
-		snprintf(text, sizeof text, "Xsystem4 - [RQ_Modding " RQ_VERSION "%s" RQ_STAGE "]",
+		snprintf(text, sizeof text, "RQ MOD " RQ_VERSION "%s" RQ_STAGE,
 			 RQ_STAGE[0] ? " " : "");
 	return text;
 }

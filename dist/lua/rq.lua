@@ -13670,7 +13670,9 @@ function rq.log(...) end
 ---about as often as the monitor shows frames; while the screen moves, once a frame, which with VSync
 ---off can be hundreds of times a second. Use `rq.time_ms` for anything that must last a real time.
 ---An error in `fn` is logged once for each new error text, not on every update. Up to 256 callbacks
----in all, every mod's and RQ MOD's own parts together; one more raises an error.
+---in all, every mod's and RQ MOD's own parts together; one more raises an error. The function it
+---returns removes the callback: it does not run again (a second call does nothing), and the next
+---callback made takes its place, so it is not counted twice and runs where the removed one ran.
 ---
 ---Since: 0.2.0
 ---Changed: 0.3.0 Every mod keeps its own callback (before, the last mod replaced the others).
