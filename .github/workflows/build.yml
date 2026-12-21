@@ -148,26 +148,36 @@ jobs:
           **Community:** [RQ MOD on Discord](https://discord.gg/maCKqfTGne), the official server (also the Discord icon by the version on the main menu); [Rance & Alicesoft Western Community](https://discord.gg/RANCE) on Discord; [Moru on X (Twitter)](https://x.com/Moru_zerinho6).
 
           EOF
-          # The programs beside the engine, each at the version its submodule's meson.build gives.
-          rb=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rance-browser/meson.build | head -1)
-          se=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rq-scene-editor/meson.build | head -1)
-          me=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rq-map-editor/meson.build | head -1)
-          {
-            printf '## In the zip\n\nIn the game'"'"'s `xsystem4` folder, beside the engine (`xsystem4.exe`):\n\n'
-            printf -- '- **[Rance Browser](https://github.com/RQ-Modding/rance-browser) %s** (`rance-browser.exe`): the game'"'"'s pictures, Flash files, music, sounds, 3D models and names, each with the Lua line that changes it. Guide: [Looking through the game'"'"'s files](https://rq-modding.github.io/rq-modding-docs/guide/file-browser).\n' "$rb"
-            printf -- '- **[RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) %s** (`rq-scene-editor.exe`): writes a mod'"'"'s scene files and plays them in the game. Guide: [Writing scenes in the scene editor](https://rq-modding.github.io/rq-modding-docs/guide/scene-editor).\n' "$se"
-            printf -- '- **[RQ Map Editor](https://github.com/RQ-Modding/rq-map-editor) %s** (`rq-map-editor.exe`): draws a mod'"'"'s rooms of cells for `rq.dungeon.room`, its floor, tiles, heights, props, markers and natural walls, checked by RQ MOD'"'"'s own builder, with the room in 3D beside the grid.\n' "$me"
-            printf -- '- **rqmod-aff** (`rqmod-aff.exe`): makes and checks a mod'"'"'s Flash animations. Guide: [Animations](https://rq-modding.github.io/rq-modding-docs/guide/animations).\n'
-            printf -- '- **rqmod-ctl** (`rqmod-ctl.exe`): drives the running game from a script; run alone, it lists its commands.\n\n'
-          } >> notes.md
+          # With .github/release-notes/<version>.md, the page is that file, written for players, and a
+          # link to the docs' changelog page, which holds every version's full notes (2.91.3).
           if [ -f ".github/release-notes/$v.md" ]; then
             cat ".github/release-notes/$v.md" >> notes.md
-            echo >> notes.md
+            printf '\nEvery change in full, since %s: [the changelog page](https://rq-modding.github.io/rq-modding-docs/changelog) (also [CHANGELOG.md](https://github.com/RQ-Modding/RQ-Mod/blob/main/CHANGELOG.md))\n' "${prev:-the start}" >> notes.md
+          else
+            # The programs beside the engine, each at the version its submodule's meson.build gives.
+            rb=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rance-browser/meson.build | head -1)
+            se=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rq-scene-editor/meson.build | head -1)
+            me=$(sed -n "s/^ *version : '\([^']*\)'.*/\1/p" subprojects/rq-map-editor/meson.build | head -1)
+            {
+              printf '## In the zip\n\nIn the game'"'"'s `xsystem4` folder, beside the engine (`xsystem4.exe`):\n\n'
+              printf -- '- **[Rance Browser](https://github.com/RQ-Modding/rance-browser) %s** (`rance-browser.exe`): the game'"'"'s pictures, Flash files, music, sounds, 3D models and names, each with the Lua line that changes it. Guide: [Looking through the game'"'"'s files](https://rq-modding.github.io/rq-modding-docs/guide/file-browser).\n' "$rb"
+              printf -- '- **[RQ Scene Editor](https://github.com/RQ-Modding/rq-scene-editor) %s** (`rq-scene-editor.exe`): writes a mod'"'"'s scene files and plays them in the game. Guide: [Writing scenes in the scene editor](https://rq-modding.github.io/rq-modding-docs/guide/scene-editor).\n' "$se"
+              printf -- '- **[RQ Map Editor](https://github.com/RQ-Modding/rq-map-editor) %s** (`rq-map-editor.exe`): draws a mod'"'"'s rooms of cells for `rq.dungeon.room`, its floor, tiles, heights, props, markers and natural walls, checked by RQ MOD'"'"'s own builder, with the room in 3D beside the grid.\n' "$me"
+              printf -- '- **rqmod-aff** (`rqmod-aff.exe`): makes and checks a mod'"'"'s Flash animations. Guide: [Animations](https://rq-modding.github.io/rq-modding-docs/guide/animations).\n'
+              printf -- '- **rqmod-ctl** (`rqmod-ctl.exe`): drives the running game from a script; run alone, it lists its commands.\n\n'
+            } >> notes.md
+            if [ -n "$prev" ]; then printf '## Changes since %s\n' "$prev" >> notes.md; else printf '## Changes in %s\n' "$v" >> notes.md; fi
+            # From this version's section down to the last release's (without one, this section alone).
+            awk -v v="$v" -v prev="$prev" '/^## / { if (on && (prev == "" || $2 == prev)) exit; if ($2 == v) on = 1; if (on) print "\n### " $2; next } on' CHANGELOG.md > changes.md
+            # GitHub takes a release's notes up to 125,000 characters: past 100,000, a link instead.
+            if [ "$(wc -m < changes.md)" -gt 100000 ]; then
+              printf '\nThese versions'"'"' notes are longer than a release page takes: [the changelog page](https://rq-modding.github.io/rq-modding-docs/changelog).\n' >> notes.md
+            else
+              cat changes.md >> notes.md
+            fi
+            printf '\nEvery version: [CHANGELOG.md](https://github.com/RQ-Modding/RQ-Mod/blob/main/CHANGELOG.md)\n' >> notes.md
           fi
-          if [ -n "$prev" ]; then printf '## Changes since %s\n' "$prev" >> notes.md; else printf '## Changes in %s\n' "$v" >> notes.md; fi
-          # From this version's section down to the last release's (without one, this section alone).
-          awk -v v="$v" -v prev="$prev" '/^## / { if (on && (prev == "" || $2 == prev)) exit; if ($2 == v) on = 1; if (on) print "\n### " $2; next } on' CHANGELOG.md >> notes.md
-          printf '\nEvery version: [CHANGELOG.md](https://github.com/RQ-Modding/RQ-Mod/blob/main/CHANGELOG.md)\n' >> notes.md
+          echo "notes.md: $(wc -m < notes.md) characters"
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
