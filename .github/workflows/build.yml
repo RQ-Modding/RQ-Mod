@@ -51,13 +51,17 @@ jobs:
             mingw-w64-ucrt-x86_64-meson
             mingw-w64-ucrt-x86_64-pkg-config
             mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-SDL2
             mingw-w64-ucrt-x86_64-freetype
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libwebp
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-libsndfile
             mingw-w64-ucrt-x86_64-glew
+
+      # MSYS2's SDL2 is now sdl2-compat, a layer over SDL3 that a static link takes with it. SDL2
+      # 2.32.10 is the SDL2 this is built and tested with.
+      - name: Pin SDL2 2.32.10
+        run: pacman -U --noconfirm https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst
 
       # libjpeg-turbo 3.2.1 puts a copy of zlib inside its static library, so a static link beside
       # zlib fails (z_errmsg defined twice). 3.2.0 links. Rance Browser's workflow pins it the same way.
