@@ -1116,9 +1116,13 @@ int rq_hud_syscall(int code)
 
 int rq_hud_install(struct ain *ain)
 {
+	static int installed;
 	int f_create, f_delete, f_show, f_susp, f_res, f_battle, f_st_c, f_st_d;
 	if (!ain)
 		return 0;
+	if (installed)
+		return 1;
+	installed = 1;
 	f_create = find_fn(ain, "T_MapParts@create");
 	f_delete = find_fn(ain, "T_MapParts@delete");
 	if (f_create < 0 || f_delete < 0) {

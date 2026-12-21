@@ -3,6 +3,11 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.91.4
+
+- **A quest's map is known without Loot Preview.** RQ MOD placed the hooks that tell it the party is on a quest's map only inside `rq.loot.install`, which Loot Preview calls. Without that mod `rq.dungeon.active` and `rq.dungeon.exploring` stayed false on a map and `rq.camera.get` gave nil, so what mods show or open on the map did not come: Party Figures' window did not open. The engine now places them itself when the game starts. A mod changes nothing.
+- Costs: none per frame; the hooks run when a screen opens or closes, as they did with Loot Preview.
+
 ## 2.91.3
 
 - **The public beta ends.** The window title, the main menu's banner and the RQ MOD page say "RQ MOD 2.91.3" with no stage after it, and the release is named "RQ MOD 2.91.3". The banner was `Xsystem4 - [RQ_Modding <version> Public Beta]`; xsystem4 stays credited in the README, CREDITS.md, the zip's readme and the docs.

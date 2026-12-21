@@ -2794,6 +2794,9 @@ void rq_mods_init(struct ain *ain)
 	       g_rq_prof.csv, g_rq_prof.leftover_ain, g_rq_prof.hll, g_rq_prof.text_cache,
 	       g_rq_prof.update_split, g_rq_prof.vm_ops, g_rq_prof.ain_fn);
 
+	/* Whether the party is on a quest's map (rq.dungeon.active, exploring, rq.camera, the map's
+	 * buttons, Discord). Only rq.loot.install placed it before 2.91.4. */
+	rq_hud_install(ain);
 	rq_discord_init(ain);
 	rq_config_init(ain);
 	g_L = luaL_newstate();

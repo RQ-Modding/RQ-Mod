@@ -1186,8 +1186,6 @@ int rq_loot_install(struct ain *ain)
 	n += patch_red_roll(ain, f_red);
 	if (f_end >= 0)
 		n += wrap_quest_end(ain, f_end);
-	rq_hud_install(ain);
-
 	g_on = 1;
 	rq_log("loot: lock-roll wraps=%d gen=%d exist=%d itemG=%d mapG=%d magG=%d",
 	       n, g_fno_gen, g_fno_exist, g_gi_item, g_gi_map, g_gi_magnum);

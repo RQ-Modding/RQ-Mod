@@ -13641,7 +13641,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.91.3"
+rq.version = "2.91.4"
 
 rq.units = units
 rq.items = items
