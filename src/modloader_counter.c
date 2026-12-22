@@ -91,21 +91,6 @@ static int find_global(struct ain *ain, const char *utf8)
 	return g;
 }
 
-static uint32_t func_end(struct ain *ain, int fno)
-{
-	uint32_t start, end;
-	int i;
-
-	start = ain->functions[fno].address;
-	end = (uint32_t)ain->code_size;
-	for (i = 0; i < ain->nr_functions; i++) {
-		uint32_t a = ain->functions[i].address;
-		if (a > start && a < end)
-			end = a;
-	}
-	return end;
-}
-
 static int read_fa77(void)
 {
 	struct page *arr;
@@ -205,8 +190,7 @@ static int patch_fa77_counter(struct ain *ain, int dmg_fno, int fa_gi)
 		return 0;
 	}
 
-	start = ain->functions[dmg_fno].address;
-	end = func_end(ain, dmg_fno);
+	start = rq_game_code(ain, dmg_fno, &end);
 
 	for (ip = start; ip + CTR_FA77_BLOCK <= end; ) {
 		uint16_t op = ctr_rd16(ain->code + ip);

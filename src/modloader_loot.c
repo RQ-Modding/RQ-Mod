@@ -287,13 +287,7 @@ static int scan_red_pct(struct ain *ain, int fno)
 
 	if (!ain || fno < 0 || fno >= ain->nr_functions)
 		return 0;
-	start = ain->functions[fno].address;
-	end = (uint32_t)ain->code_size;
-	for (i = 0; i < ain->nr_functions; i++) {
-		uint32_t a = ain->functions[i].address;
-		if (a > start && a < end)
-			end = a;
-	}
+	start = rq_game_code(ain, fno, &end);
 	for (ip = start; ip + 6 <= end; ) {
 		uint16_t op = loot_rd16(ain->code + ip);
 		int len = loot_op_len(op);
@@ -345,16 +339,7 @@ static int patch_red_roll(struct ain *ain, int red_fno)
 		rq_log("chest: RAND not found; red roll unpatched");
 		return 0;
 	}
-	start = ain->functions[red_fno].address;
-	end = (uint32_t)ain->code_size;
-	{
-		int i;
-		for (i = 0; i < ain->nr_functions; i++) {
-			uint32_t a = ain->functions[i].address;
-			if (a > start && a < end)
-				end = a;
-		}
-	}
+	start = rq_game_code(ain, red_fno, &end);
 	for (ip = start; ip + 20 <= end; ) {
 		uint16_t op = loot_rd16(ain->code + ip);
 		int len = loot_op_len(op);
@@ -383,21 +368,6 @@ static int patch_red_roll(struct ain *ain, int red_fno)
 	}
 	rq_log("chest: RAND/GT site not found in 赤宝箱処理");
 	return 0;
-}
-
-static uint32_t chest_func_end(struct ain *ain, int fno)
-{
-	uint32_t start, end;
-	int i;
-
-	start = ain->functions[fno].address;
-	end = (uint32_t)ain->code_size;
-	for (i = 0; i < ain->nr_functions; i++) {
-		uint32_t a = ain->functions[i].address;
-		if (a > start && a < end)
-			end = a;
-	}
-	return end;
 }
 
 static int chest_second_msg(struct ain *ain, uint32_t from, uint32_t until)
@@ -439,8 +409,7 @@ static int patch_red_dialog(struct ain *ain, int red_fno)
 		rq_log("chest: 字速度 not found; disarm dialog unpatched");
 		return 0;
 	}
-	start = ain->functions[red_fno].address;
-	end = chest_func_end(ain, red_fno);
+	start = rq_game_code(ain, red_fno, &end);
 	for (ip = start; ip + 20 <= end; ) {
 		uint16_t op = loot_rd16(ain->code + ip);
 		int w = (op < NR_OPCODES) ? instruction_width(op) : 2;

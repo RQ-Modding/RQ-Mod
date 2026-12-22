@@ -559,6 +559,10 @@ int rq_lua_ain_patch_imm(struct lua_State *L);
 int rq_lua_ain_patch_call_local(struct lua_State *L);
 /* modloader_scene.c: where rq.ain.hook's stubs jump, for the code patches (2.34.0). */
 int rq_hook_codes(const uint32_t **out);
+/* Where the game's own code of a function starts, past rq.ain.hook's stubs and the loader's
+ * wrappers, and in *end where it ends (modloader.c). What an install scans or patches: a mod may
+ * have hooked the function before the install is first asked for (2.91.5). */
+uint32_t rq_game_code(struct ain *ain, int fno, uint32_t *end);
 int rq_lua_hud_screen(struct lua_State *L);
 int rq_lua_hud_text_width(struct lua_State *L);
 int rq_lua_hud_wrap(struct lua_State *L);
@@ -680,7 +684,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.91.4"
+#define RQ_VERSION "2.91.5"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2);
  * "" since the public beta ended (2.91.3). */
 #define RQ_STAGE ""

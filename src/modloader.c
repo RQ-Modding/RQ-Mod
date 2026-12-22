@@ -437,6 +437,13 @@ static int body_fno(struct ain *ain, int fno)
 	return fno;
 }
 
+uint32_t rq_game_code(struct ain *ain, int fno, uint32_t *end)
+{
+	fno = body_fno(ain, fno);
+	*end = code_end(ain, fno);
+	return code_start(ain, fno);
+}
+
 static int find_func_utf8(struct ain *ain, const char *utf8)
 {
 	char *sjis = rq_utf2sjis(utf8, 0);

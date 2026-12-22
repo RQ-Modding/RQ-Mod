@@ -170,19 +170,6 @@ static int is_forecast(int loc)
 	return s && s->text && s->text[0];
 }
 
-static uint32_t func_end(struct ain *a, int fno)
-{
-	uint32_t start = a->functions[fno].address;
-	uint32_t end = (uint32_t)a->code_size;
-	int i;
-	for (i = 0; i < a->nr_functions; i++) {
-		uint32_t ad = a->functions[i].address;
-		if (ad > start && ad < end)
-			end = ad;
-	}
-	return end;
-}
-
 static int insn_len(const uint8_t *p)
 {
 	uint16_t op = rd16(p) & (uint16_t)~OPTYPE_MASK;
@@ -622,8 +609,7 @@ int rq_chara_syscall(int code)
 
 static int patch_defense_call(struct ain *a, int fno, int def_fno)
 {
-	uint32_t start = a->functions[fno].address;
-	uint32_t end = func_end(a, fno);
+	uint32_t end, start = rq_game_code(a, fno, &end);
 	uint32_t ip, hit = 0;
 	int n = 0;
 
@@ -648,8 +634,7 @@ static int patch_defense_call(struct ain *a, int fno, int def_fno)
 
 static int patch_crit_call(struct ain *a, int fno, int prob_fno)
 {
-	uint32_t start = a->functions[fno].address;
-	uint32_t end = func_end(a, fno);
+	uint32_t end, start = rq_game_code(a, fno, &end);
 	uint32_t ip, hit = 0;
 	int n = 0;
 
@@ -674,8 +659,7 @@ static int patch_crit_call(struct ain *a, int fno, int prob_fno)
 
 static int patch_accuracy_sub(struct ain *a, int fno, int loc_aa, int loc_bb)
 {
-	uint32_t start = a->functions[fno].address;
-	uint32_t end = func_end(a, fno);
+	uint32_t end, start = rq_game_code(a, fno, &end);
 	uint32_t ip, hit = 0;
 	int n = 0;
 

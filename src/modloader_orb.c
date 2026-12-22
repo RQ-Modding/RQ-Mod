@@ -138,13 +138,7 @@ static int patch_spring_heal(struct ain *ain, int spring_fno, int pta_heal_fno)
 
 	if (!ain || spring_fno < 0 || pta_heal_fno < 0)
 		return 0;
-	start = ain->functions[spring_fno].address;
-	end = (uint32_t)ain->code_size;
-	for (i = 0; i < ain->nr_functions; i++) {
-		uint32_t a = ain->functions[i].address;
-		if (a > start && a < end)
-			end = a;
-	}
+	start = rq_game_code(ain, spring_fno, &end);
 	for (ip = start; ip + 6 <= end; ) {
 		uint16_t op = orb_rd16(ain->code + ip);
 		int len = instruction_width((enum opcode)op);

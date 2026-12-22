@@ -3,6 +3,12 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.91.5
+
+- **RQ MOD's own hooks are placed even when a mod hooked the function first.** Some calls (`rq.chara.*`, `rq.combat.on_*`, `rq.counter.on_guard_counter`, `rq.chest.*`, `rq.orb.*`) patch the game's code the first time a mod uses one. When a mod had already put `rq.ain.hook` on that function, or used `rq.combat.set_rules` with `crit`, the patch looked at the hook instead of the game's code and the call raised "chara.install failed (see logs/rqmod.log)". Copandon Dot QoL alone did so to any mod that asked for `rq.chara` after it. They now read past the hook, as `rq.ain.patch_int` does since 2.34.0, whatever the order.
+- Costs: none per frame; the patches are made once, as before.
+- Tested by the Test Lab in a game folder with no other mod: hooks placed first on six of those functions, then each call; Copandon Dot QoL beside Loadouts and beside Nozomi & Okita QoL.
+
 ## 2.91.4
 
 - **A quest's map is known without Loot Preview.** RQ MOD placed the hooks that tell it the party is on a quest's map only inside `rq.loot.install`, which Loot Preview calls. Without that mod `rq.dungeon.active` and `rq.dungeon.exploring` stayed false on a map and `rq.camera.get` gave nil, so what mods show or open on the map did not come: Party Figures' window did not open. The engine now places them itself when the game starts. A mod changes nothing.
