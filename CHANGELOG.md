@@ -3,6 +3,12 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.91.6
+
+- **The text is sharp again when HD mode is turned off and on.** Config's Other 2's "Drawn at the Window's Size" put at Disabled or 3D Only and back at Everything left every text of the game soft until the game was started again, also on new screens and in new fights (since 2.72.0; the 3D and the pictures came back sharp). Turning it off let go of the text at twice its size, and the engine's list of letters already drawn, which the game puts its lines together from, was never drawn at that size again. A game started with the setting off had the same fault when it was turned on. Now the text on the screen keeps its sharp copy while the setting is off, and a letter or a line of the kit first drawn while it was off is drawn again the first time it is used after the setting is turned on. Only a screen opened while the setting was off keeps its soft text, until the game draws that screen again.
+- Costs: one number compared for each kept letter or line used, nothing else per frame. The copies stay in the GPU's memory after the setting is turned off (about 10 MB in the Test Lab), none is made while it is off, and each goes with the picture it belongs to; a game started with the setting off holds none. A letter drawn again costs what it cost the first time, once.
+- Tested by the Test Lab: with the setting turned off and on, the hub, the Vault, Other 2 and a fight's panels against a run that never turned it off, point by point; then the HD mode, pictures at 2x, window, filter, fade, letter and wide frame scenarios.
+
 ## 2.91.5
 
 - **RQ MOD's own hooks are placed even when a mod hooked the function first.** Some calls (`rq.chara.*`, `rq.combat.on_*`, `rq.counter.on_guard_counter`, `rq.chest.*`, `rq.orb.*`) patch the game's code the first time a mod uses one. When a mod had already put `rq.ain.hook` on that function, or used `rq.combat.set_rules` with `crit`, the patch looked at the hook instead of the game's code and the call raised "chara.install failed (see logs/rqmod.log)". Copandon Dot QoL alone did so to any mod that asked for `rq.chara` after it. They now read past the hook, as `rq.ain.patch_int` does since 2.34.0, whatever the order.

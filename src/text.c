@@ -450,6 +450,7 @@ struct text_cache_entry {
 	char *msg;
 	Texture tex;
 	float advance;
+	unsigned hd_turns;  // gfx_hd_text_turns() when it was drawn
 	struct text_cache_entry *next;
 };
 
@@ -571,9 +572,16 @@ static void text_cache_store(const char *msg, const struct text_style *ts, bool 
 
 	if (!msg || !ts || !src || !src->handle || src->w < 1 || src->h < 1)
 		return;
-	if (text_cache_entries >= TEXT_CACHE_MAX)
+	e = text_cache_lookup(msg, ts, blend);
+	if (e) {
+		// Drawn again for HD mode: the same picture, now with its text at 2x. The sprites that
+		// show the entry's texture get it too.
+		if (gfx_hd_text_stale(&e->tex, e->hd_turns) && e->tex.w == src->w && e->tex.h == src->h)
+			gfx_copy_with_alpha_map(&e->tex, 0, 0, src, 0, 0, src->w, src->h);
+		e->hd_turns = gfx_hd_text_turns();
 		return;
-	if (text_cache_lookup(msg, ts, blend))
+	}
+	if (text_cache_entries >= TEXT_CACHE_MAX)
 		return;
 
 	text_cache_ensure();
@@ -581,6 +589,7 @@ static void text_cache_store(const char *msg, const struct text_style *ts, bool 
 	text_cache_make_key(&e->key, ts, blend);
 	e->msg = xstrdup(msg);
 	e->advance = advance;
+	e->hd_turns = gfx_hd_text_turns();
 	gfx_init_texture_rgba(&e->tex, src->w, src->h, COLOR(0, 0, 0, 0));
 	gfx_copy_with_alpha_map(&e->tex, 0, 0, src, 0, 0, src->w, src->h);
 
@@ -594,7 +603,7 @@ static void text_cache_store(const char *msg, const struct text_style *ts, bool 
 bool gfx_text_cache_get(const char *msg, const struct text_style *ts, bool blend, Texture **tex, float *advance)
 {
 	struct text_cache_entry *e = text_cache_lookup(msg, ts, blend);
-	if (!e || !e->tex.handle)
+	if (!e || !e->tex.handle || gfx_hd_text_stale(&e->tex, e->hd_turns))
 		return false;
 	if (tex)
 		*tex = &e->tex;
@@ -712,7 +721,8 @@ int gfx_render_text(Texture *dst, float x, int y, char *msg, struct text_style *
 
 	if (x == 0.0f && y == 0 && dst) {
 		e = text_cache_lookup(msg, ts, blend);
-		if (e && e->tex.handle && e->tex.w == dst->w && e->tex.h == dst->h) {
+		if (e && e->tex.handle && e->tex.w == dst->w && e->tex.h == dst->h
+				&& !gfx_hd_text_stale(&e->tex, e->hd_turns)) {
 			gfx_copy_with_alpha_map(dst, 0, 0, &e->tex, 0, 0, e->tex.w, e->tex.h);
 			text_cache_note(true, false);
 			return lroundf(e->advance);

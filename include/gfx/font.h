@@ -177,6 +177,15 @@ void gfx_text_cache_note_hit(bool skip);
 void gfx_text_cache_note_miss(void);
 void gfx_text_cache_stats(uint64_t *hits, uint64_t *misses, uint64_t *skips, unsigned *entries);
 void gfx_text_cache_take_frame(uint64_t *hits, uint64_t *misses, uint64_t *skips, unsigned *entries);
+
+/*
+ * RQ MOD (2.91.6): HD mode's text at 2x (gfx_hd_text_on in gfx.h) and a text kept drawn to be shown
+ * again (text.c's cache, the HUD's lines in the game's font). One drawn while the setting was off has
+ * no text at 2x: its owner keeps gfx_hd_text_turns() from when it was drawn, and draws it again when
+ * gfx_hd_text_stale says so, once for each time the setting is turned on.
+ */
+unsigned gfx_hd_text_turns(void);
+bool gfx_hd_text_stale(Texture *t, unsigned turns);
 void gfx_draw_text_to_amap(Texture *dst, int x, int y, char *text);
 void gfx_draw_text_to_pmap(Texture *dst, int x, int y, char *text);
 float gfx_size_char_unstyled(struct text_style *ts, const char *ch);

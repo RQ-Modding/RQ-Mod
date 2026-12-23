@@ -29,6 +29,7 @@
 #include "system4/utfsjis.h"
 
 #include "gfx/gfx.h"
+#include "gfx/font.h"
 #include "gfx/private.h"
 #include "win32_ui.h"
 #include "icon.h"
@@ -214,7 +215,8 @@ static struct {
 	float area_scale;         // the bound companion's scale, for the shaders' texel rectangles
 	struct texture **comp;    // by GL handle
 	unsigned comp_n;
-	unsigned comp_live, comp_made, comp_refused, comp_full, drop_write, drop_upload, drop_delete, drop_off;
+	unsigned comp_live, comp_made, comp_refused, comp_full, drop_write, drop_upload, drop_delete;
+	unsigned text_turns;      // times the text at 2x was turned on (gfx_hd_text_stale)
 	uint64_t comp_px, mirrors, text_runs;
 	/*
 	 * A mod's picture given at twice its size (rq.image's scale = 2): its texture's companion is
@@ -873,6 +875,8 @@ void gfx_set_sharp_3d(bool on)
 {
 	if (sharp.on != on)
 		rq_log("3D at the window's size: %s", on ? "on" : "off");
+	if (on && !sharp.on)
+		hd.text_turns++;
 	sharp.on = on;
 	if (!on)
 		sharp.armed = false;
@@ -1553,13 +1557,13 @@ void gfx_set_hd(bool on)
 {
 	if (hd.on != on)
 		rq_log("HD mode (everything at the window's size): %s", on ? "on" : "off");
+	if (on && !hd.on)
+		hd.text_turns++;
 	hd.on = on;
-	if (!on) {
+	// 2.91.6: the companions stay while the setting is off, so the text on the screen is sharp again
+	// as soon as it is on. None is made then, and each goes with its texture or at a write into it.
+	if (!on)
 		hd.armed = false;
-		// The companions are kept for nothing else: their memory back.
-		for (unsigned i = 0; i < hd.comp_n && hd.comp_live; i++)
-			hd_comp_drop(i, &hd.drop_off);
-	}
 }
 
 bool gfx_get_hd(void)
@@ -1567,11 +1571,21 @@ bool gfx_get_hd(void)
 	return hd.on;
 }
 
+unsigned gfx_hd_text_turns(void)
+{
+	return hd.text_turns;
+}
+
 /* Text at a scale; see HD_TEXT_SCALE in `hd`. */
 
 static struct texture *hd_comp_get(GLuint handle)
 {
 	return handle < hd.comp_n ? hd.comp[handle] : NULL;
+}
+
+bool gfx_hd_text_stale(struct texture *t, unsigned turns)
+{
+	return turns != hd.text_turns && hd_text_wanted() && !hd_comp_get(t->handle);
 }
 
 static void hd_comp_drop(GLuint handle, unsigned *why)
@@ -1764,7 +1778,7 @@ static void hd_comp_log(void)
 		return;
 	hd.last_log = now;
 	uint64_t sum = hd.comp_made + hd.comp_refused + hd.drop_write + hd.drop_upload + hd.drop_delete
-		+ hd.drop_off + hd.mirrors + hd.text_runs + hd.pic_made + hd.pic_full;
+		+ hd.mirrors + hd.text_runs + hd.pic_made + hd.pic_full;
 	if (sum == hd.logged_sum)
 		return;
 	hd.logged_sum = sum;
@@ -1772,11 +1786,11 @@ static void hd_comp_log(void)
 	double glyph_mb;
 	gfx_text_hd_stats(&glyphs, &glyph_mb, &resets);
 	rq_log("HD mode: text at %dx: %u pictures (%.1f MB), %u made, %u refused (%u by memory); dropped "
-		"%u by a write, %u by an upload, %u deleted, %u by the setting; %llu drawings mirrored, %llu "
+		"%u by a write, %u by an upload, %u deleted; %llu drawings mirrored, %llu "
 		"texts drawn; %u glyphs (%.1f MB, let go %u times); mods' pictures at 2x: %u (%.1f MB), %u "
 		"made, %u at 1x by memory", HD_TEXT_SCALE, hd.comp_live - hd.pic_live,
 		(hd.comp_px - hd.pic_px) * 4 / 1048576.0, hd.comp_made, hd.comp_refused, hd.comp_full,
-		hd.drop_write, hd.drop_upload, hd.drop_delete, hd.drop_off, (unsigned long long)hd.mirrors,
+		hd.drop_write, hd.drop_upload, hd.drop_delete, (unsigned long long)hd.mirrors,
 		(unsigned long long)hd.text_runs, glyphs, glyph_mb, resets, hd.pic_live,
 		hd.pic_px * 4 / 1048576.0, hd.pic_made, hd.pic_full);
 }

@@ -27,6 +27,7 @@
 #include "system4/utfsjis.h"
 
 #include "gfx/gfx.h"
+#include "gfx/font.h"
 #include "modloader.h"
 #include "modloader_priv.h"
 #include "sact.h"
@@ -42,6 +43,7 @@ struct gt_entry {
 	char *key;
 	Texture t;
 	unsigned used;
+	unsigned hd_turns;  /* gfx_hd_text_turns() when it was drawn */
 };
 
 static struct gt_entry g_gt[GT_MAX];
@@ -253,6 +255,28 @@ int rq_gametext_measure(const char *utf8, const struct rq_gametext *st, int *w, 
 	return *w > 0;
 }
 
+/* HD mode: the same copy on the GPU, so the text at a scale comes with it. */
+static void copy_hd(struct gt_entry *e, Texture *src)
+{
+	if (gfx_hd_text_on())
+		gfx_copy(&e->t, 0, 0, src, 0, 0, src->w, src->h);
+	e->hd_turns = gfx_hd_text_turns();
+}
+
+/* A line kept from when HD mode was off, drawn again for its text at a scale. */
+static void draw_again(struct gt_entry *e, const char *utf8, const struct rq_gametext *st)
+{
+	int no = draw_line(utf8, st);
+	struct sact_sprite *sp = no ? sact_try_get_sprite(no) : NULL;
+	Texture *src = sp ? sprite_get_texture(sp) : NULL;
+	if (src && src->w == e->t.w && src->h == e->t.h)
+		copy_hd(e, src);
+	else
+		e->hd_turns = gfx_hd_text_turns();
+	if (no)
+		sact_SP_Delete(no);
+}
+
 static Texture *find_or_make(const char *utf8, const struct rq_gametext *st, int *mw, int *mh,
 			     unsigned char **px_out)
 {
@@ -271,6 +295,8 @@ static Texture *find_or_make(const char *utf8, const struct rq_gametext *st, int
 	for (i = 0; i < g_ngt; i++) {
 		if (g_gt[i].hash == h && g_gt[i].key && !strcmp(g_gt[i].key, key)) {
 			g_gt[i].used = g_gen;
+			if (gfx_hd_text_stale(&g_gt[i].t, g_gt[i].hd_turns))
+				draw_again(&g_gt[i], utf8, st);
 			return &g_gt[i].t;
 		}
 	}
@@ -300,9 +326,7 @@ static Texture *find_or_make(const char *utf8, const struct rq_gametext *st, int
 	px = gfx_get_pixels(src);
 	gfx_init_texture_with_pixels(&e->t, src->w, src->h, px);
 	free(px);
-	// HD mode: the same copy on the GPU, so the text at a scale comes with it.
-	if (gfx_hd_text_on())
-		gfx_copy(&e->t, 0, 0, src, 0, 0, src->w, src->h);
+	copy_hd(e, src);
 	sact_SP_Delete(no);
 	e->hash = h;
 	e->key = strdup(key);

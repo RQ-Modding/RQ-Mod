@@ -684,7 +684,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.91.5"
+#define RQ_VERSION "2.91.6"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2);
  * "" since the public beta ended (2.91.3). */
 #define RQ_STAGE ""
