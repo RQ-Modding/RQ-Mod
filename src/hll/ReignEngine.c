@@ -2240,6 +2240,16 @@ HLL_WARN_UNIMPLEMENTED(false, bool, ReignEngine, SetInstanceFresnelReflectRate, 
 //float ReignEngine_StringToFloat(struct string *pIText);
 //bool ReignEngine_DrawToMainSurface(int plugin);
 
+// RQ MOD: the plugins go with the game's data at a reset, as the sprites do. A game releases its own
+// before some returns to the title but not all (Rance Quest's Config resets at once, and a reset runs
+// no destructor), and one left behind kept its place in plugins[] for good: with both places taken,
+// CreatePlugin failed on the next map or fight.
+static void ReignEngine_ModuleFini(void)
+{
+	for (int i = 0; i < RE_MAX_PLUGINS; i++)
+		ReignEngine_ReleasePlugin(i);
+}
+
 static int TapirEngine_CreatePlugin(void)
 {
 	return ReignEngine_create_plugin(RE_TAPIR_PLUGIN);
@@ -2408,6 +2418,7 @@ static bool TapirEngine_IsExistPlugin(int plugin_number)
 //int TapirEngine_GetNumofInstance(int PluginNumber);
 
 #define REIGN_EXPORTS \
+	    HLL_EXPORT(_ModuleFini, ReignEngine_ModuleFini), \
 	    HLL_EXPORT(ReleasePlugin, ReignEngine_ReleasePlugin), \
 	    HLL_EXPORT(BindPlugin, ReignEngine_BindPlugin), \
 	    HLL_EXPORT(UnbindPlugin, ReignEngine_UnbindPlugin), \
