@@ -3849,8 +3849,8 @@ function debug.action(action) end
 ---@field hd_ms number The time HD mode's second drawing of the frame takes the CPU, in ms, smoothed; 0 before the first. Since 2.72.0.
 ---@field hd_frames integer Frames drawn at the window's size by HD mode since the game started. Since 2.72.0.
 ---@field hd_fallbacks integer Frames shown as the game's picture enlarged while HD mode was wanted, since the game started: right after the window's size changed, or when the scene was drawn without the HD frame. Since 2.72.0.
----@field hd_texts integer The game's pictures that hold their text at twice its size for HD mode. Since 2.72.0.
----@field hd_text_mb number Their pixels, in MB: at most 64 (past that a new picture's text stays at 1x). Since 2.72.0.
+---@field hd_texts integer The game's pictures that hold their text at twice its size for HD mode, and since 2.91.7 the small portraits kept at twice theirs. Since 2.72.0.
+---@field hd_text_mb number Their pixels, in MB: at most 64 (past that a new picture's text, or a new small portrait, stays at 1x). Since 2.72.0.
 ---@field hd_pictures integer The pictures on screen that HD mode draws from a mod's file at twice their size (`rq.image`'s `scale = 2`). Since 2.72.0.
 ---@field hd_picture_mb number Their pixels at twice the size, in MB: at most 128 (past that a new one is drawn at 1x). Since 2.72.0.
 ---@field wide boolean The last frame showed the wide frame (`rq.ui.set_wide`). Since 2.87.0.
@@ -13641,7 +13641,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.91.6"
+rq.version = "2.91.7"
 
 rq.units = units
 rq.items = items

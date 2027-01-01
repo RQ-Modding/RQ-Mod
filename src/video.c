@@ -1747,6 +1747,29 @@ bool gfx_hd_mirror_begin(struct texture *dst, struct texture *src, bool allowed,
 	return true;
 }
 
+// The largest picture made smaller that gets a companion of its own, in pixels: the faces (98 by
+// 116 and less) and the lists' thumbnails, not a zoom's pictures, one for each frame it draws.
+#define HD_REDUCE_MOST (256 * 256)
+
+struct texture *gfx_hd_reduce_begin(struct texture *dst, struct texture *src, unsigned *hd_src,
+		int *src_scale, int *dst_scale)
+{
+	if (!dst || !src || hd.depth || !hd_text_wanted())
+		return NULL;
+	struct texture *cd = hd_comp_get(dst->handle);
+	struct texture *cs = hd_comp_get(src->handle);
+	if (!cd && !cs && dst->w * dst->h > HD_REDUCE_MOST)
+		return NULL;
+	if (!cd && !(cd = hd_comp_make(dst)))
+		return NULL;
+	*hd_src = cs ? cs->handle : src->handle;
+	*src_scale = cs ? HD_TEXT_SCALE : 1;
+	*dst_scale = HD_TEXT_SCALE;
+	hd.depth++;
+	hd.mirrors++;
+	return cd;
+}
+
 void gfx_hd_mirror_end(bool mirrored)
 {
 	if (mirrored)

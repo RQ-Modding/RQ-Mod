@@ -78,6 +78,16 @@ static struct copy_shader amap_saturate_shader;
 static struct copy_shader blend_rmap_color_shader;
 static struct copy_shader dilate_shader;
 
+static struct {
+	Shader s;
+	GLint src_rect;
+	GLint dst_rect;
+} reduce_shader;
+
+struct reduce_data {
+	int dst[4], src[4]; // x, y, w, h
+};
+
 static void prepare_copy_shader(struct gfx_render_job *job, void *data)
 {
 	struct copy_shader *s = (struct copy_shader*)job->shader;
@@ -99,6 +109,13 @@ static void load_copy_shader(struct copy_shader *s, const char *v_path, const ch
 	s->threshold = glGetUniformLocation(s->s.program, "threshold");
 	s->threshold2 = glGetUniformLocation(s->s.program, "threshold2");
 	s->s.prepare = prepare_copy_shader;
+}
+
+static void prepare_reduce_shader(possibly_unused struct gfx_render_job *job, void *data)
+{
+	struct reduce_data *d = data;
+	glUniform4iv(reduce_shader.src_rect, 1, d->src);
+	glUniform4iv(reduce_shader.dst_rect, 1, d->dst);
 }
 
 // load shaders
@@ -159,6 +176,12 @@ void gfx_draw_init(void)
 
 	// shader that dilates every pixel (for bold/outline text rendering)
 	load_copy_shader(&dilate_shader, "shaders/render.v.glsl", "shaders/dilate.f.glsl");
+
+	// shader that makes a picture smaller by the mean of the texels under each pixel
+	gfx_load_shader(&reduce_shader.s, "shaders/render.v.glsl", "shaders/copy_reduce.f.glsl");
+	reduce_shader.src_rect = glGetUniformLocation(reduce_shader.s.program, "src_rect");
+	reduce_shader.dst_rect = glGetUniformLocation(reduce_shader.s.program, "dst_rect");
+	reduce_shader.s.prepare = prepare_reduce_shader;
 }
 
 static void run_draw_shader(Shader *s, Texture *dst, Texture *src, mat4 mw_transform, mat4 wv_transform, struct copy_data *data)
@@ -202,7 +225,7 @@ static void _run_copy_shader(Shader *s, Texture *dst, Texture *src, GLfloat src_
 	GLfloat scale_y = (GLfloat)data->h / data->sh;
 
 	mat4 mw_transform = MAT4(
-	     src_w * scale_x, 0,               0, -data->sx * scale_y,
+	     src_w * scale_x, 0,               0, -data->sx * scale_x,
 	     0,               src_h * scale_y, 0, -data->sy * scale_y,
 	     0,               0,               1, 0,
 	     0,               0,               0, 1);
@@ -711,6 +734,65 @@ void gfx_copy_stretch_amap(Texture *dst, int dx, int dy, int dw, int dh, Texture
 	struct copy_data data = STRETCH_DATA(dx, dy, dw, dh, sx, sy, sw, sh);
 	run_copy_shader(&copy_shader.s, dst, src, &data);
 
+	restore_blend_mode();
+}
+
+// The pixels of d->dst in dst from d->src in the texture src, each the mean of those under it.
+static void draw_reduced(Texture *dst, GLuint src, struct reduce_data *d)
+{
+	mat4 mw_transform = WORLD_TRANSFORM(d->dst[2], d->dst[3], 0, 0);
+	mat4 wv_transform = WV_TRANSFORM(d->dst[2], d->dst[3]);
+	GLuint fbo = gfx_set_framebuffer(GL_DRAW_FRAMEBUFFER, dst, d->dst[0], d->dst[1], d->dst[2], d->dst[3]);
+	struct gfx_render_job job = {
+		.shader = &reduce_shader.s,
+		.shape = GFX_RECTANGLE,
+		.texture = src,
+		.world_transform = mw_transform[0],
+		.view_transform = wv_transform[0],
+		.data = d
+	};
+	gfx_render(&job);
+	gfx_reset_framebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+}
+
+static void copy_reduce(Texture *dst, int dx, int dy, int dw, int dh, Texture *src, int sx, int sy, int sw, int sh)
+{
+	if (!dst || !src || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
+		return;
+	// HD mode: the companion is reduced from the source too, not from the small picture, so it holds
+	// what the window has room for.
+	unsigned hd_src;
+	int ks, kd;
+	Texture *hd_dst = gfx_hd_reduce_begin(dst, src, &hd_src, &ks, &kd);
+
+	struct reduce_data data = { .dst = { dx, dy, dw, dh }, .src = { sx, sy, sw, sh } };
+	draw_reduced(dst, src->handle, &data);
+
+	if (hd_dst && sw * ks >= dw * kd && sh * ks >= dh * kd) {
+		struct reduce_data hd = {
+			.dst = { dx * kd, dy * kd, dw * kd, dh * kd },
+			.src = { sx * ks, sy * ks, sw * ks, sh * ks }
+		};
+		draw_reduced(hd_dst, hd_src, &hd);
+	} else if (hd_dst) {
+		// The source is smaller than that: enlarged into the companion, as a stretched copy is.
+		struct copy_data copy = STRETCH_DATA(dx * kd, dy * kd, dw * kd, dh * kd, sx * ks, sy * ks, sw * ks, sh * ks);
+		_run_copy_shader(&copy_shader.s, hd_dst, &(Texture){ .handle = hd_src }, src->w * ks, src->h * ks, &copy);
+	}
+	gfx_hd_mirror_end(hd_dst != NULL);
+}
+
+void gfx_copy_reduce(Texture *dst, int dx, int dy, int dw, int dh, Texture *src, int sx, int sy, int sw, int sh)
+{
+	glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE);
+	copy_reduce(dst, dx, dy, dw, dh, src, sx, sy, sw, sh);
+	restore_blend_mode();
+}
+
+void gfx_copy_reduce_amap(Texture *dst, int dx, int dy, int dw, int dh, Texture *src, int sx, int sy, int sw, int sh)
+{
+	glBlendFuncSeparate(GL_ZERO, GL_ONE, GL_ONE, GL_ZERO);
+	copy_reduce(dst, dx, dy, dw, dh, src, sx, sy, sw, sh);
 	restore_blend_mode();
 }
 

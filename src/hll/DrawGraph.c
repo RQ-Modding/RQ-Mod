@@ -18,6 +18,7 @@
 #include "sact.h"
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "gfx/private.h"
 #include "xsystem4.h"
 #include "system4/string.h"
 
@@ -255,6 +256,18 @@ static void DrawGraph_CopyStretchBlendAMap(int dst, int dx, int dy, int dw, int 
 static void DrawGraph_CopyStretchAMap(int dst, int dx, int dy, int dw, int dh, int src, int sx, int sy, int sw, int sh)
 {
 	gfx_copy_stretch_amap(DTEX(dst), dx, dy, dw, dh, STEX(src), sx, sy, sw, sh);
+}
+
+// RQ MOD (2.91.7): the game's small pictures (a face in a fight's turn cards, Rance Castle's list) by
+// the mean of the pixels under each, as its own DrawGraph.dll; they were a stretched copy before.
+static void DrawGraph_CopyReduce(int dst, int dx, int dy, int dw, int dh, int src, int sx, int sy, int sw, int sh)
+{
+	gfx_copy_reduce(DTEX(dst), dx, dy, dw, dh, STEX(src), sx, sy, sw, sh);
+}
+
+static void DrawGraph_CopyReduceAMap(int dst, int dx, int dy, int dw, int dh, int src, int sx, int sy, int sw, int sh)
+{
+	gfx_copy_reduce_amap(DTEX(dst), dx, dy, dw, dh, STEX(src), sx, sy, sw, sh);
 }
 
 //void DrawGraph_CopyStretchInterp(int dst, int dx, int dy, int dw, int dh, int src, int sx, int sy, int sw, int sh);
@@ -523,8 +536,8 @@ HLL_LIBRARY(DrawGraph,
 	    // NOTE: xsystem4 uses bilinear interpolation by default
 	    HLL_EXPORT(CopyStretchInterp, DrawGraph_CopyStretch),
 	    HLL_EXPORT(CopyStretchAMapInterp, DrawGraph_CopyStretchAMap),
-	    HLL_EXPORT(CopyReduce, DrawGraph_CopyStretch),
-	    HLL_EXPORT(CopyReduceAMap, DrawGraph_CopyStretchAMap),
+	    HLL_EXPORT(CopyReduce, DrawGraph_CopyReduce),
+	    HLL_EXPORT(CopyReduceAMap, DrawGraph_CopyReduceAMap),
 	    HLL_EXPORT(DrawTextToPMap, DrawGraph_DrawTextToPMap),
 	    HLL_EXPORT(DrawTextToAMap, DrawGraph_DrawTextToAMap),
 	    HLL_EXPORT(SetFontSize, DrawGraph_SetFontSize),

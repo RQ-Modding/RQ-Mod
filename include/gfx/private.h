@@ -41,4 +41,16 @@ struct sdl_private {
 };
 extern struct sdl_private sdl;
 
+struct texture;
+
+// RQ MOD (2.91.7): a picture made smaller by the mean of the texels under each pixel, its colour
+// and its alpha apart, as the game's CopyReduce and CopyReduceAMap (draw.c).
+void gfx_copy_reduce(struct texture *dst, int dx, int dy, int dw, int dh, struct texture *src, int sx, int sy, int sw, int sh);
+void gfx_copy_reduce_amap(struct texture *dst, int dx, int dy, int dw, int dh, struct texture *src, int sx, int sy, int sw, int sh);
+
+// HD mode: the companion such a copy is drawn into again from the source itself, made when dst has
+// none (video.c). NULL when there is none to draw; else *hd_src is the texture to read, *src_scale
+// its size over src's and *dst_scale the companion's over dst's, and gfx_hd_mirror_end(true) ends it.
+struct texture *gfx_hd_reduce_begin(struct texture *dst, struct texture *src, unsigned *hd_src, int *src_scale, int *dst_scale);
+
 #endif /* SYSTEM4_GFX_PRIVATE_H */
