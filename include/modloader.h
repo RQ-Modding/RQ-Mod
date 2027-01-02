@@ -169,6 +169,8 @@ const char *rq_gif_frames(const char *path, gif_frame_fn frame, void *ctx, int *
 int rq_anim_source(const char *key, char *path, size_t n);
 int rq_sandbox_resolve(struct lua_State *L, const char *rel, char *out, int n);
 int rq_lua_skill_define(struct lua_State *L);
+int rq_lua_skill_stand_in(struct lua_State *L);
+int rq_lua_skills_defined(struct lua_State *L);
 int rq_lua_skill_patch(struct lua_State *L);
 int rq_events_install(struct ain *ain);
 int rq_events_syscall(int code);
@@ -304,6 +306,7 @@ int rq_texts_remap(rq_texts_map_fn map, void *ctx, int *seen);
  * after the mods loaded, the language WindowSetting.json keeps (hll/SystemService.c). */
 void rq_lang_private(struct lua_State *L, int priv);
 void rq_lang_start(void);
+void rq_missing_skills_start(struct lua_State *L);
 const char *rq_window_language(void);
 void rq_set_window_language(const char *code);
 int rq_lua_battle_states(struct lua_State *L);
@@ -684,7 +687,7 @@ char *rq_api_dump_json(void);
 void rq_ui_note_sprite_text(int sp_no, const char *sjis);
 void rq_ui_clear_sprite_text(int sp_no);
 
-#define RQ_VERSION "2.91.8"
+#define RQ_VERSION "2.92.0"
 /* The project's stage, after the version in the window title and the main menu's banner (2.59.2);
  * "" since the public beta ended (2.91.3). */
 #define RQ_STAGE ""

@@ -49,6 +49,8 @@
 --                              on_recalc, edit's on_recalc and on_offer are told (preview).
 --                              learnable's third value: the rows after the steps. learn recalculates
 --                              after each purchase
+--   a missing mod's skill      (2.92.0) missing_skills.lua answers for its erasure (priv.on_forget_own),
+--                              and what the mods' on_forget give for it counts for nothing
 --
 -- Built on public calls (rq.ain.call, global, set_global, global_len, hook) and two private ones:
 -- priv.keep (modloader_scene.c) and priv.forget_quiet (modloader_roster.c), so on_forget does not
@@ -128,6 +130,8 @@ end
 -- FAMILY[skill] is the list of the skill's forms, lowest first, one table shared by the family, so
 -- two skills are forms of each other when FAMILY[a] == FAMILY[b].
 local FAMILY = {}
+local FORM_BASE = {} -- skill -> the base its mod gave (2.92.0, for missing_skills.lua)
+function priv.skill_form_base(skill) return FORM_BASE[skill] end
 
 local function join(a, b)
   local fa, fb = FAMILY[a] or { a }, FAMILY[b] or { b }
@@ -182,6 +186,7 @@ function rq.skill.form_of(skill, base)
   need_number(base, "rq.skill.form_of", "base")
   if skill == base then error("rq.skill.form_of: a skill is not a form of itself", 2) end
   join(skill, base)
+  FORM_BASE[skill] = base
 end
 
 function rq.skill.forms(skill)
@@ -817,8 +822,7 @@ local forget_fns = {}
 -- rq.chara.on_forget (0.4.0): the ctx says whether the erased skill is a Boost whose effect stays,
 -- whether the player chose the erasure, the mod that called rq.chara.forget, and the skill's level.
 local c_on_forget = chara.on_forget
-function chara.on_forget(fn)
-  if type(fn) ~= "function" then return c_on_forget(fn) end
+local function add_forget(fn, own)
   local remove = c_on_forget(function(ctx)
     local b = BOOST_OF[ctx.skill]
     local here = exists(ctx.iic)
@@ -829,9 +833,11 @@ function chara.on_forget(fn)
     ctx.mod = f and f.mod or nil
     ctx.n = here and ctx.slot > 0 and n_at(ctx.iic, ctx.slot, ctx.skill) or 0
     ctx.preview = false
-    return fn(ctx)
+    local back = fn(ctx)
+    if not own and priv.skill_missing(ctx.skill) then return nil end
+    return back
   end)
-  local entry = { fn = fn }
+  local entry = { fn = fn, own = own }
   forget_fns[#forget_fns + 1] = entry
   return function()
     if type(remove) == "function" then remove() end
@@ -843,6 +849,14 @@ function chara.on_forget(fn)
     end
   end
 end
+
+function chara.on_forget(fn)
+  if type(fn) ~= "function" then return c_on_forget(fn) end
+  return add_forget(fn, false)
+end
+
+-- The loader's own answer for the skills of a missing mod (missing_skills.lua).
+function priv.on_forget_own(fn) return add_forget(fn, true) end
 
 -- rq.chara.forget (0.4.0): opts.player (2.51.0), and the points given back (C's third value).
 local c_forget = chara.forget
@@ -903,7 +917,7 @@ function chara.forget_points(iic, skill, opts)
     local ok, v = pcall(e.fn, ctx)
     if not ok then
       logf("on_forget error (forget_points): %s", tostring(v))
-    elseif type(v) == "number" or type(v) == "string" then
+    elseif (e.own or not priv.skill_missing(skill)) and (type(v) == "number" or type(v) == "string") then
       -- As the game's erasure counts them: a whole number above 0.
       local x = math.tointeger(tonumber(v) or 0)
       if x and x > 0 then total = total + x end

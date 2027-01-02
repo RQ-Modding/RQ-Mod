@@ -2143,6 +2143,8 @@ extern const char rq_owngame_lua[];
 extern const unsigned rq_owngame_lua_len;
 extern const char rq_credits_lua[];
 extern const unsigned rq_credits_lua_len;
+extern const char rq_missing_skills_lua[];
+extern const unsigned rq_missing_skills_lua_len;
 extern const char rq_skills_lua[];
 extern const unsigned rq_skills_lua_len;
 extern const char rq_cast_lua[];
@@ -2261,6 +2263,15 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * purchase record in a skill row's cost field (lua/skills.lua, loader 2.45.0). After combat,
 	 * whose callback helpers it shares. */
 	run_embedded(L, rq_index, rq_skills_lua, rq_skills_lua_len, "=skills");
+	/* The skills of a mod that is missing (lua/missing_skills.lua, loader 2.92.0): their names kept,
+	 * a stand-in at each number nobody defines. After skills, whose on_forget it answers in. */
+	rq_private_push(L);
+	lua_pushcfunction(L, rq_lua_skill_stand_in);
+	lua_setfield(L, -2, "skill_stand_in");
+	lua_pushcfunction(L, rq_lua_skills_defined);
+	lua_setfield(L, -2, "skills_defined");
+	lua_pop(L, 1);
+	run_embedded(L, rq_index, rq_missing_skills_lua, rq_missing_skills_lua_len, "=missing_skills");
 	/* rq.chara.lines and events, define's lines by kind and its events, edit's lines (lua/cast.lua,
 	 * loader 2.80.0): the cast's lines in pools and its events on the map. After skills, whose
 	 * rq.chara.edit it wraps. */
@@ -2299,6 +2310,18 @@ void rq_battle_lua_open(lua_State *L, int rq_index)
 	 * game's English, a switch's rebuild of the held texts, the first start's question and
 	 * rqmod-ctl lang. After gamedata (rq.world.current) and scene (rq.ui.confirm). */
 	run_embedded(L, rq_index, rq_lang_lua, rq_lang_lua_len, "=lang");
+}
+
+/* After the mods loaded and the language is set (2.92.0): names for the skills nobody defined. */
+void rq_missing_skills_start(lua_State *L)
+{
+	int top = lua_gettop(L);
+
+	rq_private_push(L);
+	lua_getfield(L, -1, "missing_skills_start");
+	if (lua_isfunction(L, -1) && lua_pcall(L, 0, 0, 0) != LUA_OK)
+		rq_log("skills: the names of missing mods' skills: %s", lua_tostring(L, -1));
+	lua_settop(L, top);
 }
 
 /* The calls rq.lua marks ---@deprecated, wrapped so a mod's first call of each is noted in the log
