@@ -33,16 +33,15 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 
-#define CB_MAX 16
 
 static int g_on;
-static int g_start_cb[CB_MAX], g_nstart;
-static int g_end_cb[CB_MAX], g_nend;
-static int g_down_cb[CB_MAX], g_ndown;
+static int g_start_cb[RQ_CB_MAX], g_nstart;
+static int g_end_cb[RQ_CB_MAX], g_nend;
+static int g_down_cb[RQ_CB_MAX], g_ndown;
 static int g_down_on;
-static int g_sup_cb[CB_MAX], g_nsup;
+static int g_sup_cb[RQ_CB_MAX], g_nsup;
 static int g_sup_on;
-static int g_switch_cb[CB_MAX], g_nswitch;
+static int g_switch_cb[RQ_CB_MAX], g_nswitch;
 static int g_switch_on;
 static int g_switch_old[5];
 static int gi_pta = -2, gi_ptb = -2;
@@ -436,7 +435,7 @@ static void run_cbs(const int *refs, int n, int boss, int result, int is_start)
 /* ---- quests: on_clear and quest state ---- */
 
 static int g_clear_on;
-static int g_clear_cb[CB_MAX], g_nclear;
+static int g_clear_cb[RQ_CB_MAX], g_nclear;
 static int gi_iiq = -1, gi_quest = -1;
 static int f_qstate = -1, f_qclears = -1;
 
@@ -597,7 +596,7 @@ int rq_lua_battle_set_drop(lua_State *L)
 /* ---- quest end, every ending ---- */
 
 static int g_qend_on;
-static int g_qend_cb[CB_MAX], g_nqend;
+static int g_qend_cb[RQ_CB_MAX], g_nqend;
 
 static void run_qend(void)
 {
@@ -639,7 +638,7 @@ int rq_lua_quests_on_end(lua_State *L)
 		g_qend_on = 1;
 		rq_log("events: クエスト終了処理 head -> on_end");
 	}
-	if (g_nqend >= CB_MAX)
+	if (g_nqend >= RQ_CB_MAX)
 		return luaL_error(L, "too many quest callbacks registered");
 	lua_pushvalue(L, 1);
 	g_qend_cb[g_nqend++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -649,7 +648,7 @@ int rq_lua_quests_on_end(lua_State *L)
 /* ---- dungeon map: unlock the camera on a first visit ---- */
 
 static int g_map_on, g_in_map, g_map_unlock;
-static int g_map_cb[CB_MAX], g_nmap;
+static int g_map_cb[RQ_CB_MAX], g_nmap;
 
 void rq_events_after_reset(void)
 {
@@ -728,7 +727,7 @@ int rq_lua_dungeon_on_map(lua_State *L)
 		g_map_on = 1;
 		rq_log("events: T_MapParts@create wrapped; クエスト_クリア済み -> on_map");
 	}
-	if (g_nmap >= CB_MAX)
+	if (g_nmap >= RQ_CB_MAX)
 		return luaL_error(L, "too many map callbacks registered");
 	lua_pushvalue(L, 1);
 	g_map_cb[g_nmap++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -793,7 +792,7 @@ static int add_cb(lua_State *L, int *refs, int *n)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !rq_events_install(ain))
 		return luaL_error(L, "battle events install failed (see logs/rqmod.log)");
-	if (*n >= CB_MAX)
+	if (*n >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	refs[(*n)++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -814,7 +813,7 @@ int rq_lua_battle_on_start_first(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !rq_events_install(ain))
 		return luaL_error(L, "battle events install failed (see logs/rqmod.log)");
-	if (g_nstart >= CB_MAX)
+	if (g_nstart >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -833,7 +832,7 @@ int rq_lua_battle_on_end_first(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !rq_events_install(ain))
 		return luaL_error(L, "battle events install failed (see logs/rqmod.log)");
-	if (g_nend >= CB_MAX)
+	if (g_nend >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -853,7 +852,7 @@ int rq_lua_battle_on_support(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !install_support(ain))
 		return luaL_error(L, "battle on_support install failed (see logs/rqmod.log)");
-	if (g_nsup >= CB_MAX)
+	if (g_nsup >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	g_sup_cb[g_nsup++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -865,7 +864,7 @@ int rq_lua_battle_on_switch(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !install_switch(ain))
 		return luaL_error(L, "battle on_switch install failed (see logs/rqmod.log)");
-	if (g_nswitch >= CB_MAX)
+	if (g_nswitch >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	g_switch_cb[g_nswitch++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -877,7 +876,7 @@ int rq_lua_battle_on_down(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !install_down(ain))
 		return luaL_error(L, "battle on_down install failed (see logs/rqmod.log)");
-	if (g_ndown >= CB_MAX)
+	if (g_ndown >= RQ_CB_MAX)
 		return luaL_error(L, "too many battle callbacks registered");
 	lua_pushvalue(L, 1);
 	g_down_cb[g_ndown++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -889,7 +888,7 @@ int rq_lua_quests_on_clear(lua_State *L)
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	if (!ain || !install_clear(ain))
 		return luaL_error(L, "quest events install failed (see logs/rqmod.log)");
-	if (g_nclear >= CB_MAX)
+	if (g_nclear >= RQ_CB_MAX)
 		return luaL_error(L, "too many quest callbacks registered");
 	lua_pushvalue(L, 1);
 	g_clear_cb[g_nclear++] = luaL_ref(L, LUA_REGISTRYINDEX);

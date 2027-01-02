@@ -30,13 +30,12 @@ static int g_on;
 static int g_boot;
 static int g_boot_done;
 static int g_sort_on;
-#define SKILL_SORT_MAX 32
+#define SKILL_SORT_MAX 1024 /* every mod's together, one a skill; 32 before 2.91.8 */
 static int g_sort_id[SKILL_SORT_MAX];
 static int g_sort_as[SKILL_SORT_MAX];
 static int g_sort_n;
 static void skill_sort_args(void);
-#define DESCRIBE_CB_MAX 16
-static int g_describe_refs[DESCRIBE_CB_MAX];
+static int g_describe_refs[RQ_CB_MAX];
 static int g_ndescribe;
 /* 2.71.0: 1024 defines and patches together, every mod's (128 before). */
 #define SKILL_DEF_MAX 1024
@@ -820,7 +819,7 @@ int rq_lua_skill_sort_as(lua_State *L)
 int rq_lua_skill_on_describe(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_ndescribe >= DESCRIBE_CB_MAX)
+	if (g_ndescribe >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_describe callbacks registered");
 	lua_pushvalue(L, 1);
 	g_describe_refs[g_ndescribe++] = luaL_ref(L, LUA_REGISTRYINDEX);

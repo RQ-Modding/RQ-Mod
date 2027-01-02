@@ -79,6 +79,7 @@
     "updates.why.manifest": "its mod.json could not be read",
     "updates.why.list": "a list in its mod.json names more than 16 mods",
     "updates.why.no-init": "it has no init.lua",
+    "updates.why.full": "RQ MOD loads at most {most} mods",
     "updates.looked": "RQ Manager looked on {day}.",
     "updates.looked-saved": "RQ Manager looked on {day}, from the list it had saved.",
     "updates.no-day": "a day not given",

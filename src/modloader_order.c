@@ -143,9 +143,12 @@ static void gate(struct rq_mod_node *mods, int n, const char *loader_ver)
 	}
 }
 
-static void add_edge(int to[][RQ_ORDER_MAX], int *nto, int *indeg, int from, int dst)
+/* g_edge[from][dst]: dst loads after from. Static, as 64 KB is much for the stack; the mods are
+ * ordered once, at the start. */
+static unsigned char g_edge[RQ_ORDER_MAX][RQ_ORDER_MAX];
+
+static void add_edge(int *indeg, int from, int dst)
 {
-	int k;
 	if (from < 0 || dst < 0)
 		return;
 	/* A self edge never clears, so Kahn refuses that mod. */
@@ -153,21 +156,15 @@ static void add_edge(int to[][RQ_ORDER_MAX], int *nto, int *indeg, int from, int
 		indeg[dst]++;
 		return;
 	}
-	for (k = 0; k < nto[from]; k++) {
-		if (to[from][k] == dst)
-			return;
-	}
-	if (nto[from] >= RQ_ORDER_MAX)
+	if (g_edge[from][dst])
 		return;
-	to[from][nto[from]++] = dst;
+	g_edge[from][dst] = 1;
 	indeg[dst]++;
 }
 
 int rq_order_mods(struct rq_mod_node *mods, int n, const char *loader_ver,
 		int *order_out)
 {
-	int to[RQ_ORDER_MAX][RQ_ORDER_MAX];
-	int nto[RQ_ORDER_MAX];
 	int indeg[RQ_ORDER_MAX];
 	int taken[RQ_ORDER_MAX];
 	int i, outn = 0;
@@ -177,8 +174,7 @@ int rq_order_mods(struct rq_mod_node *mods, int n, const char *loader_ver,
 	if (n < 0)
 		n = 0;
 	gate(mods, n, loader_ver);
-	memset(to, 0, sizeof to);
-	memset(nto, 0, sizeof nto);
+	memset(g_edge, 0, sizeof g_edge);
 	memset(indeg, 0, sizeof indeg);
 	memset(taken, 0, sizeof taken);
 
@@ -188,17 +184,17 @@ int rq_order_mods(struct rq_mod_node *mods, int n, const char *loader_ver,
 			continue;
 		for (k = 0; k < mods[i].ndeps; k++) {
 			o = find_live(mods, n, mods[i].deps[k]);
-			add_edge(to, nto, indeg, o, i);
+			add_edge(indeg, o, i);
 		}
 		for (k = 0; k < mods[i].nafter; k++) {
 			o = find_live(mods, n, mods[i].after[k]);
 			if (o >= 0)
-				add_edge(to, nto, indeg, o, i);
+				add_edge(indeg, o, i);
 		}
 		for (k = 0; k < mods[i].nbefore; k++) {
 			o = find_live(mods, n, mods[i].before[k]);
 			if (o >= 0)
-				add_edge(to, nto, indeg, i, o);
+				add_edge(indeg, i, o);
 		}
 	}
 
@@ -216,10 +212,9 @@ int rq_order_mods(struct rq_mod_node *mods, int n, const char *loader_ver,
 			break;
 		taken[best] = 1;
 		order_out[outn++] = best;
-		for (i = 0; i < nto[best]; i++) {
-			int dst = to[best][i];
-			if (indeg[dst] > 0)
-				indeg[dst]--;
+		for (i = 0; i < n; i++) {
+			if (g_edge[best][i] && indeg[i] > 0)
+				indeg[i]--;
 		}
 	}
 	for (i = 0; i < n; i++) {
@@ -261,6 +256,77 @@ static int expect_order(const char *title, struct rq_mod_node *m, int n,
 	}
 	printf("ok %s -> %s\n", title, got);
 	return 0;
+}
+
+/* A full list: RQ_ORDER_MAX mods, m000 on. want[i] is the index that loads i-th. */
+static int expect_full(const char *title, struct rq_mod_node *m, const int *want)
+{
+	static int order[RQ_ORDER_MAX];
+	int i, count = rq_order_mods(m, RQ_ORDER_MAX, "0.2.0", order);
+
+	for (i = 0; i < count && order[i] == want[i]; i++)
+		;
+	if (count != RQ_ORDER_MAX || i != count) {
+		printf("FAIL %s: %d of %d load", title, count, RQ_ORDER_MAX);
+		if (i < count)
+			printf(", number %d is %s, want %s", i, m[order[i]].id, m[want[i]].id);
+		printf("\n");
+		return 1;
+	}
+	printf("ok %s: %d mods\n", title, count);
+	return 0;
+}
+
+static int full_lists(void)
+{
+	static struct rq_mod_node m[RQ_ORDER_MAX];
+	static int want[RQ_ORDER_MAX];
+	const int n = RQ_ORDER_MAX, last = RQ_ORDER_MAX - 1;
+	char id[RQ_ID_LEN];
+	int i, fails = 0;
+
+#define FULL(prio) \
+	for (i = 0; i < n; i++) { \
+		snprintf(id, sizeof id, "m%03d", i); \
+		zero(&m[i], id, prio); \
+	}
+
+	FULL(0)
+	for (i = 0; i < n; i++)
+		want[i] = i;
+	fails += expect_full("full list by id", m, want);
+
+	FULL(n - i)
+	for (i = 0; i < n; i++)
+		want[i] = last - i;
+	fails += expect_full("full list by priority", m, want);
+
+	/* Each mod needs the next one: a chain as long as the list, last to first. */
+	FULL(0)
+	for (i = 0; i < last; i++)
+		add_list(m[i].deps, &m[i].ndeps, m[i + 1].id);
+	fails += expect_full("full chain", m, want);
+
+	/* Every mod needs the last one: one mod with an edge to every other. */
+	FULL(0)
+	for (i = 0; i < last; i++)
+		add_list(m[i].deps, &m[i].ndeps, m[last].id);
+	want[0] = last;
+	for (i = 0; i < last; i++)
+		want[i + 1] = i;
+	fails += expect_full("full library", m, want);
+
+	/* The same edge named three ways counts once. */
+	FULL(0)
+	for (i = 0; i < last; i++) {
+		add_list(m[i].deps, &m[i].ndeps, m[last].id);
+		add_list(m[i].after, &m[i].nafter, m[last].id);
+		if (i < RQ_EDGE_MAX)
+			add_list(m[last].before, &m[last].nbefore, m[i].id);
+	}
+	fails += expect_full("full library, edges twice", m, want);
+#undef FULL
+	return fails;
 }
 
 int main(void)
@@ -406,6 +472,8 @@ int main(void)
 			printf("ok dup\n");
 		}
 	}
+
+	fails += full_lists();
 
 	if (fails) {
 		printf("%d failed\n", fails);

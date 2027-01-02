@@ -21,6 +21,9 @@
 #include <SDL.h>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -28,6 +31,7 @@
 #include "lauxlib.h"
 
 #include "cJSON.h"
+#include "system4.h"
 #include "modloader.h"
 #include "modloader_order.h"
 #include "modloader_priv.h"
@@ -35,7 +39,6 @@
 /* The newest format of the file this RQ MOD reads (RQ Manager's UPDATES_FORMAT). */
 #define UPDATES_FORMAT 1
 #define UPDATES_MAX (1 << 20)
-#define FOUND_MAX (RQ_ORDER_MAX * 2)
 
 enum { FOUND_LOADING, FOUND_LOADED, FOUND_FAILED, FOUND_SKIPPED };
 
@@ -46,8 +49,8 @@ struct found {
 	char why[200];
 };
 
-static struct found g_found[FOUND_MAX];
-static int g_nfound;
+static struct found *g_found; /* every mod found, those past the limit too (2.91.8) */
+static int g_nfound, g_found_cap;
 
 static cJSON *g_file;               /* the file as read, NULL with none or one not taken */
 static int g_seen;                  /* a file was there at the last look */
@@ -74,8 +77,10 @@ static const char *str_of(const cJSON *o, const char *key)
 int rq_found_manifest(const char *id, const struct cJSON *manifest)
 {
 	struct found *f;
-	if (g_nfound >= FOUND_MAX)
-		return -1;
+	if (g_nfound == g_found_cap) {
+		g_found_cap = g_found_cap ? g_found_cap * 2 : 64;
+		g_found = xrealloc(g_found, g_found_cap * sizeof *g_found);
+	}
 	f = &g_found[g_nfound];
 	memset(f, 0, sizeof *f);
 	snprintf(f->id, sizeof f->id, "%s", id);

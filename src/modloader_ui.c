@@ -35,6 +35,7 @@
 #include "xsystem4.h"
 #include "asset_manager.h"
 #include "modloader.h"
+#include "modloader_order.h"
 #include "parts/parts_internal.h"
 #include "rq_letters.h"
 
@@ -7551,7 +7552,7 @@ int rq_lua_ui_window(lua_State *L)
  * max_aspect, the longest fade (the last one let go when none asks), the game's sprites every ask
  * names in stretch, and (2.88.0) in free. gfx takes them at the end of the update.
  */
-#define WIDE_ASKS 32
+#define WIDE_ASKS (RQ_ORDER_MAX + 1) /* each mod's, and RQ MOD's own */
 #define WIDE_STRETCH 64
 struct wide_ask {
 	char mod[64];

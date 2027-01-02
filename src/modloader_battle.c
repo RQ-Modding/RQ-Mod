@@ -48,8 +48,7 @@ static int g_select_this = -1;
 /* Rising-edge tracker: claim only on was-up → now-down while select is ready. */
 static int g_space_down_prev = 1;
 static int g_pending_skill;
-#define SELECT_CB_MAX 16
-static int g_hook_refs[SELECT_CB_MAX];
+static int g_hook_refs[RQ_CB_MAX];
 static int g_nhook;
 
 static int g_memb_rfsSkill = -1;
@@ -619,7 +618,7 @@ int rq_battle_install(struct ain *ain)
 int rq_lua_battle_on_select_key(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nhook >= SELECT_CB_MAX)
+	if (g_nhook >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_select_key callbacks registered");
 	lua_pushvalue(L, 1);
 	g_hook_refs[g_nhook++] = luaL_ref(L, LUA_REGISTRYINDEX);

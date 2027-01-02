@@ -50,6 +50,12 @@ void rq_found_skip(int i, const char *why);
 void rq_found_done(int i, int ok, const char *why);
 void rq_updates_start(void);
 
+#include "modloader_order.h"
+
+/* The places each event's list of callbacks has, shared by every mod and RQ MOD's own parts (2.91.8;
+ * 16 in most lists before, so a 17th mod on one event failed to load). */
+#define RQ_CB_MAX (RQ_ORDER_MAX * 2)
+
 /* A mod's templates by number and by text id (2.71.0, modloader_numbers.c), for the characters'
  * and the items' tables: numbers 1000 to 9999, at most 1024 templates, so the id table is at most
  * half full. Entries hold the template's index + 1; templates are replaced in place, never removed. */

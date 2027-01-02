@@ -25,28 +25,28 @@
 #include "modloader_priv.h"
 #include "modloader_order.h"
 
-#define RQ_SANDBOX_MODS 64
-
 enum { MOD_LOADING, MOD_LOADED, MOD_FAILED };
 
-static char g_mod_dirs[RQ_SANDBOX_MODS][RQ_PATH_MAX];
-static int g_mod_env[RQ_SANDBOX_MODS];
-static char g_mod_id[RQ_SANDBOX_MODS][RQ_ID_LEN];
-static char g_mod_deps[RQ_SANDBOX_MODS][RQ_EDGE_MAX][RQ_ID_LEN];
-static int g_mod_ndeps[RQ_SANDBOX_MODS];
-static int g_mod_export[RQ_SANDBOX_MODS];   /* what init.lua returned, or LUA_NOREF */
-static int g_mod_state[RQ_SANDBOX_MODS];
+static char g_mod_dirs[RQ_ORDER_MAX][RQ_PATH_MAX];
+static int g_mod_env[RQ_ORDER_MAX];
+static char g_mod_id[RQ_ORDER_MAX][RQ_ID_LEN];
+static char g_mod_deps[RQ_ORDER_MAX][RQ_EDGE_MAX][RQ_ID_LEN];
+static int g_mod_ndeps[RQ_ORDER_MAX];
+static int g_mod_export[RQ_ORDER_MAX];   /* what init.lua returned, or LUA_NOREF */
+static int g_mod_state[RQ_ORDER_MAX];
 static int g_nmod_dirs;
 
 /* Which mod a chunk's source belongs to, by the source's text: rq.log, sprites and lines of mod
- * text ask often, and full_path is a system call. Cleared when a mod is added. */
-#define SOURCE_CACHE 32
+ * text ask often, and full_path is a system call. A table by the text's hash, a taken place going on
+ * to the next (2.91.8; 32 places looked through in turn before, fewer than the files of many mods
+ * that ask each frame). Cleared when a mod is added, and at three quarters full. */
+#define SOURCE_CACHE 2048 /* a power of two */
 static struct {
 	unsigned hash;
 	int mod;
-	char src[RQ_PATH_MAX];
+	char *src;
 } g_src_cache[SOURCE_CACHE];
-static int g_src_cached, g_src_next;
+static int g_src_cached;
 
 static int g_io_open = LUA_NOREF;
 static int g_io_lines = LUA_NOREF;
@@ -184,11 +184,23 @@ static int new_mod_env(lua_State *L)
 	return luaL_ref(L, LUA_REGISTRYINDEX);
 }
 
+static void clear_sources(void)
+{
+	int i;
+	for (i = 0; g_src_cached && i < SOURCE_CACHE; i++) {
+		if (!g_src_cache[i].src)
+			continue;
+		free(g_src_cache[i].src);
+		g_src_cache[i].src = NULL;
+		g_src_cached--;
+	}
+}
+
 int rq_sandbox_add_mod(lua_State *L, const char *dir, const struct rq_mod_node *node)
 {
 	char full[RQ_PATH_MAX];
 	int i = g_nmod_dirs, k;
-	if (!dir || !dir[0] || !node || i >= RQ_SANDBOX_MODS)
+	if (!dir || !dir[0] || !node || i >= RQ_ORDER_MAX)
 		return -1;
 	if (!full_path(dir, full, (int)sizeof full))
 		return -1;
@@ -202,7 +214,7 @@ int rq_sandbox_add_mod(lua_State *L, const char *dir, const struct rq_mod_node *
 	g_mod_state[i] = MOD_LOADING;
 	g_mod_env[i] = new_mod_env(L);
 	g_nmod_dirs = i + 1;
-	g_src_cached = g_src_next = 0;   /* a file may now be inside this mod's folder */
+	clear_sources();   /* a file may now be inside this mod's folder */
 	return i;
 }
 
@@ -258,23 +270,26 @@ static int mod_of_source(const char *src)
 /* The answers of mod_of_source, by the source's text (g_src_cache). */
 static int cached_mod_of_source(const char *src)
 {
-	unsigned h = 2166136261u;
+	unsigned h = 2166136261u, i;
 	const char *c;
-	int i, m;
+	int m;
 	for (c = src; *c; c++)
 		h = (h ^ (unsigned char)*c) * 16777619u;
-	for (i = 0; i < g_src_cached; i++)
+	for (i = h % SOURCE_CACHE; g_src_cache[i].src; i = (i + 1) % SOURCE_CACHE)
 		if (g_src_cache[i].hash == h && strcmp(g_src_cache[i].src, src) == 0)
 			return g_src_cache[i].mod;
 	m = mod_of_source(src);
-	if (strlen(src) < sizeof g_src_cache[0].src) {
-		i = g_src_next;
-		g_src_next = (g_src_next + 1) % SOURCE_CACHE;
-		if (g_src_cached < SOURCE_CACHE)
+	if (c - src < RQ_PATH_MAX) {
+		if (g_src_cached >= SOURCE_CACHE / 4 * 3) {
+			clear_sources();
+			i = h % SOURCE_CACHE;
+		}
+		g_src_cache[i].src = strdup(src);
+		if (g_src_cache[i].src) {
+			g_src_cache[i].hash = h;
+			g_src_cache[i].mod = m;
 			g_src_cached++;
-		g_src_cache[i].hash = h;
-		g_src_cache[i].mod = m;
-		snprintf(g_src_cache[i].src, sizeof g_src_cache[i].src, "%s", src);
+		}
 	}
 	return m;
 }

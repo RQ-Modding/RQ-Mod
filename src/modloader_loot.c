@@ -64,10 +64,9 @@ static int g_gi_map = -1;
 static int g_gi_bmap = -1;
 static int g_gi_magnum = -1;
 static int g_red_base_pct = 30;
-#define CHEST_CB_MAX 16
-static int g_attempt_refs[CHEST_CB_MAX];
+static int g_attempt_refs[RQ_CB_MAX];
 static int g_nattempt;
-static int g_result_refs[CHEST_CB_MAX];
+static int g_result_refs[RQ_CB_MAX];
 static int g_nresult;
 static int g_rand_seeded;
 static int g_dialog_patched;
@@ -1217,7 +1216,7 @@ int rq_chest_syscall(int code)
 int rq_lua_chest_on_attempt(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nattempt >= CHEST_CB_MAX)
+	if (g_nattempt >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_attempt callbacks registered");
 	lua_pushvalue(L, 1);
 	g_attempt_refs[g_nattempt++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -1227,7 +1226,7 @@ int rq_lua_chest_on_attempt(lua_State *L)
 int rq_lua_chest_on_result(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nresult >= CHEST_CB_MAX)
+	if (g_nresult >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_result callbacks registered");
 	lua_pushvalue(L, 1);
 	g_result_refs[g_nresult++] = luaL_ref(L, LUA_REGISTRYINDEX);

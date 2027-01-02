@@ -30,8 +30,7 @@
 #define ORB_IIC_HI 200
 
 static int g_on;
-#define HEAL_CB_MAX 16
-static int g_heal_refs[HEAL_CB_MAX];
+static int g_heal_refs[RQ_CB_MAX];
 static int g_nheal;
 static int g_fno_state = -1;
 static int g_fno_status = -1;
@@ -207,7 +206,7 @@ int rq_orb_install(struct ain *ain)
 int rq_lua_orb_on_heal(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nheal >= HEAL_CB_MAX)
+	if (g_nheal >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_heal callbacks registered");
 	lua_pushvalue(L, 1);
 	g_heal_refs[g_nheal++] = luaL_ref(L, LUA_REGISTRYINDEX);

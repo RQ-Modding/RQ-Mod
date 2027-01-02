@@ -2704,24 +2704,26 @@ function chest.install() end
 ---
 ---Each callback sees the percent the one before left in `info.pct`; nil keeps it. With no callback the
 ---chance is `info.base_pct`, not 100. The chance is written to `成功確率` and to the "(N% chance to
----disarm)" line before that choice shows. Up to 16 callbacks. The first call patches the roll.
+---disarm)" line before that choice shows. Up to 512 callbacks. The first call patches the roll.
 ---
 ---Since: 0.2.0
 ---Changed: 0.14.0 Every mod's callback runs; added `info.pct`.
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Patches the roll itself; before, it needed `rq.chest.install`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun(info: rq.ChestInfo): integer|rq.ChestAttemptResult|nil Returns the percent.
 ---@return fun() remove Removes this callback.
 function chest.on_attempt(fn) end
 
 ---Calls `fn` after a red chest rolled.
 ---
----Up to 16 callbacks. The first call patches the roll.
+---Up to 512 callbacks. The first call patches the roll.
 ---
 ---Since: 0.2.0
 ---Changed: 0.14.0 Every mod's callback runs.
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Patches the roll itself; before, it needed `rq.chest.install`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun(info: rq.ChestInfo) Gets the chest and the roll.
 ---@return fun() remove Removes this callback.
 function chest.on_result(fn) end
@@ -2798,11 +2800,12 @@ function orb.install() end
 ---Calls `fn` when the spring heals, in place of the game's party heal.
 ---
 ---Every callback runs, so two mods that heal both heal. The game's heal runs only with no callback, or
----when all of them failed. Up to 16 callbacks.
+---when all of them failed. Up to 512 callbacks.
 ---
 ---Since: 0.2.0
 ---Changed: 0.14.0 Every mod's callback runs.
 ---Changed: 0.23.0 Returns a remover.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun() Heals.
 ---@return fun() remove Removes this callback.
 function orb.on_heal(fn) end
@@ -2927,12 +2930,13 @@ function skill.install() end
 
 ---Calls `fn` for a skill's hover text, to rewrite it.
 ---
----Each callback gets the text the one before left. Up to 16 callbacks.
+---Each callback gets the text the one before left. Up to 512 callbacks.
 ---
 ---Since: 0.2.0
 ---Changed: 0.14.0 Every mod's callback runs.
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Wraps the hover text itself; before, it needed `rq.skill.install`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.skill.on_describe(function(no, text)
@@ -4111,7 +4115,7 @@ function chara.apply_mod(iic, kind, amount, scale) end
 
 ---Calls `fn` after the game recalculates a character (`Ｃ再計算`).
 ---
----Up to 16 callbacks in all.
+---Up to 512 callbacks in all.
 ---
 ---The loader also recalculates inside its tries (`rq.chara.learnable`'s `after`, `rq.chara.price`),
 ---on a character it puts back after: `preview` is true there. Whatever `fn` changes on the character
@@ -4122,6 +4126,7 @@ function chara.apply_mod(iic, kind, amount, scale) end
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Places its hook itself; before, it needed `rq.chara.install`.
 ---Changed: 2.66.0 The second argument, `preview`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.chara.on_recalc(function(iic, preview)
@@ -4135,13 +4140,14 @@ function chara.on_recalc(fn) end
 ---Calls `fn` after the game filled a character's skill buy list, to add rows.
 ---
 ---`fn` returns nil, one `rq.Offer`, or a list of them. Each row goes through the game's own level
----check (`スキルレベル制限表示`). Up to 16 callbacks in all. Since 2.35.0 it places its hook itself.
+---check (`スキルレベル制限表示`). Up to 512 callbacks in all. Since 2.35.0 it places its hook itself.
 ---A list made inside one of the loader's tries has `ctx.preview` true.
 ---
 ---Since: 0.2.0
 ---Changed: 0.13.0 Every mod's callback runs (before, the last one won); a list adds several rows; added `points`.
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.66.0 `ctx.preview`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.chara.on_offer(function(ctx)
@@ -4913,10 +4919,11 @@ function chara.set_cost(iic, skill, cost) end
 
 ---Calls `fn` after any character is created (`Ｃ生成`), base game or mod.
 ---
----The engine then recalculates and heals the character. Up to 16 callbacks in all.
+---The engine then recalculates and heals the character. Up to 512 callbacks in all.
 ---
 ---Since: 0.4.0
 ---Changed: 0.23.0 Returns a remover.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun(ctx: rq.CreateCtx) Gets the new character.
 ---@return fun() remove Removes this callback.
 function chara.on_create(fn) end
@@ -4929,7 +4936,7 @@ function chara.on_create(fn) end
 ---erasures the player chose (the skill window's ERASE, and a mod's `rq.chara.forget` with
 ---`player = true`) from the game's other removals (its recalculation, the story, the reset) and a
 ---mod's own; `caller` names the AIN function, or "lua". `kept` tells a Boost whose effect the
----character keeps once it is erased (`rq.chara.boosts`), so its points were not lost. Up to 16
+---character keeps once it is erased (`rq.chara.boosts`), so its points were not lost. Up to 512
 ---callbacks in all.
 ---
 ---Since: 0.4.0
@@ -4938,6 +4945,7 @@ function chara.on_create(fn) end
 ---Changed: 2.48.0 `kept`.
 ---Changed: 2.51.0 `player` and `mod`.
 ---Changed: 2.52.0 `n` and `preview`; `rq.chara.forget_points` calls the callbacks with `preview`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ----- Half the points back for each erasure the player chose.
@@ -6795,13 +6803,14 @@ function savedata.keys() end
 ---Physical attacks keep the game's own path: defense, variance, cap, then the usual multipliers. Lua
 ---can replace the attack before defense, scale the final damage, add to the hit chance at the same
 ---place as the game's own -5 and -10 for some skills, and force or deny a critical. The callbacks
----hold up to 16 each, and the first one places the hooks (`rq.combat.install`, needed before 2.35.0).
+---hold up to 512 each, and the first one places the hooks (`rq.combat.install`, needed before 2.35.0).
 ---
 ---They also run when the game works out the battle forecast, so the forecast shows what they
 ---change; `ctx.forecast` is then true (since 2.26.0), and a callback that counts hits or rolls dice
 ---should do nothing.
 ---
 ---Since: 0.2.0
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.combat.on_physical(function(ctx)
@@ -7304,13 +7313,14 @@ function counter.install() end
 
 ---Calls `fn` when the game would clear the Counter rate after Ally Guard.
 ---
----One callback returning true keeps the rate. With no callback, the game's rule stays. Up to 16
+---One callback returning true keeps the rate. With no callback, the game's rule stays. Up to 512
 ---callbacks in all. The first call places the patch.
 ---
 ---Since: 0.2.0
 ---Changed: 0.14.0 Every mod's callback runs, and one true keeps the rate (before, the last one won).
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Places the patch itself; before, it needed `rq.counter.install`.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun(ctx: rq.CounterGuardCtx): boolean|nil Returns true to keep the Counter rate.
 ---@return fun() remove Removes this callback.
 ---@see rq.combat.on_counter
@@ -7347,13 +7357,14 @@ function shop.install() end
 
 ---Registers a function that runs after the game refills the shop's stock.
 ---
----It runs on every shop open. Up to 16 callbacks. An error in a callback is written to the log and the
+---It runs on every shop open. Up to 512 callbacks. An error in a callback is written to the log and the
 ---others still run.
 ---
 ---Since: 0.2.0
 ---Changed: 0.9.0 Keeps every mod's callback (before, the last one replaced the others).
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.35.0 Wraps the shop itself; before `rq.shop.install` it never ran.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun() Adds stock, usually with `rq.shop.stock`.
 ---@return fun() remove Removes this callback.
 ---@see rq.shop.stock
@@ -7371,11 +7382,12 @@ function shop.on_stock(fn) end
 ---
 ---It wraps the end of `T_Shop@buyItem` the first time it is used, so it needs no `install`. It runs
 ---for `rq.item.buy` too, so a mod's purchase counts as the player's drag. Use it to count purchases,
----and raise the next price in `on_stock`. Up to 16 callbacks; an error in one is written to the log.
+---and raise the next price in `on_stock`. Up to 512 callbacks; an error in one is written to the log.
 ---
 ---Since: 0.9.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.49.0 Runs for `rq.item.buy` too.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.shop.on_buy(function(ctx)
@@ -7560,13 +7572,14 @@ function shop.set_donations(count, goal) end
 ---Hooks into fights: events, ally skill select, marks and buffs on the cards, faces, states, drops,
 ---and scripted fights.
 ---
----Each call places the hooks it needs the first time; most events hold up to 16 callbacks. Only
+---Each call places the hooks it needs the first time; most events hold up to 512 callbacks. Only
 ---`set_state` needs a call first, `rq.battle.install_states`, since it changes the game's rules.
 ---
 ---A card goes by battle number: 1 to 5 are the ally ranks, 11 to 15 the enemy ranks. Characters are
 ---roster slots (`iic`); enemy slots are below 20.
 ---
 ---Since: 0.2.0
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.battle.on_start(function(ctx)
@@ -8761,10 +8774,11 @@ function battle.get_face(iic) end
 ---
 ---Damage, healing, revival and a mod's `rq.chara.set` all count, for allies and enemies. It also runs
 ---once with `first = true` when a character is first seen on a card, so one callback can set the
----first face too. HP is read once a frame, so two changes in one frame come as one. Up to 64
+---first face too. HP is read once a frame, so two changes in one frame come as one. Up to 512
 ---callbacks.
 ---
 ---Since: 1.12.0
+---Changed: 2.91.8 Up to 512 callbacks, 64 before.
 ---@param fn fun(ev: rq.HpEvent) Gets the change.
 ---@return fun() remove Removes this callback.
 function battle.on_hp(fn) end
@@ -9353,12 +9367,13 @@ local quests = {}
 ---It runs only for a clean clear, not for an abandon, an escape or a defeat, at the end of the game's
 ---`クエスト終了処理／クリアフラグ` (wrapped the first time this is used). Characters recruited with
 ---`rq.chara.recruit` and quests opened with `rq.quests.unlock` in the callback join the game's "new
----this run" lists, so the victory screen shows them. Up to 16 callbacks; an error in one is written to
+---this run" lists, so the victory screen shows them. Up to 512 callbacks; an error in one is written to
 ---the log.
 ---
 ---Since: 0.7.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.41.0 The ctx has `id` for a mod's quest.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---@param fn fun(ctx: rq.QuestClearCtx) Gets the cleared quest.
 ---@return fun() remove Removes this callback.
 ---@see rq.quests.on_end
@@ -9408,12 +9423,13 @@ function quests.unlock(no) end
 
 ---Registers a function that runs when a quest ends, however it ends.
 ---
----It runs at the start of the game's `クエスト終了処理` (wrapped the first time this is used). Up to 16
+---It runs at the start of the game's `クエスト終了処理` (wrapped the first time this is used). Up to 512
 ---callbacks; an error in one is written to the log.
 ---
 ---Since: 0.9.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.41.0 The ctx has `id` for a mod's quest.
+---Changed: 2.91.8 Up to 512 callbacks, 16 before.
 ---
 ---```lua
 ---rq.quests.on_end(function(ctx)
@@ -13641,7 +13657,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.91.7"
+rq.version = "2.91.8"
 
 rq.units = units
 rq.items = items
@@ -13669,7 +13685,7 @@ function rq.log(...) end
 ---the screen changed, the HUD included, and updates in between. On a still screen updates come
 ---about as often as the monitor shows frames; while the screen moves, once a frame, which with VSync
 ---off can be hundreds of times a second. Use `rq.time_ms` for anything that must last a real time.
----An error in `fn` is logged once for each new error text, not on every update. Up to 256 callbacks
+---An error in `fn` is logged once for each new error text, not on every update. Up to 512 callbacks
 ---in all, every mod's and RQ MOD's own parts together; one more raises an error. The function it
 ---returns removes the callback: it does not run again (a second call does nothing), and the next
 ---callback made takes its place, so it is not counted twice and runs where the removed one ran.
@@ -13681,6 +13697,7 @@ function rq.log(...) end
 ---frame.
 ---Changed: 2.81.0 Up to 256 callbacks; there were 32 for every mod and RQ MOD's own parts together,
 ---so with many mods installed the next mod's call failed at its load.
+---Changed: 2.91.8 Up to 512 callbacks, 256 before.
 ---
 ---```lua
 ---rq.on_frame(function()
@@ -14163,7 +14180,7 @@ function mod.list() end
 ---@field description? string Its `description`.
 ---@field loader? string The RQ MOD version its `mod.json` asks for (`loader`).
 ---@field loaded boolean Its `init.lua` ran to its end. False while it loads, for a mod after yours during your `init.lua`, and for one that did not load.
----@field why? string Why it did not load, in a line: `"it needs RQ MOD 9.0.0"`, `"it needs the mod ui-lib"`, `"it conflicts with other-mod"`, `"another folder has its id"`, `"its mod.json could not be read"`, `"it has no init.lua"`, or its error's first line without the game's folder. Nil while it loads or once it loaded.
+---@field why? string Why it did not load, in a line: `"it needs RQ MOD 9.0.0"`, `"it needs the mod ui-lib"`, `"it conflicts with other-mod"`, `"another folder has its id"`, `"its mod.json could not be read"`, `"it has no init.lua"`, `"RQ MOD loads at most 256 mods"` (since 2.91.8), or its error's first line without the game's folder. Nil while it loads or once it loaded.
 ---@field latest? string Its newer version, when RQ Manager's list has one newer than `version`.
 ---@field latest_loader? string The RQ MOD version that newer version needs, with `latest`.
 ---@field published? string The day that newer version came out (`"2026-12-20"`), with `latest`.

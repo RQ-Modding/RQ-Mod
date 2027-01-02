@@ -51,7 +51,6 @@
 #define SPR_MAX 1024
 #define SPR_PER_MOD 256
 #define SPR_CG_MAX 256
-#define SPR_RESET_CB 64
 #define SPR_GIF_MAX 64
 #define SPR_ATTACH_DEPTH 8
 #define SPR_GIF_PIXELS (64u * 1024u * 1024u)
@@ -159,7 +158,7 @@ static int g_next_id = 1;
 static unsigned g_frame_gen;
 static int g_count;
 static struct spr_cg g_cgs[SPR_CG_MAX];
-static int g_reset_cb[SPR_RESET_CB];
+static int g_reset_cb[RQ_CB_MAX];
 static int g_nreset;
 static int g_keepers;
 static lua_State *g_L;
@@ -1647,7 +1646,7 @@ static int l_off_reset(lua_State *L)
 static int l_on_reset(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nreset >= SPR_RESET_CB)
+	if (g_nreset >= RQ_CB_MAX)
 		return luaL_error(L, "on_reset: too many callbacks");
 	lua_pushvalue(L, 1);
 	g_reset_cb[g_nreset] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -2028,7 +2027,6 @@ static void fire_ends(const int *fn, const int *id, int n)
 #define FACE_MAX 64
 #define FACE_CARDS 5
 #define HP_CARDS 10
-#define HP_CB_MAX 64
 
 struct face {
 	int iic;
@@ -2044,7 +2042,7 @@ static struct face g_face[FACE_MAX];
 static struct { int spno, iic; } g_hook[FACE_CARDS];
 static int g_hooks;
 static struct { int iic, hp; } g_hp_seen[HP_CARDS];
-static int g_hp_cb[HP_CB_MAX], g_nhp;
+static int g_hp_cb[RQ_CB_MAX], g_nhp;
 
 static struct face *face_of(int iic, int create)
 {
@@ -2208,7 +2206,7 @@ int rq_lua_battle_get_face(lua_State *L)
 int rq_lua_battle_on_hp(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nhp >= HP_CB_MAX)
+	if (g_nhp >= RQ_CB_MAX)
 		return luaL_error(L, "rq.battle.on_hp: too many callbacks");
 	lua_pushvalue(L, 1);
 	g_hp_cb[g_nhp++] = luaL_ref(L, LUA_REGISTRYINDEX);

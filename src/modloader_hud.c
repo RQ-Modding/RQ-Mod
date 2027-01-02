@@ -147,11 +147,10 @@ static uint32_t g_edit_next[N_EDIT_KEYS];
 static SDL_SpinLock g_typed_lock;
 static char g_typed[1024];
 static size_t g_typed_n;
-#define HUD_MAX_FRAME_CB 256 /* every mod's and RQ MOD's own together; 32 until 2.81.0 */
-static int g_on_frame_ref[HUD_MAX_FRAME_CB];
+static int g_on_frame_ref[RQ_CB_MAX];
 static int g_on_frame_n;
 /* The mod that registered each callback, for the stall watch. */
-static char g_on_frame_mod[HUD_MAX_FRAME_CB][48];
+static char g_on_frame_mod[RQ_CB_MAX][48];
 
 /*
  * The stall watch (2.31.0). In four Lab stalls the game's loop ran and the Lab's on_frame callback
@@ -1196,8 +1195,8 @@ int rq_lua_on_frame(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	/* Every mod keeps its own callback; they run in load order. */
-	if (g_on_frame_n >= HUD_MAX_FRAME_CB)
-		return luaL_error(L, "on_frame: too many callbacks (max %d)", HUD_MAX_FRAME_CB);
+	if (g_on_frame_n >= RQ_CB_MAX)
+		return luaL_error(L, "on_frame: too many callbacks (max %d)", RQ_CB_MAX);
 	{
 		const char *mod = rq_sandbox_caller_id(L);
 		snprintf(g_on_frame_mod[g_on_frame_n], sizeof g_on_frame_mod[0], "%s", mod ? mod : "?");
@@ -1216,7 +1215,7 @@ void rq_stall_watch_text(char *buf, size_t n)
 		snprintf(buf, n, "rq.on_frame has not run yet");
 		return;
 	}
-	if (cb >= 0 && cb < HUD_MAX_FRAME_CB)
+	if (cb >= 0 && cb < RQ_CB_MAX)
 		snprintf(buf, n, "the HUD tick started %.1f s ago; inside on_frame callback %d (mod %s) "
 			 "for %.1f s; the last round ended %.1f s ago",
 			 (now - tick) / 1000.0, cb + 1, g_on_frame_mod[cb], (now - cb_at) / 1000.0,
@@ -2137,7 +2136,7 @@ int rq_hud_tick(void)
 		g_frame_depth = prev_depth;
 		if (bad) {
 			/* An error in a callback comes back every frame: log each new text once. */
-			static char last[HUD_MAX_FRAME_CB][256];
+			static char last[RQ_CB_MAX][256];
 			const char *msg = lua_tostring(L, -1);
 			if (!msg)
 				msg = "(not a string)";
