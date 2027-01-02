@@ -3,7 +3,9 @@
 
 /* Manifest order. Hard edges, then priority, then id. No loadorder.txt. */
 
-#define RQ_ORDER_MAX 64
+/* The most mods loaded at once (2.91.8; 64 before). Every table with a place for each mod is this
+ * large: the order's here, the sandbox's, the loaded list's. */
+#define RQ_ORDER_MAX 256
 #define RQ_ID_LEN 64
 #define RQ_EDGE_MAX 16
 

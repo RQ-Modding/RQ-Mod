@@ -27,8 +27,7 @@
 #include "vm/heap.h"
 
 static int g_on;
-#define SHOP_CB_MAX 16
-static int g_stock_cb[SHOP_CB_MAX];
+static int g_stock_cb[RQ_CB_MAX];
 static int g_nstock;
 static int g_f_stock = -1; /* Ｔアイテム屋／入荷品 */
 static int g_f_has = -1;   /* Ｉ有無 */
@@ -175,7 +174,7 @@ int rq_shop_install(struct ain *ain)
 int rq_lua_shop_on_stock(struct lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nstock >= SHOP_CB_MAX)
+	if (g_nstock >= RQ_CB_MAX)
 		return luaL_error(L, "too many shop on_stock callbacks");
 	lua_pushvalue(L, 1);
 	g_stock_cb[g_nstock++] = luaL_ref(L, LUA_REGISTRYINDEX);

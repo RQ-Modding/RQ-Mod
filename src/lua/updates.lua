@@ -30,6 +30,7 @@ local WHY = {
   { "^its mod%.json could not be read$", "updates.why.manifest" },
   { "^a list in its mod%.json names more than 16 mods$", "updates.why.list" },
   { "^it has no init%.lua$", "updates.why.no-init" },
+  { "^RQ MOD loads at most (%d+) mods$", "updates.why.full", "most" },
 }
 
 local function why_text(why)

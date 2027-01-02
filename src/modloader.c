@@ -2031,14 +2031,12 @@ char *rq_api_dump_json(void)
 	return g_api_dump ? strdup(g_api_dump) : NULL;
 }
 
-#define RQ_MOD_MAX 64
-
 struct rq_loaded_mod {
 	char name[80];
 	char path[RQ_PATH_MAX];
 };
 
-static struct rq_loaded_mod g_loaded_mods[RQ_MOD_MAX];
+static struct rq_loaded_mod g_loaded_mods[RQ_ORDER_MAX];
 static int g_nloaded_mods;
 
 static void note_loaded_mod(const char *name, const char *path)
@@ -2048,7 +2046,7 @@ static void note_loaded_mod(const char *name, const char *path)
 	if (!name || !name[0] || !path || !path[0])
 		return;
 	i = g_nloaded_mods;
-	if (i >= RQ_MOD_MAX)
+	if (i >= RQ_ORDER_MAX)
 		return;
 	m = &g_loaded_mods[i];
 	snprintf(m->name, sizeof m->name, "%s", name);
@@ -2087,8 +2085,8 @@ int rq_mods_json(char **json_out)
 	n = g_nloaded_mods;
 	if (n < 0)
 		n = 0;
-	if (n > RQ_MOD_MAX)
-		n = RQ_MOD_MAX;
+	if (n > RQ_ORDER_MAX)
+		n = RQ_ORDER_MAX;
 	for (i = 0; i < n; i++) {
 		cJSON *o = cJSON_CreateObject();
 		cJSON_AddStringToObject(o, "name", g_loaded_mods[i].name);
@@ -2318,16 +2316,17 @@ static void note_skips(struct rq_mod_disk *mods, int n)
 	}
 }
 
-static int load_mods(lua_State *L)
+static int load_mods(lua_State *L, uint64_t *ordered)
 {
 	WIN32_FIND_DATAW fd;
 	HANDLE h;
 	char pattern[RQ_PATH_MAX];
 	wchar_t wpattern[RQ_PATH_MAX];
-	struct rq_mod_disk mods[RQ_ORDER_MAX];
-	struct rq_mod_node nodes[RQ_ORDER_MAX];
+	struct rq_mod_disk *mods;
+	struct rq_mod_node *nodes;
 	int order[RQ_ORDER_MAX];
 	int envs[RQ_ORDER_MAX];
+	char full[80];
 	int n = 0, i, norder, loaded = 0;
 
 	/* Folders with mod.json only. loadorder.txt is not read. */
@@ -2337,6 +2336,11 @@ static int load_mods(lua_State *L)
 	h = FindFirstFileW(wpattern, &fd);
 	if (h == INVALID_HANDLE_VALUE)
 		return 0;
+	/* On the heap (2.91.8), as a mod's is 10 KB with its lists; one more place to read a mod past
+	 * the limit into, so the RQ MOD page names it with its reason. */
+	mods = xcalloc(RQ_ORDER_MAX + 1, sizeof *mods);
+	nodes = xcalloc(RQ_ORDER_MAX, sizeof *nodes);
+	snprintf(full, sizeof full, "RQ MOD loads at most %d mods", RQ_ORDER_MAX);
 	do {
 		char json[RQ_PATH_MAX], init[RQ_PATH_MAX], folder[RQ_PATH_MAX];
 		int rc;
@@ -2346,10 +2350,6 @@ static int load_mods(lua_State *L)
 			continue;
 		if (!rq_utf8_name(fd.cFileName, folder, (int)sizeof folder))
 			continue;
-		if (n >= RQ_ORDER_MAX) {
-			rq_log("skip %s: mod list is full", folder);
-			continue;
-		}
 		snprintf(json, sizeof json, "%s\\%s\\mod.json", g_rq_mods_dir, folder);
 		snprintf(init, sizeof init, "%s\\%s\\init.lua", g_rq_mods_dir, folder);
 		if (rq_file_attrs(json) == INVALID_FILE_ATTRIBUTES) {
@@ -2373,6 +2373,11 @@ static int load_mods(lua_State *L)
 			rq_found_skip(mods[n].found, "it has no init.lua");
 			continue;
 		}
+		if (n >= RQ_ORDER_MAX) {
+			rq_log("skip %s: %s", mods[n].node.id, full);
+			rq_found_skip(mods[n].found, full);
+			continue;
+		}
 		snprintf(mods[n].dir, sizeof mods[n].dir, "%s\\%s", g_rq_mods_dir, folder);
 		snprintf(mods[n].init, sizeof mods[n].init, "%s", init);
 		n++;
@@ -2393,6 +2398,7 @@ static int load_mods(lua_State *L)
 		struct rq_mod_disk *m = &mods[order[i]];
 		envs[i] = rq_sandbox_add_mod(L, m->dir, &m->node);
 	}
+	*ordered = SDL_GetPerformanceCounter();
 	/* rq and the standard tables are shared: log what each init.lua changed in them. */
 	rq_sandbox_watch(L, -1);
 	for (i = 0; i < norder; i++) {
@@ -2402,6 +2408,8 @@ static int load_mods(lua_State *L)
 			loaded++;
 		rq_sandbox_watch(L, envs[i]);
 	}
+	free(nodes);
+	free(mods);
 	return loaded;
 }
 
@@ -2489,7 +2497,7 @@ static void prepare_logs_dir(void)
 	}
 }
 #else
-static int load_mods(lua_State *L) { (void)L; return 0; }
+static int load_mods(lua_State *L, uint64_t *ordered) { (void)L; (void)ordered; return 0; }
 static int dir_exists(const char *p) { (void)p; return 0; }
 static void resolve_dirs(void)
 {
@@ -2771,6 +2779,8 @@ void rq_mods_on_vm_call(int fno, int struct_page)
 void rq_mods_init(struct ain *ain)
 {
 	char logpath[RQ_PATH_MAX];
+	uint64_t began, ordered;
+	double ms;
 	int n;
 
 	rq_mods_early_init();
@@ -2817,8 +2827,11 @@ void rq_mods_init(struct ain *ain)
 	rq_unwind_install(g_L);
 	open_rq(g_L);
 	api_dump_build(g_L);
-	n = load_mods(g_L);
-	rq_log("Loaded %d Lua mod(s). Ready.", n);
+	began = ordered = SDL_GetPerformanceCounter();
+	n = load_mods(g_L, &ordered);
+	ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
+	rq_log("Loaded %d Lua mod(s) in %.1f ms (%.1f ms to read and order them). Ready.", n,
+	       (double)(SDL_GetPerformanceCounter() - began) * ms, (double)(ordered - began) * ms);
 	rq_lang_start(); /* 2.90.0: the language picked, applied before the game's code runs */
 	rq_updates_start(); /* 2.85.0: after the mods, which it compares with RQ Manager's file */
 	/* Vanilla buffs must all show with or without a mod asking for it. */

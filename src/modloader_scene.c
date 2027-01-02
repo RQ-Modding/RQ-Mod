@@ -39,8 +39,7 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 
-#define HOOK_MAX 256
-#define HOOK_CB_MAX 16
+#define HOOK_MAX 2048 /* hooked functions, every mod's and RQ MOD's own together; 256 before 2.91.8 */
 #define ARG_MAX 32
 #define ONLY_ARGS 4
 #define ONLY_VALS 16
@@ -54,11 +53,17 @@ struct only {
 	int v[ONLY_ARGS][ONLY_VALS];
 };
 
+/* One side's callbacks, in the order they were registered: up to RQ_CB_MAX, made larger as they
+ * come (2.91.8; 16 places before). */
+struct hook_side {
+	int *cbs;
+	struct only **only;
+	int n, cap;
+};
+
 struct hook {
 	int fno;
-	int before[HOOK_CB_MAX], nbefore;
-	int after[HOOK_CB_MAX], nafter;
-	struct only *before_only[HOOK_CB_MAX], *after_only[HOOK_CB_MAX];
+	struct hook_side before, after;
 	int running;
 };
 
@@ -779,16 +784,35 @@ static int only_pass(const struct only *o, struct ain_function *fn)
 	return 1;
 }
 
-/* The callbacks of one side whose `only` the current frame passes, into out. */
-static int passing(int *cbs, struct only **only, int n, struct ain_function *fn, int *out)
-{
-	int i, m = 0;
+#define FEW_CBS 16 /* a side with no more callbacks than this takes no memory for a call */
 
-	for (i = 0; i < n; i++) {
-		if (only_pass(only[i], fn))
-			out[m++] = cbs[i];
+/* The callbacks of one side whose `only` the current frame passes, *m of them: in few (FEW_CBS
+ * places, the caller's), or in memory of their own, which the caller frees, when the side has more. */
+static int *passing(const struct hook_side *s, struct ain_function *fn, int *few, int *m)
+{
+	int i, *out = s->n > FEW_CBS ? xmalloc(s->n * sizeof *out) : few;
+
+	*m = 0;
+	for (i = 0; i < s->n; i++) {
+		if (only_pass(s->only[i], fn))
+			out[(*m)++] = s->cbs[i];
 	}
-	return m;
+	return out;
+}
+
+/* The function at the top of the stack (popped) as one more callback of a side; 0 when it is full. */
+static int side_add(lua_State *L, struct hook_side *s, const struct only *only)
+{
+	if (s->n >= RQ_CB_MAX)
+		return 0;
+	if (s->n == s->cap) {
+		s->cap = s->cap ? s->cap * 2 : 4;
+		s->cbs = xrealloc(s->cbs, s->cap * sizeof *s->cbs);
+		s->only = xrealloc(s->only, s->cap * sizeof *s->only);
+	}
+	s->only[s->n] = only ? only_copy(only) : NULL;
+	s->cbs[s->n++] = luaL_ref(L, LUA_REGISTRYINDEX);
+	return 1;
 }
 
 /* rq.ain.hook(name, { before = fn, after = fn, only = { [pos] = values } }) */
@@ -811,19 +835,15 @@ static int l_hook(lua_State *L)
 		return luaL_error(L, "rq.ain.hook: too many hooked functions");
 	lua_getfield(L, 2, "before");
 	if (lua_isfunction(L, -1)) {
-		if (h->nbefore >= HOOK_CB_MAX)
+		if (!side_add(L, &h->before, has_only ? &only : NULL))
 			return luaL_error(L, "rq.ain.hook: too many callbacks on %s", name);
-		h->before_only[h->nbefore] = has_only ? only_copy(&only) : NULL;
-		h->before[h->nbefore++] = luaL_ref(L, LUA_REGISTRYINDEX);
 	} else {
 		lua_pop(L, 1);
 	}
 	lua_getfield(L, 2, "after");
 	if (lua_isfunction(L, -1)) {
-		if (h->nafter >= HOOK_CB_MAX)
+		if (!side_add(L, &h->after, has_only ? &only : NULL))
 			return luaL_error(L, "rq.ain.hook: too many callbacks on %s", name);
-		h->after_only[h->nafter] = has_only ? only_copy(&only) : NULL;
-		h->after[h->nafter++] = luaL_ref(L, LUA_REGISTRYINDEX);
 		ret_map_set(fno, (int)(h - g_hooks));
 	} else {
 		lua_pop(L, 1);
@@ -903,15 +923,18 @@ static void hook_before(void)
 	struct hook *h = &g_hooks[id];
 	struct ain_function *fn = &ain->functions[h->fno];
 	lua_State *L = rq_lua();
-	int top, ctx, skip = 0, rt = fn->return_type.data, cbs[HOOK_CB_MAX], ncbs;
+	int top, ctx, skip = 0, rt = fn->return_type.data, ncbs;
+	int few[FEW_CBS], *cbs;
 	char *utf;
 
-	if (!L || !h->nbefore || h->running) {
+	if (!L || !h->before.n || h->running) {
 		stack_push(0);
 		return;
 	}
-	ncbs = passing(h->before, h->before_only, h->nbefore, fn, cbs);
+	cbs = passing(&h->before, fn, few, &ncbs);
 	if (!ncbs) {
+		if (cbs != few)
+			free(cbs);
 		stack_push(0);
 		return;
 	}
@@ -922,6 +945,8 @@ static void hook_before(void)
 	h->running = 1;
 	run_cbs(L, cbs, ncbs, ctx, "before");
 	h->running = 0;
+	if (cbs != few)
+		free(cbs);
 	pull_args(L, ctx, fn);
 	lua_getfield(L, ctx, "skip");
 	skip = lua_toboolean(L, -1);
@@ -958,7 +983,8 @@ void rq_scene_on_return(int fno)
 	struct hook *h;
 	struct ain_function *fn;
 	lua_State *L;
-	int top, ctx, rt, cbs[HOOK_CB_MAX], ncbs;
+	int top, ctx, rt, ncbs;
+	int few[FEW_CBS], *cbs;
 	char *utf;
 
 	if (fno < 0 || fno >= g_ret_n || !g_ret_map[fno])
@@ -968,9 +994,12 @@ void rq_scene_on_return(int fno)
 	if (!L || h->running)
 		return;
 	fn = &ain->functions[fno];
-	ncbs = passing(h->after, h->after_only, h->nafter, fn, cbs);
-	if (!ncbs)
+	cbs = passing(&h->after, fn, few, &ncbs);
+	if (!ncbs) {
+		if (cbs != few)
+			free(cbs);
 		return;
+	}
 	rt = fn->return_type.data;
 	top = lua_gettop(L);
 	utf = rq_sjis2utf(fn->name, 0);
@@ -983,6 +1012,8 @@ void rq_scene_on_return(int fno)
 	h->running = 1;
 	run_cbs(L, cbs, ncbs, ctx, "after");
 	h->running = 0;
+	if (cbs != few)
+		free(cbs);
 	if (is_plain(rt)) {
 		int same;
 		lua_getfield(L, ctx, "result");

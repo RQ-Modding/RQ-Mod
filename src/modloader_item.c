@@ -37,7 +37,6 @@
 /* 2.71.0: 1024 each (128 before), for a project with hundreds of items. */
 #define TPL_MAX RQ_TPL_MAX
 #define EDIT_MAX 1024
-#define CB_MAX 16
 #define ID_MAX 64
 #define MOD_MAX 48
 #define RESTOCK_MIN 11000 /* items 1000..9999 plus headroom */
@@ -64,7 +63,7 @@ static int g_nedit;
 /* The item numbers some edit patches (2.71.0), so the refresh after a load reads one byte per
  * item instead of walking up to 1024 edits for each of the 3000. */
 static unsigned char g_edited[RESTOCK_MIN];
-static int g_create_cb[CB_MAX], g_ncreate;
+static int g_create_cb[RQ_CB_MAX], g_ncreate;
 static int gi_item = -2, gi_restock = -1;
 static int f_make = -1, f_data = -1, f_d0 = -1, f_d1 = -1, f_free = -1;
 static int f_name = -1, f_info = -1, f_del = -1, f_equip = -1, f_recalc = -1;
@@ -1220,7 +1219,7 @@ int rq_item_no_from_lua(lua_State *L, int idx)
 
 /* ---- Frostbuy purchase: T_Shop@buyItem(ii) ---- */
 
-static int g_buy_cb[CB_MAX], g_nbuy, g_buy_on;
+static int g_buy_cb[RQ_CB_MAX], g_nbuy, g_buy_on;
 
 static void wrap_tail_method1(struct ain *a, int fno, int sys)
 {
@@ -1308,7 +1307,7 @@ int rq_lua_shop_on_buy(lua_State *L)
 		g_buy_on = 1;
 		rq_log("item: T_Shop@buyItem tail -> on_buy");
 	}
-	if (g_nbuy >= CB_MAX)
+	if (g_nbuy >= RQ_CB_MAX)
 		return luaL_error(L, "too many shop callbacks registered");
 	lua_pushvalue(L, 1);
 	g_buy_cb[g_nbuy++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -1318,7 +1317,7 @@ int rq_lua_shop_on_buy(lua_State *L)
 /* ---- chest pools: rq.loot.add / remove / on_pick ---- */
 
 #define POOLS 5
-#define LOOT_MAX 64
+#define LOOT_MAX 1024 /* every mod's rq.loot.add calls together, and its remove calls; 64 before 2.91.8 */
 static const char *const k_pool_name[POOLS] = { "item", "special", "rare", "ultra", "gear" };
 /* 武器防具を選ぶ takes a ref int. wrap_tail passes its two local slots through as they are. */
 static const char *const k_pool_fn[POOLS] = { "持ち物を選ぶ", "特殊を選ぶ", "レアアイテムを選ぶ", "ウルトラレアを選ぶ", "武器防具を選ぶ" };
@@ -1328,7 +1327,7 @@ static struct { int item, pool, unique; double chance; } g_ladd[LOOT_MAX];
 static int g_nladd;
 static struct { int item, pool; } g_lrm[LOOT_MAX];
 static int g_nlrm;
-static int g_pick_cb[CB_MAX], g_npick;
+static int g_pick_cb[RQ_CB_MAX], g_npick;
 
 static int pool_at(lua_State *L, int t, const char *key)
 {
@@ -1466,7 +1465,7 @@ int rq_lua_loot_on_pick(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	install_loot(L);
-	if (g_npick >= CB_MAX)
+	if (g_npick >= RQ_CB_MAX)
 		return luaL_error(L, "too many loot callbacks registered");
 	lua_pushvalue(L, 1);
 	g_pick_cb[g_npick++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -1491,7 +1490,7 @@ int rq_lua_item_on_create(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	ensure(L);
-	if (g_ncreate >= CB_MAX)
+	if (g_ncreate >= RQ_CB_MAX)
 		return luaL_error(L, "too many item callbacks registered");
 	lua_pushvalue(L, 1);
 	g_create_cb[g_ncreate++] = luaL_ref(L, LUA_REGISTRYINDEX);

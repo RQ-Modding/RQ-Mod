@@ -33,15 +33,12 @@
 #include "vm/page.h"
 
 static int g_on;
-#define RECALC_CB_MAX 16
-static int g_recalc_refs[RECALC_CB_MAX];
+static int g_recalc_refs[RQ_CB_MAX];
 static int g_nrecalc;
-#define OFFER_CB_MAX 16
-static int g_offer_refs[OFFER_CB_MAX], g_noffer;
-#define COMBAT_CB_MAX 16
-static int g_phys_refs[COMBAT_CB_MAX], g_nphys;
-static int g_acc_refs[COMBAT_CB_MAX], g_nacc;
-static int g_crit_refs[COMBAT_CB_MAX], g_ncrit;
+static int g_offer_refs[RQ_CB_MAX], g_noffer;
+static int g_phys_refs[RQ_CB_MAX], g_nphys;
+static int g_acc_refs[RQ_CB_MAX], g_nacc;
+static int g_crit_refs[RQ_CB_MAX], g_ncrit;
 
 static int g_f_add = -1;
 static int g_f_rank = -1;
@@ -809,7 +806,7 @@ int rq_chara_install(struct ain *a)
 int rq_lua_chara_on_recalc(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_nrecalc >= RECALC_CB_MAX)
+	if (g_nrecalc >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_recalc callbacks registered");
 	lua_pushvalue(L, 1);
 	g_recalc_refs[g_nrecalc++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -819,7 +816,7 @@ int rq_lua_chara_on_recalc(lua_State *L)
 int rq_lua_chara_on_offer(lua_State *L)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (g_noffer >= OFFER_CB_MAX)
+	if (g_noffer >= RQ_CB_MAX)
 		return luaL_error(L, "too many on_offer callbacks registered");
 	lua_pushvalue(L, 1);
 	g_offer_refs[g_noffer++] = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -829,7 +826,7 @@ int rq_lua_chara_on_offer(lua_State *L)
 static int add_combat_cb(lua_State *L, int *refs, int *n)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
-	if (*n >= COMBAT_CB_MAX)
+	if (*n >= RQ_CB_MAX)
 		return luaL_error(L, "too many combat callbacks registered");
 	lua_pushvalue(L, 1);
 	refs[(*n)++] = luaL_ref(L, LUA_REGISTRYINDEX);

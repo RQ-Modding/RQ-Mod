@@ -41,7 +41,6 @@
 /* 2.71.0: 1024 each (96 and 192 before), for a project with a hundred characters and more. */
 #define TPL_MAX RQ_TPL_MAX
 #define EDIT_MAX 1024
-#define CB_MAX 16
 #define ID_MAX 64
 /* sＣ.台詞 is an array of 6 and the game uses 1 to 5 (キャラ_台詞確認): its own turn, another's turn,
  * a basic attack, a special attack, support. A sixth wrote 台詞[6], and the VM's bounds error closed
@@ -69,9 +68,9 @@ static int g_ntpl;
 static struct rq_numbers g_nums;
 static struct edit g_edit[EDIT_MAX];
 static int g_nedit;
-static int g_create_cb[CB_MAX];
+static int g_create_cb[RQ_CB_MAX];
 static int g_ncreate;
-static int g_forget_cb[CB_MAX];
+static int g_forget_cb[RQ_CB_MAX];
 static int g_nforget;
 static int g_in_apply;
 static int g_lua_forget;
@@ -1463,7 +1462,7 @@ static int add_cb(lua_State *L, int *refs, int *n)
 {
 	luaL_checktype(L, 1, LUA_TFUNCTION);
 	ensure(L);
-	if (*n >= CB_MAX)
+	if (*n >= RQ_CB_MAX)
 		return luaL_error(L, "too many callbacks registered");
 	lua_pushvalue(L, 1);
 	refs[(*n)++] = luaL_ref(L, LUA_REGISTRYINDEX);
