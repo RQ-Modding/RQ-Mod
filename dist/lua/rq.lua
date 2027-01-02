@@ -2894,6 +2894,25 @@ function orb.full_heal(iic) end
 ---@field koudou integer The action kind (`行動種類`): 1 physical, 2 magic, 3 special, 4 support, 0 ability.
 ---@field kouka integer The effect code (`効果`).
 ---@field desc1 string The raw description (`説明文１`); it may still hold `$`.
+---@field type integer The type (`タイプ`): 10 a skill with uses, 20 a yellow ability, 30 a white one (knowledge).
+---@field action integer As `koudou`, by the name `rq.skill.patch` takes.
+---@field panel integer The panel's color code (`パネル色`).
+---@field kouka2 integer The second effect code (`効果２`).
+---@field kouka3 integer The third (`効果３`).
+---@field kouka4 integer The fourth (`効果４`).
+---@field cap integer The damage cap (`ダメージ上限`); 0 for none.
+---@field flat integer The flat damage added (`付与ダメージ`).
+---@field element integer The element (`属性`, `rq.ids.element`).
+---@field basic integer 1 for a basic attack (`基本技`).
+---@field big integer 1 for a big attack (`大技`).
+---@field locked integer 1 when the player cannot erase it (`削除不可`).
+---@field no_first_turn integer 1 when it cannot be used on the first turn (`初ターン使用禁止技`).
+---@field once_per_battle integer 1 when a character can use it once a battle (`同一戦闘一度のみ技`).
+---@field needs_charge integer 1 when it charges for a turn first (`要溜め`).
+---@field weapon integer The weapon it needs (`発動条件／武器`); 0 for any.
+---@field efa integer `ＥＦＡ`.
+---@field efb integer `ＥＦＢ`.
+---@field missing? string The id of the mod the skill is from, when that mod is missing and RQ MOD stands in for the skill (see `rq.skill`); nil for every other. Since 2.92.0.
 
 ---Reads, defines and patches skills, and rewrites their hover text.
 ---
@@ -2905,6 +2924,12 @@ function orb.full_heal(iic) end
 ---A skill number belongs to the mod that defined it first (since 2.71.0): the same mod may define it
 ---again, which replaces its definition, but another mod's `define` of it, or of a text id whose
 ---number it is, raises an error naming both mods. Before, the second definition overwrote the first.
+---
+---RQ MOD remembers the skills mods define, by number, for every save on the PC (since 2.92.0). When a
+---save holds one that no mod defines any more, its row reads "Jujutsu (missing)" and names the mod,
+---does nothing, and gives back every point paid for it when the player erases it. A row that was a
+---form of a game attack (`form_of`) is that attack again after the save loads. With the mod back the
+---skill is its own again. `get`'s `missing` tells a mod about one. A mod has nothing to do for this.
 ---
 ---Since 2.35.0 each call places the hooks it needs the first time (`rq.skill.install`): before, a
 ---`define` or `patch` without it was never applied, and `get` gave empty names.
@@ -2952,6 +2977,7 @@ function skill.on_describe(fn) end
 ---
 ---Since: 0.2.0
 ---Changed: 0.5.0 Every field `rq.skill.patch` takes; text ids.
+---Changed: 2.92.0 `missing`, for a skill whose mod is missing.
 ---@param id integer|string A skill number or text id.
 ---@return rq.SkillInfo info The fields.
 function skill.get(id) end
@@ -3177,11 +3203,15 @@ function skill.sort_as(id, as_id) end
 ---Which form a row shows stays the recalculation's choice (the game's and the mods' `on_recalc`).
 ---The game's checks for a skill (`rq.chara.rank`, `max_uses`, `on_has_skill`) still go by number.
 ---
+---When the mod is missing, a row left as its form is the base's again after a save loads (since 2.92.0),
+---a Strike Attack for a brawler whose base is a Melee Attack.
+---
 ---Raises an error for a number outside 1 to 1000, or a skill given as a form of itself. While the mods
 ---load the game's skill table is empty, so only the range is checked; a mod's skill is the number
 ---`rq.skill.define` returned.
 ---
 ---Since: 2.66.0
+---Changed: 2.92.0 The base is the attack a row goes back to when the mod is missing.
 ---
 ---```lua
 ---local THRUST = rq.skill.define({ id = "mymod:magic_thrust", kind = "physical", name = "Magic Thrust" })
@@ -4939,6 +4969,9 @@ function chara.on_create(fn) end
 ---character keeps once it is erased (`rq.chara.boosts`), so its points were not lost. Up to 512
 ---callbacks in all.
 ---
+---For a skill whose mod is missing (`rq.SkillInfo.missing`) RQ MOD gives back the whole purchase
+---record itself when the player erases it: the callbacks run, and the points they return are left out.
+---
 ---Since: 0.4.0
 ---Changed: 0.23.0 Returns a remover.
 ---Changed: 2.45.0 `cost` is the purchase record.
@@ -4946,6 +4979,7 @@ function chara.on_create(fn) end
 ---Changed: 2.51.0 `player` and `mod`.
 ---Changed: 2.52.0 `n` and `preview`; `rq.chara.forget_points` calls the callbacks with `preview`.
 ---Changed: 2.91.8 Up to 512 callbacks, 16 before.
+---Changed: 2.92.0 The points returned for a skill whose mod is missing are left out.
 ---
 ---```lua
 ----- Half the points back for each erasure the player chose.
@@ -13657,7 +13691,7 @@ rq = {}
 ---
 ---Since: 0.2.0
 ---@type string
-rq.version = "2.91.8"
+rq.version = "2.92.0"
 
 rq.units = units
 rq.items = items

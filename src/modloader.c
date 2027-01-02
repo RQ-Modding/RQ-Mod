@@ -2833,6 +2833,7 @@ void rq_mods_init(struct ain *ain)
 	rq_log("Loaded %d Lua mod(s) in %.1f ms (%.1f ms to read and order them). Ready.", n,
 	       (double)(SDL_GetPerformanceCounter() - began) * ms, (double)(ordered - began) * ms);
 	rq_lang_start(); /* 2.90.0: the language picked, applied before the game's code runs */
+	rq_missing_skills_start(g_L); /* 2.92.0: in the language picked */
 	rq_updates_start(); /* 2.85.0: after the mods, which it compares with RQ Manager's file */
 	/* Vanilla buffs must all show with or without a mod asking for it. */
 	if (rq_battle_marks_install(ain) && !g_installed[AI_MARKS]) {

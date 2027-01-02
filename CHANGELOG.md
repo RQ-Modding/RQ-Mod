@@ -3,6 +3,18 @@
 Each version is the loader version mods see as `rq.version` and declare as `loader` in `mod.json`.
 A patch version fixes or adjusts behavior, a minor version adds calls or fields, a major version removes, renames or changes the meaning of a call.
 
+## 2.92.0
+
+- **A skill keeps its name when its mod is taken out.** A skill a mod adds is a number in the save. With the mod gone, nothing said what the number was, so the character had a black line with no name and no text. RQ MOD now remembers the skills mods add, and the line reads "Jujutsu (missing)", with the name of the mod it came from and what to do. It does nothing in a fight and is not offered in one.
+- **Erasing it gives back every point paid.** That holds with or without a mod that pays back erased skills, and the points such a mod would add for it are left out, so nothing is paid twice. A skill a mod gave for free gives nothing back.
+- **An attack a mod changed is the game's again.** A mod may put an attack of its own in the place of Melee Attack 1, as Spellblade Knowledge does. Without the mod the character lost the attack. After a save loads, the row is Melee Attack 1 again (Strike Attack 1 for a brawler), with its uses, its price and its place on the hotbar. A mod says which attack its own stands for with `rq.skill.form_of`, as since 2.66.0.
+- **With the mod back, everything is as it was**, uses and hotbar places too, also for a skill paid for at Dark Alice's and given back by a skill reset while the mod was out.
+- A mod that is there but no longer has the skill is named too ("The mod ... no longer has this skill").
+- RQ MOD knows the skills it has seen on this PC since this version, for every save. A skill whose mod was taken out before stays a black line until the mod is there once.
+- New field `missing` in `rq.skill.get`, the id of the mod that is missing. The reference now lists every field the call returns: the type, the action, the caps, `once_per_battle` and the others were there and not written down.
+- Costs: nothing per frame. At the start, one text read and compared, and with four skills missing 1 ms to name them. The roster is read once after a load, only when a missing skill stood for an attack.
+- Tested by the Test Lab over three starts with one save and a mod that was there, gone and back: the lines and their text, a fight, each erasure's points with Skill Removal Payback and a mod that answers 50 points beside it, two skill resets, another mod that takes one of the numbers, and every row compared with what it was.
+
 ## 2.91.8
 
 - **RQ MOD loads up to 256 mods.** It loaded 64, by folder name, and a player with more had the rest left out with nothing in the game to say so. Every table with a place for each mod now takes its size from that one limit.

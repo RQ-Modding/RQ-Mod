@@ -49,8 +49,11 @@ struct skill_owner {
 	char mod[48];
 	char text[64]; /* the text id, or "" for a number */
 	int def;       /* index + 1 of its define in g_def_refs */
+	int stand_in;  /* the loader's own, for a skill whose mod is missing (2.92.0): any mod's define
+	                * of the number takes it */
 };
 static struct skill_owner g_owner[SKILL_NO_MAX + 1];
+static int g_mods_loaded; /* priv.skills_defined was asked: a later define is told to Lua */
 
 /* The game's registers for each kind (構造体／スキル.jaf: Ｓ物理登録, Ｓ魔法登録, Ｓ特殊登録,
  * Ｓ補助登録, Ｓ能力登録, Ｓ能力Ｚ登録), with the defaults for the fields a define leaves out. */
@@ -728,7 +731,7 @@ int rq_lua_skill_define(lua_State *L)
 	if (!mod || !mod[0])
 		mod = "_";
 	o = &g_owner[id];
-	if (o->def && (strcmp(o->mod, mod) || strcmp(o->text, text))) {
+	if (o->def && !o->stand_in && (strcmp(o->mod, mod) || strcmp(o->text, text))) {
 		const char *a = owner_name(L, text, id), *b = owner_name(L, o->text, id);
 		return luaL_error(L, "skill.define: %s (mod %s) and %s (mod %s) take skill number %d; give one "
 		                  "another number", a, mod, b, o->mod, id);
@@ -741,9 +744,12 @@ int rq_lua_skill_define(lua_State *L)
 			return luaL_error(L, "rq.skill: more than %d defines and patches", SKILL_DEF_MAX);
 		at = g_def_n++;
 		g_def_patch_id[at] = 0;
+		o->def = at + 1;
+	}
+	if (!o->mod[0]) {
 		snprintf(o->mod, sizeof o->mod, "%s", mod);
 		snprintf(o->text, sizeof o->text, "%s", text);
-		o->def = at + 1;
+		o->stand_in = 0;
 		if (text[0])
 			snprintf(g_text_id[id - SKILL_TEXT_BASE], sizeof g_text_id[0], "%s", text);
 	}
@@ -757,7 +763,74 @@ int rq_lua_skill_define(lua_State *L)
 		apply_define(L);
 		lua_pop(L, 1);
 	}
+	if (g_mods_loaded) {
+		rq_private_push(L);
+		lua_getfield(L, -1, "skill_defined");
+		lua_pushinteger(L, id);
+		lua_pushstring(L, o->mod);
+		lua_getfield(L, 1, "kind");
+		lua_getfield(L, 1, "name");
+		if (lua_pcall(L, 4, 0, 0) != LUA_OK) {
+			rq_log("skills: %s", lua_tostring(L, -1));
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+	}
 	lua_pushinteger(L, id);
+	return 1;
+}
+
+/* priv.skills_defined() (2.92.0), once after the mods loaded: number -> { mod, kind, name } of each
+ * skill they defined; from then on a define is told to priv.skill_defined. */
+int rq_lua_skills_defined(lua_State *L)
+{
+	int id;
+
+	g_mods_loaded = 1;
+	lua_newtable(L);
+	for (id = 1; id <= SKILL_NO_MAX; id++) {
+		if (!g_owner[id].def || g_owner[id].stand_in)
+			continue;
+		lua_createtable(L, 0, 3);
+		lua_pushstring(L, g_owner[id].mod);
+		lua_setfield(L, -2, "mod");
+		lua_rawgeti(L, LUA_REGISTRYINDEX, g_def_refs[g_owner[id].def - 1]);
+		lua_getfield(L, -1, "kind");
+		lua_setfield(L, -3, "kind");
+		lua_getfield(L, -1, "name");
+		lua_setfield(L, -3, "name");
+		lua_pop(L, 1);
+		lua_rawseti(L, -2, id);
+	}
+	return 1;
+}
+
+/* priv.skill_stand_in(def) (2.92.0): the loader's own skill at the number of one whose mod is
+ * missing (lua/missing_skills.lua). It belongs to no mod, so the number stays free for a define. */
+int rq_lua_skill_stand_in(lua_State *L)
+{
+	struct skill_owner *o;
+	int id;
+
+	luaL_checktype(L, 1, LUA_TTABLE);
+	lua_getfield(L, 1, "id");
+	id = (int)luaL_checkinteger(L, -1);
+	lua_pop(L, 1);
+	if (id < 1 || id > SKILL_NO_MAX)
+		return luaL_error(L, "skill_stand_in: no skill number %d", id);
+	o = &g_owner[id];
+	if (o->def || g_def_n >= SKILL_DEF_MAX) {
+		lua_pushboolean(L, 0);
+		return 1;
+	}
+	lua_pushinteger(L, id);
+	lua_setfield(L, 1, "__id");
+	lua_pushvalue(L, 1);
+	g_def_patch_id[g_def_n] = 0;
+	g_def_refs[g_def_n++] = luaL_ref(L, LUA_REGISTRYINDEX);
+	o->def = g_def_n;
+	o->stand_in = 1;
+	lua_pushboolean(L, 1);
 	return 1;
 }
 
@@ -860,6 +933,14 @@ int rq_lua_skill_get(lua_State *L)
 	lua_pushstring(L, desc1);
 	lua_setfield(L, -2, "desc1");
 	free(desc1);
+
+	/* The mod a stand-in's skill is from (2.92.0). */
+	if (g_owner[id].stand_in) {
+		lua_rawgeti(L, LUA_REGISTRYINDEX, g_def_refs[g_owner[id].def - 1]);
+		lua_getfield(L, -1, "mod");
+		lua_setfield(L, -3, "missing");
+		lua_pop(L, 1);
+	}
 
 	/* Every int field under its patch name (type, action, element, kouka2, ...). */
 	{

@@ -109,6 +109,10 @@
 
     "lang.question": "Play the game in {language}?\nYou can change the language later\nin Config, Other 2.",
 
+    "skills.missing.name": "{skill} (missing)",
+    "skills.missing.text": "From the mod {mod},\nwhich is not loaded.\nIt does nothing until the mod is back.\nRemove it to get its skill points back.",
+    "skills.missing.dropped": "The mod {mod}\nno longer has this skill. It does nothing.\nRemove it to get its skill points back.",
+
     "shop.title": "Shop",
     "shop.buy": "BUY",
     "shop.sell": "SELL",
